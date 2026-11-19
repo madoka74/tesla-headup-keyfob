@@ -6,7 +6,10 @@ jobs:
     steps:
       - run: |
           UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
-          curl -sS -m 40 -A "$UA" -o p.html 'https://www.data.go.kr/data/15028200/standard.do'
-          sed -n '59685,59700p' p.html | cut -c1-200
-          echo ==== forms
-          grep -n -iE '<form|name="file"|id="file"' p.html | cut -c1-220 | head -30
+          curl -sS -m 40 -A "$UA" -c cj -o p.html 'https://www.data.go.kr/data/15028200/standard.do'
+          grep -n -A8 'downFrm' p.html | grep -iE 'input|form' | cut -c1-200 | head -20
+          grep -n -oE "fn_fileDown\([^)]*\)" p.html | sort -u | head
+          for body in "publicDataPk=15028200&publicDataSj=%EC%A0%84%EA%B5%AD%EB%AC%B4%EC%9D%B8%EA%B5%90%ED%86%B5%EB%8B%A8%EC%86%8D%EC%B9%B4%EB%A9%94%EB%9D%BC%ED%91%9C%EC%A4%80%EB%8D%B0%EC%9D%B4%ED%84%B0&file=csv" "publicDataPk=15028200&file=CSV"; do
+            curl -sS -m 180 -A "$UA" -b cj -e 'https://www.data.go.kr/data/15028200/standard.do' -X POST -d "$body" -D h.txt -o out.bin 'https://www.data.go.kr/tcs/dss/stdFileDown.do'
+            echo "== $body"; grep -iE "^(HTTP|content-type|content-disposition)" h.txt; ls -la out.bin; head -c 300 out.bin | iconv -f cp949 -t utf-8 2>/dev/null | head -3
+          done
