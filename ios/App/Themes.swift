@@ -331,7 +331,7 @@ struct ArcButton: View {
                 .fixedSize()
                 .position(x: center.x + lr * CGFloat(sin(mid)), y: center.y - lr * CGFloat(cos(mid)))
         }
-        .contentShape(arc.strokedPath(StrokeStyle(lineWidth: width + 22, lineCap: .round)))
+        .contentShape(arc.path(in: .zero).strokedPath(StrokeStyle(lineWidth: width + 22, lineCap: .round)))
         .onTapGesture { if state == .enabled || (state == .open && tapWhenOpen) { action() } }
         .animation(.easeInOut(duration: 0.25), value: state)
         .onChange(of: state) { _, s in
