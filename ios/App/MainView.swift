@@ -111,7 +111,7 @@ struct MainView: View {
                     .position(x: art.midX, y: art.midY)
 
                 // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
-                SideCard(rect: camOn ? L.leftOpen : L.leftClosed, openSize: L.leftOpen.size, open: camOn, fromRight: false) {
+                SideCard(closed: L.leftClosed, openRect: L.leftOpen, screenW: W, open: camOn, fromRight: false) {
                     CameraCard(vertical: L.land)
                 }
 
@@ -127,8 +127,7 @@ struct MainView: View {
                 if store.showSettings {
                     Color.black.opacity(0.001).onTapGesture { store.showSettings = false }
                 }
-                SideCard(rect: store.showSettings ? L.rightOpen : L.rightClosed, openSize: L.rightOpen.size,
-                         open: store.showSettings, fromRight: true) {
+                SideCard(closed: L.rightClosed, openRect: L.rightOpen, screenW: W, open: store.showSettings, fromRight: true) {
                     SettingsCard()
                 }
 
@@ -146,31 +145,37 @@ struct MainView: View {
     }
 }
 
-/// 화면 가장자리에 아주 조금만 보이다가 열리면 필요한 크기로 나오는 카드.
-/// 상자가 먼저 펼쳐지고, 내용은 열린 크기에 고정된 채 상자 모양으로 잘려 보이다가 펼쳐진 뒤 나타남.
+/// 가장자리 카드: 평소에는 화면 끝에 작은 탭만 살짝 보이고,
+/// 열리면 내용이 담긴 카드 한 장이 그대로 밀려 들어옴 (상자·내용이 따로 움직이지 않음).
 struct SideCard<Content: View>: View {
-    let rect: CGRect
-    let openSize: CGSize
+    let closed: CGRect        // 살짝 보이는 탭 자리
+    let openRect: CGRect      // 열린 카드 자리
+    let screenW: CGFloat
     let open: Bool
     let fromRight: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        content()
-            .frame(width: openSize.width, height: openSize.height)
-            .opacity(open ? 1 : 0)
-            .animation(open ? .easeOut(duration: 0.22).delay(0.3) : .easeIn(duration: 0.08), value: open)
-            .allowsHitTesting(open)
-            // 카드 상자 크기에 맞춤 (내용은 열린 크기로 고정된 채 넘침 → 상자 모양으로 자름)
-            .frame(width: rect.width, height: rect.height, alignment: fromRight ? .topTrailing : .topLeading)
-            .background(shape.fill(Palette.card))
-            .clipShape(shape)
-            // 눌림 영역도 상자 안으로만 (안 그러면 넘친 내용 자리가 다른 버튼을 가림)
-            .contentShape(shape)
-            .overlay(shape.stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1).allowsHitTesting(false))
-            .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
-        .position(x: rect.midX, y: rect.midY)
+        // 닫혔을 때 카드는 화면 밖에 통째로 숨어 있음
+        let hiddenX = fromRight ? screenW + openRect.width / 2 + 24 : -openRect.width / 2 - 24
+        ZStack(alignment: .topLeading) {
+            shape.fill(Palette.card)
+                .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .frame(width: closed.width, height: closed.height)
+                .position(x: closed.midX, y: closed.midY)
+                .opacity(open ? 0 : 1)
+                .allowsHitTesting(false)
+            content()
+                .frame(width: openRect.width, height: openRect.height)
+                .background(shape.fill(Palette.card))
+                .clipShape(shape)
+                .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
+                .contentShape(shape)
+                .shadow(color: .black.opacity(0.5), radius: 18)
+                .position(x: open ? openRect.midX : hiddenX, y: openRect.midY)
+                .allowsHitTesting(open)
+        }
     }
 }
 
