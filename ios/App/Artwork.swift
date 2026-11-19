@@ -18,15 +18,15 @@ enum Artwork {
         }
     }
 
-    /// 한국 스토어에 없는 곡이 많아(영문 표기 아티스트 등) 한국 → 미국 순서로 찾음
+    /// 미국 스토어 → 한국 스토어 → 앨범 이름 순서로 찾음
     private static func search(title: String, artist: String, album: String) async -> UIImage? {
-        for country in ["KR", "US"] {
+        for country in ["US", "KR"] {
             if let u = await lookup(term: "\(artist) \(title)", entity: "song", country: country, title: title, artist: artist, album: album) {
                 return await load(u)
             }
         }
         if !album.isEmpty {
-            for country in ["KR", "US"] {
+            for country in ["US", "KR"] {
                 if let u = await lookup(term: "\(artist) \(album)", entity: "album", country: country, title: "", artist: artist, album: album) {
                     return await load(u)
                 }

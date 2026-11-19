@@ -28,6 +28,9 @@ final class CarStore: ObservableObject {
     @Published var showSettings = false
     // 설정
     @Published var vin: String = UserDefaults.standard.string(forKey: "vin") ?? ""
+    @Published var theme: Theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .basic {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
+    }
 
     private let tesla = TeslaLink()
     private let cameras = CameraWatcher()
@@ -147,6 +150,32 @@ final class CarStore: ObservableObject {
     }
 
     func isOpen(_ s: Int) -> Bool { s == 1 || s == 2 || s == 5 }
+
+    // 버튼 상태 (모든 테마 공통 규칙)
+    func doorState(_ i: Int) -> PartState {
+        if isOpen(doors[i]) { return .open }
+        if pendingDoors.contains(i) { return .busy }
+        return operable ? .enabled : .disabled
+    }
+    var frunkState: PartState {
+        if isOpen(frunk) { return .open }
+        if pendingFrunk { return .busy }
+        return operable ? .enabled : .disabled
+    }
+    var trunkState: PartState {
+        if pendingTrunk { return .busy }
+        if isOpen(trunk) { return .open }
+        return operable ? .enabled : .disabled
+    }
+    /// 공기압 정수(psi)와 색 (38 이하 빨강, 가장 높은 타이어보다 2 이상 낮으면 노랑)
+    var psi: [Int?] { tires.map { $0.map { Int($0.rounded()) } } }
+    func tireTint(_ i: Int) -> Color {
+        let all = psi
+        guard let v = all[i] else { return Color(white: 0.92) }
+        if v <= 38 { return Palette.red }
+        if (all.compactMap { $0 }.max() ?? v) - v >= 2 { return Palette.amber }
+        return Color(white: 0.92)
+    }
 
     func tapDoor(_ i: Int) {
         guard operable, !isOpen(doors[i]), !pendingDoors.contains(i) else { return }

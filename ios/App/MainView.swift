@@ -31,7 +31,7 @@ struct ClusterLayout {
             leftClosed = CGRect(x: peek - 150, y: band - 28, width: 150, height: 56)
             leftOpen = CGRect(x: 12, y: band - 30, width: 178, height: 60)
             rightClosed = CGRect(x: W - peek, y: band - 28, width: 150, height: 56)
-            rightOpen = CGRect(x: 12, y: ins.top + 4, width: W - 24, height: min(380, H - ins.top - ins.bottom - 8))
+            rightOpen = CGRect(x: 12, y: ins.top + 4, width: W - 24, height: min(450, H - ins.top - ins.bottom - 8))
         } else {
             let top = ins.top + 26
             let bh = H - ins.bottom - top - 14
@@ -78,6 +78,9 @@ enum Palette {
     static let red = Color(red: 1.0, green: 0.33, blue: 0.33)
     static let card = Color(red: 0.090, green: 0.098, blue: 0.114)
     static let live = Color(white: 0.80)          // 누를 수 있는 문
+    static let neon = Color(red: 0.37, green: 0.91, blue: 1.0)
+    static let neon2 = Color(red: 0.30, green: 0.42, blue: 1.0)
+    static let neonText = Color(red: 0.81, green: 0.96, blue: 1.0)
 }
 
 struct MainView: View {
@@ -92,10 +95,20 @@ struct MainView: View {
             let camOn = store.cameraLimit != nil
             ZStack(alignment: .topLeading) {
                 Palette.bg
-                CarView(L: L)
-                AlbumView(rect: L.album, big: L.album.width > 320)
-                    .frame(width: L.album.width, height: L.album.height)
-                    .position(x: L.album.midX, y: L.album.midY)
+                let ring = store.theme == .halo && L.land
+                let art = ring ? HaloView.innerAlbum(L) : L.album
+                Group {
+                    switch store.theme {
+                    case .basic: CarView(L: L)
+                    case .glass: GlassCarView(L: L)
+                    case .halo: HaloView(L: L)
+                    case .neon: NeonCarView(L: L)
+                    }
+                }
+                .transition(.opacity)
+                AlbumView(rect: art, big: art.width > 320, circle: ring)
+                    .frame(width: art.width, height: art.height)
+                    .position(x: art.midX, y: art.midY)
 
                 // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
                 SideCard(rect: camOn ? L.leftOpen : L.leftClosed, openSize: L.leftOpen.size, open: camOn, fromRight: false) {
@@ -126,6 +139,7 @@ struct MainView: View {
             .animation(.spring(response: 0.6, dampingFraction: 0.86), value: L.land)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
+            .animation(.easeInOut(duration: 0.35), value: store.theme)
         }
         .ignoresSafeArea(.keyboard)
         .background(Palette.bg.ignoresSafeArea())
@@ -236,15 +250,14 @@ struct CarView: View {
             }
 
             // 바퀴 + 공기압(차 밖)
-            let psi = store.tires.map { $0.map { Int($0.rounded()) } }
-            let top = psi.compactMap { $0 }.max() ?? 0
+            let psi = store.psi
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0
                 let y = L.wheelY[i / 2]
                 RoundedRectangle(cornerRadius: 5).fill(Palette.part)
                     .frame(width: 10, height: L.wheelH)
                     .position(x: left ? b.minX - 2 : b.maxX + 2, y: y + L.wheelH / 2)
-                TireLabel(psi: psi[i], tint: Self.tireTint(psi[i], top: top), alignRight: left)
+                TireLabel(psi: psi[i], tint: store.tireTint(i), alignRight: left)
                     .frame(width: 76, height: 50, alignment: left ? .trailing : .leading)
                     .position(x: left ? b.minX - 18 - 38 : b.maxX + 18 + 38, y: y + L.wheelH / 2)
             }
@@ -255,28 +268,8 @@ struct CarView: View {
             }
 
             // 프렁크(앞) · 트렁크(뒤)
-            PillButton(title: store.isOpen(store.frunk) ? "프렁크 열림" : "프렁크",
-                       state: store.isOpen(store.frunk) ? .open : (store.pendingFrunk ? .busy : (store.operable ? .enabled : .disabled))) {
-                store.tapFrunk()
-            }
-                .frame(width: L.pillW, height: 44)
-                .position(x: b.midX, y: b.minY + 1)
-            PillButton(title: store.isOpen(store.trunk) ? "트렁크 열림" : "트렁크",
-                       state: store.pendingTrunk ? .busy : (store.isOpen(store.trunk) ? .open : (store.operable ? .enabled : .disabled)),
-                       tapWhenOpen: store.operable) {
-                store.tapTrunk()
-            }
-                .frame(width: L.pillW, height: 44)
-                .position(x: b.midX, y: b.maxY - 1)
+            FrunkTrunk(L: L, frunkY: b.minY + 1, trunkY: b.maxY - 1, width: L.pillW)
         }
-    }
-
-    /// 38 이하 빨강, 가장 높은 타이어보다 2 이상 낮으면 노랑
-    static func tireTint(_ v: Int?, top: Int) -> Color {
-        guard let v else { return Color(white: 0.92) }
-        if v <= 38 { return Palette.red }
-        if top - v >= 2 { return Palette.amber }
-        return Color(white: 0.92)
     }
 
     private func glass(_ r: CGRect, r radius: CGFloat) -> some View {
@@ -309,12 +302,17 @@ struct DoorView: View {
                     .offset(x: left ? -20 : 20)
                     .transition(.opacity)
             }
-            RoundedRectangle(cornerRadius: 5)
-                .fill(open ? Palette.blue : (enabled ? Palette.live : Palette.card))
-                .overlay(RoundedRectangle(cornerRadius: 5)
-                    .stroke(enabled || open ? Color.clear : Palette.part, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .shadow(color: open ? Palette.blue.opacity(0.6) : (busy && blink ? Color.white.opacity(0.9) : .clear), radius: 9)
-                .frame(width: enabled ? 12 : 10, height: height)
+            let th = store.theme
+            let liveColor: Color = th == .neon ? Color(red: 0.91, green: 0.97, blue: 1.0) : Palette.live
+            let deadEdge: Color = th == .neon ? Palette.neon.opacity(0.35) : Palette.part
+            let w: CGFloat = th == .basic ? (enabled ? 12 : 10) : (open ? 8 : (enabled ? 6 : 5))
+            RoundedRectangle(cornerRadius: w / 2)
+                .fill(open ? Palette.blue : (enabled ? liveColor : Palette.card))
+                .overlay(RoundedRectangle(cornerRadius: w / 2)
+                    .stroke(enabled || open ? Color.clear : deadEdge, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                .shadow(color: open ? Palette.blue.opacity(0.7)
+                        : (busy && blink ? Color.white.opacity(0.9) : (th == .neon && enabled ? Palette.neon.opacity(0.6) : .clear)), radius: 9)
+                .frame(width: w, height: height)
                 .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
                 .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
         }
@@ -341,6 +339,7 @@ struct DoorView: View {
 enum PartState { case disabled, enabled, busy, open }
 
 struct PillButton: View {
+    @EnvironmentObject var store: CarStore
     let title: String
     let state: PartState
     var tapWhenOpen = false        // 트렁크처럼 열린 상태에서 눌러 닫을 수 있을 때
@@ -348,12 +347,15 @@ struct PillButton: View {
     @State private var blink = false
 
     var body: some View {
+        let neon = store.theme == .neon
         let fill: Color = state == .open ? Palette.blue
-            : (state == .disabled ? Palette.card : Color(red: 0.19, green: 0.21, blue: 0.25))
+            : (state == .disabled ? Palette.card : (neon ? Palette.bg : Color(red: 0.19, green: 0.21, blue: 0.25)))
         let text: Color = state == .open ? Color(red: 0.02, green: 0.07, blue: 0.16)
-            : (state == .disabled ? Color(white: 0.38) : Color(white: 0.95))
+            : (state == .disabled ? Color(white: 0.38) : (neon ? Palette.neonText : Color(white: 0.95)))
+        let base: Color = neon ? Palette.neon : Color.white
         let edge: Color = state == .open ? Palette.blue
-            : (state == .disabled ? Palette.part : Color.white.opacity(state == .busy && blink ? 0.95 : 0.45))
+            : (state == .disabled ? (neon ? Palette.neon.opacity(0.3) : Palette.part)
+               : base.opacity(state == .busy && blink ? 0.95 : (neon ? 0.7 : 0.45)))
         Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
             Text(title)
                 .font(.system(size: 14, weight: state == .disabled ? .medium : .bold))
@@ -364,6 +366,7 @@ struct PillButton: View {
                 .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1 : 1.5,
                                                                    dash: state == .disabled ? [4, 4] : [])))
                 .compositingGroup()
+                .shadow(color: state == .open ? Palette.blue.opacity(neon ? 0.6 : 0) : (neon && state != .disabled ? Palette.neon.opacity(0.35) : .clear), radius: 8)
                 .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
@@ -424,6 +427,7 @@ struct AlbumView: View {
     @EnvironmentObject var store: CarStore
     let rect: CGRect
     let big: Bool
+    var circle = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -449,13 +453,15 @@ struct AlbumView: View {
                             size: big ? 15 : 13, weight: .regular, color: Color(white: 0.85))
                         .id(store.artist + store.album)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 18)
+                .padding(.horizontal, circle ? rect.width * 0.16 : 20)
+                .padding(.bottom, circle ? rect.height * 0.14 : 18)
             }
         }
         .frame(width: rect.width, height: rect.height)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+        .clipShape(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous)
+            .stroke(store.theme == .neon ? Palette.neon.opacity(0.35) : .clear, lineWidth: 1))
+        .shadow(color: store.theme == .neon ? Palette.neon.opacity(0.15) : .black.opacity(0.45), radius: 20, y: store.theme == .neon ? 0 : 10)
     }
 }
 

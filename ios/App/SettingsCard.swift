@@ -25,6 +25,7 @@ struct SettingsCard: View {
     }
 
     var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("설정").font(.system(size: 17, weight: .bold))
@@ -77,7 +78,21 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("테마").font(.system(size: 13)).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach(Theme.allCases) { t in
+                        let on = store.theme == t
+                        Button { store.theme = t } label: {
+                            Text(t.name).font(.system(size: 14, weight: on ? .bold : .medium))
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(on ? Palette.blue : Color.white.opacity(0.07)))
+                                .foregroundStyle(on ? Color.black : Color.white.opacity(0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 row("버전") { Text(version).foregroundStyle(.secondary) }
@@ -87,6 +102,7 @@ struct SettingsCard: View {
         }
         .font(.system(size: 14))
         .padding(16)
+        }
         .onAppear { vinInput = store.vin }
     }
 
