@@ -53,8 +53,12 @@ def main(paths):
             if not (33 <= lat <= 39 and 124 <= lon <= 132) or spd <= 0 or spd > 150:
                 skipped += 1
                 continue
-            if '신호' in kind and '과속' not in kind and '속도' not in kind:
-                skipped += 1        # 신호위반 전용 카메라
+            codes = {c.strip().lstrip('0') for c in kind.split('+') if c.strip()}
+            if codes and codes <= {'3', '4'}:
+                skipped += 1        # 주정차·기타 단속 전용(코드 3·4)
+                continue
+            if '주정차' in kind or ('신호' in kind and '과속' not in kind and '속도' not in kind):
+                skipped += 1
                 continue
             road = col(r, '도로종류')
             flags = 1 if ('고속' in road or road in ('1', '01') or spd >= 100) else 0
