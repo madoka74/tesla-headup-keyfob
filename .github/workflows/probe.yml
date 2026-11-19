@@ -6,7 +6,10 @@ jobs:
     steps:
       - run: |
           UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
-          curl -sS -m 40 -A "$UA" -o p.html 'https://www.data.go.kr/data/15028200/standard.do'
-          grep -n -B3 -A25 'stdFileDown.do' p.html | cut -c1-220 | head -90
-          echo ======
-          grep -n -oE "(publicDataPk|publicDataDetailPk|atchFileId|fileDetailSn|dataSetId|stdDataNm)[^,;]{0,80}" p.html | head -30
+          curl -sS -m 40 -A "$UA" -c cj -o p.html 'https://www.data.go.kr/data/15028200/standard.do'
+          grep -n -B2 -A12 'id="file"' p.html | cut -c1-200 | head -40
+          for body in "publicDataPk=15028200&file=csv" "publicDataPk=15028200&publicDataDetailPk=&file=csv"; do
+            curl -sS -m 120 -A "$UA" -b cj -e 'https://www.data.go.kr/data/15028200/standard.do' -X POST -d "$body" -D h.txt -o out.bin 'https://www.data.go.kr/tcs/dss/stdFileDown.do'
+            echo "== $body"; grep -iE "^(HTTP|content-type|content-disposition|content-length)" h.txt; ls -la out.bin; head -c 400 out.bin | iconv -f cp949 -t utf-8 2>/dev/null || head -c 300 out.bin
+            echo
+          done
