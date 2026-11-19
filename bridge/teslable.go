@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,12 +42,12 @@ func LocalName(vin string) string {
 }
 
 // PublicKey는 32바이트 개인키 스칼라에서 65바이트 공개키(비압축)를 만듭니다.
-func PublicKey(privateScalar []byte) ([]byte, error) {
+func PublicKey(privateScalar []byte) []byte {
 	k, err := ecdh.P256().NewPrivateKey(privateScalar)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	return k.PublicKey().Bytes(), nil
+	return k.PublicKey().Bytes()
 }
 
 type conn struct {
@@ -59,11 +60,11 @@ type conn struct {
 	closed bool
 }
 
-func (c *conn) Receive() <-chan []byte                   { return c.inbox }
-func (c *conn) VIN() string                              { return c.vin }
+func (c *conn) Receive() <-chan []byte                    { return c.inbox }
+func (c *conn) VIN() string                               { return c.vin }
 func (c *conn) PreferredAuthMethod() connector.AuthMethod { return connector.AuthMethodGCM }
-func (c *conn) RetryInterval() time.Duration             { return time.Second }
-func (c *conn) AllowedLatency() time.Duration            { return 4 * time.Second }
+func (c *conn) RetryInterval() time.Duration              { return time.Second }
+func (c *conn) AllowedLatency() time.Duration             { return 4 * time.Second }
 
 func (c *conn) Close() {
 	c.mu.Lock()
@@ -111,12 +112,12 @@ func (c *conn) feed(p []byte) {
 
 // Client는 한 번의 블루투스 연결 동안 쓰는 차 연결입니다.
 type Client struct {
-	c        *conn
-	v        *vehicle.Vehicle
-	pub      *ecdh.PublicKey
-	infoOK   bool
-	vcsecOK  bool
-	mu       sync.Mutex
+	c       *conn
+	v       *vehicle.Vehicle
+	pub     *ecdh.PublicKey
+	infoOK  bool
+	vcsecOK bool
+	mu      sync.Mutex
 }
 
 // NewClient는 연결을 만들고 디스패처를 시작합니다. privateScalar는 32바이트.
@@ -168,14 +169,10 @@ func (cl *Client) StartSecurity() error {
 	return nil
 }
 
-// StartInfotainment는 인포테인먼트 세션을 엽니다(차가 깨어 있어야 함, 필요하면 깨움).
+// StartInfotainment는 인포테인먼트 세션을 엽니다(차가 깨어 있어야 함 — 깨우지는 않음).
 func (cl *Client) StartInfotainment() error {
-	ctx, cancel := ctxSec(20)
+	ctx, cancel := ctxSec(8)
 	defer cancel()
-	if st, err := cl.v.BodyControllerState(ctx); err == nil &&
-		st.GetVehicleSleepStatus() == vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP {
-		_ = cl.v.Wakeup(ctx)
-	}
 	if err := cl.v.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT}); err != nil {
 		return err
 	}
@@ -265,25 +262,25 @@ type bodyJSON struct {
 }
 
 // BodyStatus는 문·트렁크·잠금 상태를 JSON으로 돌려줍니다(보안 장치, 차가 자도 됨).
-func (cl *Client) BodyStatus() (string, error) {
+func (cl *Client) BodyStatus() string {
 	ctx, cancel := ctxSec(6)
 	defer cancel()
 	st, err := cl.v.BodyControllerState(ctx)
 	if err != nil {
-		return "", err
+		return errJSON(err)
 	}
 	c := st.GetClosureStatuses()
 	b := bodyJSON{
 		Doors: [4]int{int(c.GetFrontDriverDoor()), int(c.GetFrontPassengerDoor()),
 			int(c.GetRearDriverDoor()), int(c.GetRearPassengerDoor())},
-		Trunk:  int(c.GetRearTrunk()),
-		Frunk:  int(c.GetFrontTrunk()),
+		Trunk: int(c.GetRearTrunk()),
+		Frunk: int(c.GetFrontTrunk()),
 		Locked: st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED ||
 			st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_SELECTIVE_UNLOCKED,
 		Asleep: st.GetVehicleSleepStatus() == vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP,
 	}
 	out, _ := json.Marshal(b)
-	return string(out), nil
+	return string(out)
 }
 
 type tireJSON struct {
@@ -292,12 +289,12 @@ type tireJSON struct {
 }
 
 // TirePressure는 공기압(bar)을 JSON으로 돌려줍니다(인포테인먼트 필요).
-func (cl *Client) TirePressure() (string, error) {
+func (cl *Client) TirePressure() string {
 	ctx, cancel := ctxSec(8)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryTirePressure)
 	if err != nil {
-		return "", err
+		return errJSON(err)
 	}
 	t := d.GetTirePressureState()
 	j := tireJSON{
@@ -307,7 +304,7 @@ func (cl *Client) TirePressure() (string, error) {
 			t.GetTpmsHardWarningRl() || t.GetTpmsSoftWarningRl(), t.GetTpmsHardWarningRr() || t.GetTpmsSoftWarningRr()},
 	}
 	out, _ := json.Marshal(j)
-	return string(out), nil
+	return string(out)
 }
 
 type mediaJSON struct {
@@ -320,18 +317,18 @@ type mediaJSON struct {
 }
 
 // Media는 지금 재생 중인 곡 정보를 JSON으로 돌려줍니다(인포테인먼트 필요).
-func (cl *Client) Media() (string, error) {
+func (cl *Client) Media() string {
 	ctx, cancel := ctxSec(8)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryMedia)
 	if err != nil {
-		return "", err
+		return errJSON(err)
 	}
 	m := d.GetMediaState()
 	j := mediaJSON{
 		Title:   m.GetNowPlayingTitle(),
 		Artist:  m.GetNowPlayingArtist(),
-		Playing: m.GetMediaPlaybackStatus().String() == "Playing",
+		Playing: strings.Contains(strings.ToLower(m.GetMediaPlaybackStatus().String()), "play"),
 	}
 	if dd, err := cl.v.GetState(ctx, vehicle.StateCategoryMediaDetail); err == nil {
 		md := dd.GetMediaDetailState()
@@ -340,25 +337,32 @@ func (cl *Client) Media() (string, error) {
 		j.Source = md.GetNowPlayingSourceString()
 	}
 	out, _ := json.Marshal(j)
-	return string(out), nil
+	return string(out)
 }
 
-// SpeedKmh는 차가 알려 주는 현재 속도(km/h)를 돌려줍니다. 값이 없으면 -1.
-func (cl *Client) SpeedKmh() (float64, error) {
+// Drive는 차가 알려 주는 현재 속도(km/h)를 JSON으로 돌려줍니다 {"kmh": 숫자}. 값이 없으면 -1.
+func (cl *Client) Drive() string {
 	ctx, cancel := ctxSec(4)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryDrive)
 	if err != nil {
-		return -1, err
+		return errJSON(err)
 	}
 	ds := d.GetDriveState()
-	if ds == nil {
-		return -1, nil
+	kmh := -1.0
+	if ds != nil {
+		// 차량 데이터의 속도 단위는 mph
+		mph := float64(ds.GetSpeedFloat())
+		if mph == 0 {
+			mph = float64(ds.GetSpeed())
+		}
+		kmh = mph * 1.609344
 	}
-	// 차량 데이터의 속도 단위는 mph
-	mph := float64(ds.GetSpeedFloat())
-	if mph == 0 {
-		mph = float64(ds.GetSpeed())
-	}
-	return mph * 1.609344, nil
+	out, _ := json.Marshal(map[string]float64{"kmh": kmh})
+	return string(out)
+}
+
+func errJSON(err error) string {
+	out, _ := json.Marshal(map[string]string{"err": err.Error()})
+	return string(out)
 }

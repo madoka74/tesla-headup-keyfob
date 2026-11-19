@@ -1,0 +1,92 @@
+# 아이폰 앱 빌드 → TestFlight 업로드
+# ios/·bridge/ 파일을 main에 올리면 자동으로 돌고, Actions 탭에서 'Run workflow'로 직접 돌릴 수도 있음.
+# 필요한 저장소 Secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, SIGN_P12, SIGN_P12_PASSWORD (다른 앱과 같은 값)
+name: iOS TestFlight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'bridge/**', '.github/workflows/ios.yml']
+concurrency: { group: ios, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.24', cache-dependency-path: bridge/go.mod }
+      - name: 테슬라 블루투스 다리(Go → Teslable.xcframework) 만들기
+        run: |
+          cd bridge
+          go mod tidy
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind
+          gomobile init
+          gomobile bind -target ios -iosversion 17.0 -o ../ios/Frameworks/Teslable.xcframework .
+          ls ../ios/Frameworks/Teslable.xcframework
+      - name: XcodeGen으로 프로젝트 만들기
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: Secrets가 없으면 서명 없이 컴파일만 확인
+        env: { TEAM: '${{ secrets.APPLE_TEAM_ID }}' }
+        run: |
+          if [ -n "$TEAM" ]; then exit 0; fi
+          set -o pipefail
+          xcodebuild -project ios/HeadupKeyfob.xcodeproj -scheme HeadupKeyfob -configuration Release \
+            -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -n 60
+          echo "::error::컴파일은 됨. TestFlight 업로드에는 저장소 Secrets(APPLE_TEAM_ID 등)가 필요합니다."
+          exit 1
+      - name: App Store Connect API 키 준비
+        env: { ASC_KEY_P8: '${{ secrets.ASC_KEY_P8 }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey.p8"
+      - name: 고정 서명 인증서 넣기 (SIGN_P12가 있을 때만)
+        env:
+          P12: ${{ secrets.SIGN_P12 }}
+          PW: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then echo "SIGN_P12 없음: 빌드마다 새 개발 인증서가 만들어집니다"; exit 0; fi
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          security create-keychain -p tmp "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p tmp "$KC"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P "$PW" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple: -k tmp "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KC"
+      - name: 빌드(아카이브)
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          VER=$(python3 -c "import json;print(json.load(open('ios/version.json'))['version'])")
+          BUILD=$(( ${{ github.run_number }} + 100 ))
+          xcodebuild -project ios/HeadupKeyfob.xcodeproj -scheme HeadupKeyfob -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/HeadupKeyfob.xcarchive" archive \
+            DEVELOPMENT_TEAM="$TEAM" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$KID" -authenticationKeyIssuerID "$ISS" 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -n 200
+          test -d "$RUNNER_TEMP/HeadupKeyfob.xcarchive"
+      - name: 빌드 오류만 모아 보기
+        if: failure()
+        run: grep -nE "error:|ARCHIVE FAILED|Code Signing|No profiles|requires a provisioning" "$RUNNER_TEMP/build.log" | head -n 80 || true
+      - name: TestFlight로 올리기
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          sed "s/TEAM_ID/$TEAM/" ios/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/HeadupKeyfob.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/out" \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$KID" -authenticationKeyIssuerID "$ISS"
