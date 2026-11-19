@@ -1,0 +1,13 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          q() { echo "== $1 / $2"; curl -sS -G -m 20 'https://itunes.apple.com/search' --data-urlencode "term=$1" -d media=music -d entity=song -d limit=5 -d country=$2 | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['resultCount']);[print(' ',r.get('artistName'),'|',r.get('trackName'),'|',r.get('collectionName'),'|',r.get('artworkUrl100','')[:60]) for r in d['results']]"; }
+          q "Min Jiwoon Go! (feat. CUBE)" KR
+          q "Min Jiwoon Go!" KR
+          q "Go! (feat. CUBE)" KR
+          q "Min Jiwoon Go! (feat. CUBE)" US
+          q "Min Jiwoon Pink, then grey" KR
