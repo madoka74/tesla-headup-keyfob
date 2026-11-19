@@ -36,6 +36,7 @@ final class CarStore: ObservableObject {
     private let cameras = CameraWatcher()
     private var carKmh: Double?, carAt = Date.distantPast
     private var shift = ""
+    private var shiftAt = Date.distantPast
     private var gpsKmh: Double?, gpsAt = Date.distantPast
     private var active = false
     private var tick: Timer?
@@ -115,6 +116,7 @@ final class CarStore: ObservableObject {
     func applyDrive(kmh: Double, shift s: String) {
         if kmh >= 0 { carKmh = kmh; carAt = Date() }
         shift = s
+        if !s.isEmpty { shiftAt = Date() }
         evaluateSpeed()
     }
 
@@ -138,15 +140,12 @@ final class CarStore: ObservableObject {
         refreshOperable()
     }
 
-    // MARK: 버튼 (문·트렁크·프렁크는 연결돼 있고 서 있을 때만: 파킹이거나 속도 0)
+    // MARK: 버튼 (문·트렁크·프렁크는 연결돼 있고 P일 때만 — 차가 P가 아니면 열기 명령을 받지 않음)
 
     private var canOperate: Bool {
         guard link == .connected else { return false }
-        if shift == "P" { return true }
-        let now = Date()
-        if now.timeIntervalSince(carAt) < 3, let k = carKmh { return k < 0.5 }
-        if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh { return g < 1.5 }
-        return true     // 속도를 모를 때(차가 잠든 상태 등)는 서 있는 것으로 봄
+        if Date().timeIntervalSince(shiftAt) < 3 { return shift == "P" }
+        return true     // 기어를 모를 때(차가 잠든 상태 등 = 주차 중)는 P로 봄
     }
 
     func isOpen(_ s: Int) -> Bool { s == 1 || s == 2 || s == 5 }
