@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   release:
     types: [published, edited]
-permissions: { contents: write }
+permissions: { contents: write, actions: write }
 concurrency: { group: speedlimits, cancel-in-progress: true }
 jobs:
   build:
@@ -32,3 +32,6 @@ jobs:
           git add ios/Resources/speedlimits.bin ios/Resources/speedlimits.json
           git commit -m "제한속도 데이터 갱신" || { echo "바뀐 것 없음"; exit 0; }
           git push
+      - name: 새 자료로 앱 빌드 시작
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh workflow run ios.yml --ref main
