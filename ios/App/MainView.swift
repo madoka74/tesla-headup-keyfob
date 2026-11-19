@@ -98,7 +98,7 @@ struct MainView: View {
                     .position(x: L.album.midX, y: L.album.midY)
 
                 // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
-                SideCard(rect: camOn ? L.leftOpen : L.leftClosed, open: camOn) {
+                SideCard(rect: camOn ? L.leftOpen : L.leftClosed, openSize: L.leftOpen.size, open: camOn, fromRight: false) {
                     CameraCard(vertical: L.land)
                 }
 
@@ -114,7 +114,8 @@ struct MainView: View {
                 if store.showSettings {
                     Color.black.opacity(0.001).onTapGesture { store.showSettings = false }
                 }
-                SideCard(rect: store.showSettings ? L.rightOpen : L.rightClosed, open: store.showSettings) {
+                SideCard(rect: store.showSettings ? L.rightOpen : L.rightClosed, openSize: L.rightOpen.size,
+                         open: store.showSettings, fromRight: true) {
                     SettingsCard()
                 }
 
@@ -131,21 +132,29 @@ struct MainView: View {
     }
 }
 
-/// 화면 가장자리에 아주 조금만 보이다가 열리면 필요한 크기로 나오는 카드
+/// 화면 가장자리에 아주 조금만 보이다가 열리면 필요한 크기로 나오는 카드.
+/// 상자가 먼저 펼쳐지고, 내용은 열린 크기에 고정된 채 상자 모양으로 잘려 보이다가 펼쳐진 뒤 나타남.
 struct SideCard<Content: View>: View {
     let rect: CGRect
+    let openSize: CGSize
     let open: Bool
+    let fromRight: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Palette.card)
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1))
-                .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
-            if open { content().transition(.opacity) }
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        ZStack(alignment: fromRight ? .topTrailing : .topLeading) {
+            shape.fill(Palette.card)
+            content()
+                .frame(width: openSize.width, height: openSize.height)
+                .opacity(open ? 1 : 0)
+                .animation(open ? .easeOut(duration: 0.22).delay(0.3) : .easeIn(duration: 0.08), value: open)
+                .allowsHitTesting(open)
         }
-        .frame(width: rect.width, height: rect.height)
+        .frame(width: rect.width, height: rect.height, alignment: fromRight ? .topTrailing : .topLeading)
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
         .position(x: rect.midX, y: rect.midY)
     }
 }
@@ -247,13 +256,16 @@ struct CarView: View {
 
             // 프렁크(앞) · 트렁크(뒤)
             PillButton(title: store.isOpen(store.frunk) ? "프렁크 열림" : "프렁크",
-                       on: store.isOpen(store.frunk), enabled: store.operable && !store.isOpen(store.frunk),
-                       busy: store.pendingFrunk) { store.tapFrunk() }
+                       state: store.isOpen(store.frunk) ? .open : (store.pendingFrunk ? .busy : (store.operable ? .enabled : .disabled))) {
+                store.tapFrunk()
+            }
                 .frame(width: L.pillW, height: 44)
                 .position(x: b.midX, y: b.minY + 1)
             PillButton(title: store.isOpen(store.trunk) ? "트렁크 열림" : "트렁크",
-                       on: store.isOpen(store.trunk), enabled: store.operable,
-                       busy: store.pendingTrunk) { store.tapTrunk() }
+                       state: store.pendingTrunk ? .busy : (store.isOpen(store.trunk) ? .open : (store.operable ? .enabled : .disabled)),
+                       tapWhenOpen: store.operable) {
+                store.tapTrunk()
+            }
                 .frame(width: L.pillW, height: 44)
                 .position(x: b.midX, y: b.maxY - 1)
         }
@@ -301,9 +313,8 @@ struct DoorView: View {
                 .fill(open ? Palette.blue : (enabled ? Palette.live : Palette.card))
                 .overlay(RoundedRectangle(cornerRadius: 5)
                     .stroke(enabled || open ? Color.clear : Palette.part, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .shadow(color: open ? Palette.blue.opacity(0.6) : .clear, radius: 9)
+                .shadow(color: open ? Palette.blue.opacity(0.6) : (busy && blink ? Color.white.opacity(0.9) : .clear), radius: 9)
                 .frame(width: enabled ? 12 : 10, height: height)
-                .opacity(busy ? (blink ? 0.35 : 1) : 1)
                 .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
                 .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
         }
@@ -321,29 +332,47 @@ struct DoorView: View {
     }
 }
 
+/// 버튼 상태 규칙 (문·프렁크·트렁크 공통)
+/// - 비활성: 어두운 바탕 + 점선 테두리 + 흐린 글자
+/// - 활성: 밝은 바탕 + 실선 테두리 + 밝은 글자
+/// - 보내는 중: 활성 모양 + 테두리가 깜빡임
+/// - 열림: 파란 바탕
+/// 어느 상태든 바탕은 불투명이라 뒤의 차 선이 비치지 않음.
+enum PartState { case disabled, enabled, busy, open }
+
 struct PillButton: View {
     let title: String
-    let on: Bool
-    let enabled: Bool
-    let busy: Bool
+    let state: PartState
+    var tapWhenOpen = false        // 트렁크처럼 열린 상태에서 눌러 닫을 수 있을 때
     let action: () -> Void
+    @State private var blink = false
 
     var body: some View {
-        Button(action: action) {
+        let fill: Color = state == .open ? Palette.blue
+            : (state == .disabled ? Palette.card : Color(red: 0.19, green: 0.21, blue: 0.25))
+        let text: Color = state == .open ? Color(red: 0.02, green: 0.07, blue: 0.16)
+            : (state == .disabled ? Color(white: 0.38) : Color(white: 0.95))
+        let edge: Color = state == .open ? Palette.blue
+            : (state == .disabled ? Palette.part : Color.white.opacity(state == .busy && blink ? 0.95 : 0.45))
+        Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
             Text(title)
-                .font(.system(size: 14, weight: on || enabled ? .bold : .medium))
-                .foregroundStyle(on ? Color(red: 0.02, green: 0.07, blue: 0.16) : (enabled ? Color(white: 0.95) : Color(white: 0.38)))
+                .font(.system(size: 14, weight: state == .disabled ? .medium : .bold))
+                .foregroundStyle(text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Capsule().fill(on ? Palette.blue : (enabled ? Color(red: 0.19, green: 0.21, blue: 0.25) : Palette.card)))
-                .overlay(Capsule().stroke(on ? Palette.blue : (enabled ? Color.white.opacity(0.45) : Palette.part.opacity(0.6)),
-                                          style: StrokeStyle(lineWidth: enabled || on ? 1.5 : 1, dash: enabled || on ? [] : [4, 4])))
-                .opacity(busy ? 0.55 : 1)
+                .background(Capsule().fill(fill))
+                .background(Capsule().fill(Palette.bg))
+                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1 : 1.5,
+                                                                   dash: state == .disabled ? [4, 4] : [])))
+                .compositingGroup()
                 .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
-        .animation(.easeInOut(duration: 0.25), value: on)
-        .animation(.easeInOut(duration: 0.25), value: enabled)
+        .animation(.easeInOut(duration: 0.25), value: state)
+        .onChange(of: state) { _, s in
+            if s == .busy { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
+            else { withAnimation(.default) { blink = false } }
+        }
+        .accessibilityLabel(title + (state == .disabled ? ", 지금은 누를 수 없음" : ""))
     }
 }
 
@@ -397,7 +426,7 @@ struct AlbumView: View {
     let big: Bool
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .bottom) {
             if let img = store.artwork {
                 Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: rect.width, height: rect.height).clipped()
@@ -413,7 +442,7 @@ struct AlbumView: View {
                 LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                     .frame(height: rect.height * 0.46)
                     .frame(maxHeight: .infinity, alignment: .bottom)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .center, spacing: 3) {
                     Marquee(text: store.title, size: big ? 24 : 20, weight: .bold, color: .white)
                         .id(store.title)
                     Marquee(text: [store.artist, store.album].filter { !$0.isEmpty }.joined(separator: " · "),
@@ -452,6 +481,7 @@ struct Marquee: View {
                         .onAppear { textW = t.size.width }
                         .onChange(of: t.size.width) { _, w in textW = w }
                 })
+                .frame(width: max(g.size.width, textW), alignment: over > 0 ? .leading : .center)
                 .offset(x: go ? -over : 0)
                 .animation(over > 0 ? Animation.easeInOut(duration: Double(over) / 26 + 1.2).delay(1.6).repeatForever(autoreverses: true) : nil,
                            value: go)

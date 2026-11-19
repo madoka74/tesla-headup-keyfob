@@ -18,35 +18,56 @@ enum Artwork {
         }
     }
 
+    /// 한국 스토어에 없는 곡이 많아(영문 표기 아티스트 등) 한국 → 미국 순서로 찾음
     private static func search(title: String, artist: String, album: String) async -> UIImage? {
+        for country in ["KR", "US"] {
+            if let u = await lookup(term: "\(artist) \(title)", entity: "song", country: country, title: title, artist: artist, album: album) {
+                return await load(u)
+            }
+        }
+        if !album.isEmpty {
+            for country in ["KR", "US"] {
+                if let u = await lookup(term: "\(artist) \(album)", entity: "album", country: country, title: "", artist: artist, album: album) {
+                    return await load(u)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func load(_ url: URL) async -> UIImage? {
+        guard let (d, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return UIImage(data: d)
+    }
+
+    private static func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    private static func lookup(term: String, entity: String, country: String,
+                               title: String, artist: String, album: String) async -> URL? {
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [
-            .init(name: "term", value: "\(artist) \(title)"),
+            .init(name: "term", value: term),
             .init(name: "media", value: "music"),
-            .init(name: "entity", value: "song"),
+            .init(name: "entity", value: entity),
             .init(name: "limit", value: "10"),
-            .init(name: "country", value: "KR"),
+            .init(name: "country", value: country),
         ]
         guard let url = c.url,
               let (d, _) = try? await URLSession.shared.data(from: url),
               let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let results = j["results"] as? [[String: Any]], !results.isEmpty else { return nil }
-        func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let a = norm(artist), t = norm(title), al = norm(album)
         func score(_ r: [String: Any]) -> Int {
             var s = 0
             let ra = norm(r["artistName"] as? String ?? ""), rt = norm(r["trackName"] as? String ?? "")
             let rc = norm(r["collectionName"] as? String ?? "")
-            if !a.isEmpty && (ra.contains(a) || a.contains(ra)) { s += 3 }
-            if !t.isEmpty && (rt.contains(t) || t.contains(rt)) { s += 2 }
-            if !al.isEmpty && (rc.contains(al) || al.contains(rc)) { s += 2 }
+            if !a.isEmpty && !ra.isEmpty && (ra.contains(a) || a.contains(ra)) { s += 3 }
+            if !t.isEmpty && !rt.isEmpty && (rt.contains(t) || t.contains(rt)) { s += 2 }
+            if !al.isEmpty && !rc.isEmpty && (rc.contains(al) || al.contains(rc)) { s += 2 }
             return s
         }
-        let pick = results.max { score($0) < score($1) }
-        guard let r = pick, score(r) >= 3,
-              let small = r["artworkUrl100"] as? String,
-              let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "1200x1200bb")),
-              let (img, _) = try? await URLSession.shared.data(from: big) else { return nil }
-        return UIImage(data: img)
+        guard let r = results.max(by: { score($0) < score($1) }), score(r) >= 4,
+              let small = r["artworkUrl100"] as? String else { return nil }
+        return URL(string: small.replacingOccurrences(of: "100x100bb", with: "1200x1200bb"))
     }
 }
