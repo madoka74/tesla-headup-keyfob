@@ -157,18 +157,19 @@ struct SideCard<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        ZStack(alignment: fromRight ? .topTrailing : .topLeading) {
-            shape.fill(Palette.card)
-            content()
-                .frame(width: openSize.width, height: openSize.height)
-                .opacity(open ? 1 : 0)
-                .animation(open ? .easeOut(duration: 0.22).delay(0.3) : .easeIn(duration: 0.08), value: open)
-                .allowsHitTesting(open)
-        }
-        .frame(width: rect.width, height: rect.height, alignment: fromRight ? .topTrailing : .topLeading)
-        .clipShape(shape)
-        .overlay(shape.stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
+        content()
+            .frame(width: openSize.width, height: openSize.height)
+            .opacity(open ? 1 : 0)
+            .animation(open ? .easeOut(duration: 0.22).delay(0.3) : .easeIn(duration: 0.08), value: open)
+            .allowsHitTesting(open)
+            // 카드 상자 크기에 맞춤 (내용은 열린 크기로 고정된 채 넘침 → 상자 모양으로 자름)
+            .frame(width: rect.width, height: rect.height, alignment: fromRight ? .topTrailing : .topLeading)
+            .background(shape.fill(Palette.card))
+            .clipShape(shape)
+            // 눌림 영역도 상자 안으로만 (안 그러면 넘친 내용 자리가 다른 버튼을 가림)
+            .contentShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
         .position(x: rect.midX, y: rect.midY)
     }
 }
