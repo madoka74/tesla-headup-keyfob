@@ -42,9 +42,9 @@ struct ClusterLayout {
             gear = CGPoint(x: W - ins.trailing - 20, y: 26)
             bt = CGPoint(x: W - ins.trailing - 62, y: 26)
             let mid = H / 2
-            leftClosed = CGRect(x: ins.leading + peek - 112, y: mid - 75, width: 112, height: 150)
-            leftOpen = CGRect(x: ins.leading + 8, y: mid - 82, width: 112, height: 164)
-            rightClosed = CGRect(x: W - ins.trailing - peek, y: mid - 75, width: 112, height: 150)
+            leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
+            leftOpen = CGRect(x: ins.leading + 8, y: mid - 70, width: 104, height: 140)
+            rightClosed = CGRect(x: W - peek, y: mid - 70, width: 112, height: 140)
             let rh = min(370, H - ins.bottom - 20)
             rightOpen = CGRect(x: W - ins.trailing - 8 - 330, y: 10, width: 330, height: rh)
         }
@@ -161,8 +161,8 @@ struct CameraCard: View {
         let over = store.speeding
         Group {
             if vertical {
-                VStack(spacing: 8) {
-                    LimitSign(limit: limit, size: 64)
+                VStack(spacing: 6) {
+                    LimitSign(limit: limit, size: 58)
                     Text(speed).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(over ? Palette.red : .white)
                     Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub)
