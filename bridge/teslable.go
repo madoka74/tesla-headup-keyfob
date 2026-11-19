@@ -1,0 +1,364 @@
+// Package teslable는 앱(Swift)의 블루투스 연결 위에서 테슬라 공식 vehicle-command
+// 프로토콜(세션·암호화·명령)을 실행하는 다리입니다. gomobile bind로 iOS 프레임워크가 됩니다.
+//
+// 역할 나눔:
+//   - Swift: CoreBluetooth로 차를 찾고 연결, 받은 조각을 Feed()로 넘김, Write()로 받은 묶음을 MTU 조각으로 나눠 씀
+//   - Go: 길이 머리(2바이트) 붙이기·조각 모으기, 세션, 암호화, 명령·상태 읽기
+package teslable
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/sha1"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/teslamotors/vehicle-command/pkg/connector"
+	"github.com/teslamotors/vehicle-command/pkg/protocol"
+	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
+	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/vcsec"
+	"github.com/teslamotors/vehicle-command/pkg/vehicle"
+	"google.golang.org/protobuf/proto"
+)
+
+// Transport는 Swift가 구현합니다.
+type Transport interface {
+	// Write는 길이 머리가 붙은 한 묶음을 차에 씁니다(Swift가 MTU 크기로 나눠 순서대로 씀).
+	Write(frame []byte) error
+	// Close는 블루투스 연결을 끊습니다.
+	Close()
+}
+
+const maxMessage = 1024
+
+// LocalName은 VIN으로 차가 광고하는 블루투스 이름을 만듭니다 (S + SHA1(VIN) 앞 8바이트 + C).
+func LocalName(vin string) string {
+	d := sha1.Sum([]byte(vin))
+	return fmt.Sprintf("S%02xC", d[:8])
+}
+
+// PublicKey는 32바이트 개인키 스칼라에서 65바이트 공개키(비압축)를 만듭니다.
+func PublicKey(privateScalar []byte) ([]byte, error) {
+	k, err := ecdh.P256().NewPrivateKey(privateScalar)
+	if err != nil {
+		return nil, err
+	}
+	return k.PublicKey().Bytes(), nil
+}
+
+type conn struct {
+	vin    string
+	t      Transport
+	inbox  chan []byte
+	mu     sync.Mutex
+	buf    []byte
+	lastRx time.Time
+	closed bool
+}
+
+func (c *conn) Receive() <-chan []byte                   { return c.inbox }
+func (c *conn) VIN() string                              { return c.vin }
+func (c *conn) PreferredAuthMethod() connector.AuthMethod { return connector.AuthMethodGCM }
+func (c *conn) RetryInterval() time.Duration             { return time.Second }
+func (c *conn) AllowedLatency() time.Duration            { return 4 * time.Second }
+
+func (c *conn) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	c.t.Close()
+}
+
+func (c *conn) Send(_ context.Context, b []byte) error {
+	out := make([]byte, 0, len(b)+2)
+	out = append(out, byte(len(b)>>8), byte(len(b)))
+	out = append(out, b...)
+	return c.t.Write(out)
+}
+
+func (c *conn) feed(p []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.lastRx) > time.Second {
+		c.buf = nil
+	}
+	c.lastRx = time.Now()
+	c.buf = append(c.buf, p...)
+	for len(c.buf) >= 2 {
+		n := int(c.buf[0])<<8 | int(c.buf[1])
+		if n > maxMessage {
+			c.buf = nil
+			return
+		}
+		if len(c.buf) < 2+n {
+			return
+		}
+		msg := make([]byte, n)
+		copy(msg, c.buf[2:2+n])
+		c.buf = c.buf[2+n:]
+		select {
+		case c.inbox <- msg:
+		default:
+		}
+	}
+}
+
+// Client는 한 번의 블루투스 연결 동안 쓰는 차 연결입니다.
+type Client struct {
+	c        *conn
+	v        *vehicle.Vehicle
+	pub      *ecdh.PublicKey
+	infoOK   bool
+	vcsecOK  bool
+	mu       sync.Mutex
+}
+
+// NewClient는 연결을 만들고 디스패처를 시작합니다. privateScalar는 32바이트.
+func NewClient(vin string, privateScalar []byte, t Transport) (*Client, error) {
+	if len(privateScalar) != 32 {
+		return nil, errors.New("개인키 길이가 올바르지 않음")
+	}
+	nk, err := ecdh.P256().NewPrivateKey(privateScalar)
+	if err != nil {
+		return nil, err
+	}
+	c := &conn{vin: vin, t: t, inbox: make(chan []byte, connector.BufferSize)}
+	key := protocol.UnmarshalECDHPrivateKey(privateScalar)
+	v, err := vehicle.NewVehicle(c, key, nil)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := v.Connect(ctx); err != nil {
+		return nil, err
+	}
+	return &Client{c: c, v: v, pub: nk.PublicKey()}, nil
+}
+
+// Feed는 Swift가 받은 블루투스 알림 조각을 넘깁니다.
+func (cl *Client) Feed(p []byte) { cl.c.feed(p) }
+
+// Disconnect는 세션을 정리하고 연결을 닫습니다.
+func (cl *Client) Disconnect() {
+	cl.v.Disconnect()
+	cl.c.Close()
+}
+
+func ctxSec(s int) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), time.Duration(s)*time.Second)
+}
+
+// StartSecurity는 보안 장치(VCSEC) 세션을 엽니다. 차가 자고 있어도 됩니다.
+func (cl *Client) StartSecurity() error {
+	ctx, cancel := ctxSec(12)
+	defer cancel()
+	if err := cl.v.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_VEHICLE_SECURITY}); err != nil {
+		return err
+	}
+	cl.mu.Lock()
+	cl.vcsecOK = true
+	cl.mu.Unlock()
+	return nil
+}
+
+// StartInfotainment는 인포테인먼트 세션을 엽니다(차가 깨어 있어야 함, 필요하면 깨움).
+func (cl *Client) StartInfotainment() error {
+	ctx, cancel := ctxSec(20)
+	defer cancel()
+	if st, err := cl.v.BodyControllerState(ctx); err == nil &&
+		st.GetVehicleSleepStatus() == vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP {
+		_ = cl.v.Wakeup(ctx)
+	}
+	if err := cl.v.StartSession(ctx, []universal.Domain{universal.Domain_DOMAIN_INFOTAINMENT}); err != nil {
+		return err
+	}
+	cl.mu.Lock()
+	cl.infoOK = true
+	cl.mu.Unlock()
+	return nil
+}
+
+// SendAddKeyRequest는 키 등록 요청을 보냅니다. 이후 차 안에서 키 카드를 대면 등록됩니다.
+func (cl *Client) SendAddKeyRequest() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.SendAddKeyRequest(ctx, cl.pub, true, vcsec.KeyFormFactor_KEY_FORM_FACTOR_IOS_DEVICE)
+}
+
+// 문 번호: 0 운전석(앞 왼쪽), 1 조수석(앞 오른쪽), 2 뒤 왼쪽, 3 뒤 오른쪽
+func (cl *Client) closure(req *vcsec.ClosureMoveRequest) error {
+	payload, err := proto.Marshal(&vcsec.UnsignedMessage{
+		SubMessage: &vcsec.UnsignedMessage_ClosureMoveRequest{ClosureMoveRequest: req},
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	rsp, err := cl.v.Send(ctx, universal.Domain_DOMAIN_VEHICLE_SECURITY, payload, connector.AuthMethodGCM)
+	if err != nil {
+		return err
+	}
+	var from vcsec.FromVCSECMessage
+	if len(rsp) > 0 && proto.Unmarshal(rsp, &from) == nil {
+		if e := from.GetNominalError(); e != nil {
+			return fmt.Errorf("차가 거절함: %v", e.GetGenericError())
+		}
+	}
+	return nil
+}
+
+// OpenDoor는 문 하나를 엽니다(모델 Y는 걸쇠를 풀어 살짝 엶). 잠겨 있으면 먼저 잠금 해제.
+func (cl *Client) OpenDoor(which int) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	if st, err := cl.v.BodyControllerState(ctx); err == nil &&
+		st.GetVehicleLockState() != vcsec.VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED {
+		if err := cl.v.Unlock(ctx); err != nil {
+			return err
+		}
+	}
+	open := vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_OPEN
+	req := &vcsec.ClosureMoveRequest{}
+	switch which {
+	case 0:
+		req.FrontDriverDoor = open
+	case 1:
+		req.FrontPassengerDoor = open
+	case 2:
+		req.RearDriverDoor = open
+	case 3:
+		req.RearPassengerDoor = open
+	default:
+		return errors.New("문 번호가 올바르지 않음")
+	}
+	return cl.closure(req)
+}
+
+// OpenFrunk는 프렁크를 엽니다(닫기는 손으로).
+func (cl *Client) OpenFrunk() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.OpenFrunk(ctx)
+}
+
+// ToggleTrunk는 전동 트렁크를 열거나 닫습니다(움직이는 중이면 멈춤).
+func (cl *Client) ToggleTrunk() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.ActuateTrunk(ctx)
+}
+
+type bodyJSON struct {
+	Doors  [4]int `json:"doors"` // 0 닫힘 1 열림 2 덜 닫힘 3 모름 5 여는 중 6 닫는 중
+	Trunk  int    `json:"trunk"`
+	Frunk  int    `json:"frunk"`
+	Locked bool   `json:"locked"`
+	Asleep bool   `json:"asleep"`
+}
+
+// BodyStatus는 문·트렁크·잠금 상태를 JSON으로 돌려줍니다(보안 장치, 차가 자도 됨).
+func (cl *Client) BodyStatus() (string, error) {
+	ctx, cancel := ctxSec(6)
+	defer cancel()
+	st, err := cl.v.BodyControllerState(ctx)
+	if err != nil {
+		return "", err
+	}
+	c := st.GetClosureStatuses()
+	b := bodyJSON{
+		Doors: [4]int{int(c.GetFrontDriverDoor()), int(c.GetFrontPassengerDoor()),
+			int(c.GetRearDriverDoor()), int(c.GetRearPassengerDoor())},
+		Trunk:  int(c.GetRearTrunk()),
+		Frunk:  int(c.GetFrontTrunk()),
+		Locked: st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED ||
+			st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_SELECTIVE_UNLOCKED,
+		Asleep: st.GetVehicleSleepStatus() == vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP,
+	}
+	out, _ := json.Marshal(b)
+	return string(out), nil
+}
+
+type tireJSON struct {
+	Bar  [4]float64 `json:"bar"` // FL FR RL RR, 0이면 값 없음
+	Warn [4]bool    `json:"warn"`
+}
+
+// TirePressure는 공기압(bar)을 JSON으로 돌려줍니다(인포테인먼트 필요).
+func (cl *Client) TirePressure() (string, error) {
+	ctx, cancel := ctxSec(8)
+	defer cancel()
+	d, err := cl.v.GetState(ctx, vehicle.StateCategoryTirePressure)
+	if err != nil {
+		return "", err
+	}
+	t := d.GetTirePressureState()
+	j := tireJSON{
+		Bar: [4]float64{float64(t.GetTpmsPressureFl()), float64(t.GetTpmsPressureFr()),
+			float64(t.GetTpmsPressureRl()), float64(t.GetTpmsPressureRr())},
+		Warn: [4]bool{t.GetTpmsHardWarningFl() || t.GetTpmsSoftWarningFl(), t.GetTpmsHardWarningFr() || t.GetTpmsSoftWarningFr(),
+			t.GetTpmsHardWarningRl() || t.GetTpmsSoftWarningRl(), t.GetTpmsHardWarningRr() || t.GetTpmsSoftWarningRr()},
+	}
+	out, _ := json.Marshal(j)
+	return string(out), nil
+}
+
+type mediaJSON struct {
+	Title   string `json:"title"`
+	Artist  string `json:"artist"`
+	Album   string `json:"album"`
+	Station string `json:"station"`
+	Source  string `json:"source"`
+	Playing bool   `json:"playing"`
+}
+
+// Media는 지금 재생 중인 곡 정보를 JSON으로 돌려줍니다(인포테인먼트 필요).
+func (cl *Client) Media() (string, error) {
+	ctx, cancel := ctxSec(8)
+	defer cancel()
+	d, err := cl.v.GetState(ctx, vehicle.StateCategoryMedia)
+	if err != nil {
+		return "", err
+	}
+	m := d.GetMediaState()
+	j := mediaJSON{
+		Title:   m.GetNowPlayingTitle(),
+		Artist:  m.GetNowPlayingArtist(),
+		Playing: m.GetMediaPlaybackStatus().String() == "Playing",
+	}
+	if dd, err := cl.v.GetState(ctx, vehicle.StateCategoryMediaDetail); err == nil {
+		md := dd.GetMediaDetailState()
+		j.Album = md.GetNowPlayingAlbum()
+		j.Station = md.GetNowPlayingStation()
+		j.Source = md.GetNowPlayingSourceString()
+	}
+	out, _ := json.Marshal(j)
+	return string(out), nil
+}
+
+// SpeedKmh는 차가 알려 주는 현재 속도(km/h)를 돌려줍니다. 값이 없으면 -1.
+func (cl *Client) SpeedKmh() (float64, error) {
+	ctx, cancel := ctxSec(4)
+	defer cancel()
+	d, err := cl.v.GetState(ctx, vehicle.StateCategoryDrive)
+	if err != nil {
+		return -1, err
+	}
+	ds := d.GetDriveState()
+	if ds == nil {
+		return -1, nil
+	}
+	// 차량 데이터의 속도 단위는 mph
+	mph := float64(ds.GetSpeedFloat())
+	if mph == 0 {
+		mph = float64(ds.GetSpeed())
+	}
+	return mph * 1.609344, nil
+}

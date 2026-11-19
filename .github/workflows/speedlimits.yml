@@ -1,0 +1,30 @@
+# 제한속도 데이터 만들기: 국토교통부 표준노드링크(국가교통정보센터)를 내려받아
+# 앱이 쓰는 ios/Resources/speedlimits.bin 으로 바꿔 저장소에 올림. Actions 탭에서 'Run workflow'로 실행.
+name: Speed limit data
+on:
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: '다운로드 페이지 구조만 확인'
+        type: boolean
+        default: false
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install pyshp pyproj requests
+      - name: 데이터 만들기
+        run: python3 tools/build_speedlimits.py ${{ inputs.probe && '--probe' || '' }}
+      - name: 저장소에 올리기
+        if: ${{ !inputs.probe }}
+        run: |
+          git config user.name "speedlimit-bot"
+          git config user.email "speedlimit-bot@users.noreply.github.com"
+          git add ios/Resources/speedlimits.bin ios/Resources/speedlimits.json
+          git commit -m "제한속도 데이터 갱신" || echo "바뀐 것 없음"
+          git push
