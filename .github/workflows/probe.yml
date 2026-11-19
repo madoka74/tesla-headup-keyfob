@@ -6,7 +6,7 @@ jobs:
     steps:
       - run: |
           UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
-          curl -sS -m 40 -A "$UA" -o p.html -w '%{http_code} %{size_download}\n' 'https://www.data.go.kr/data/15028200/standard.do' || echo FAIL
-          grep -oiE '(href|onclick)="[^"]*(down|csv|file)[^"]*"' p.html | sort -u | head -40
-          grep -oiE "fn_?[a-zA-Z]*[dD]own[a-zA-Z]*\([^)]*\)" p.html | sort -u | head -20
-          grep -oiE "[a-zA-Z/._-]*Down[a-zA-Z/._-]*\.do" p.html | sort -u | head -20
+          curl -sS -m 40 -A "$UA" -o p.html 'https://www.data.go.kr/data/15028200/standard.do'
+          grep -n -B3 -A25 'stdFileDown.do' p.html | cut -c1-220 | head -90
+          echo ======
+          grep -n -oE "(publicDataPk|publicDataDetailPk|atchFileId|fileDetailSn|dataSetId|stdDataNm)[^,;]{0,80}" p.html | head -30
