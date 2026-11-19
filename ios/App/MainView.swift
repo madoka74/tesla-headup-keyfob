@@ -4,24 +4,34 @@ import SwiftUI
 
 struct ClusterLayout {
     let land: Bool
+    let W: CGFloat, H: CGFloat
     let body: CGRect
     let album: CGRect
     let bt: CGPoint
     let gear: CGPoint
+    let leftClosed: CGRect, leftOpen: CGRect
+    let rightClosed: CGRect, rightOpen: CGRect
 
     init(W: CGFloat, H: CGFloat, ins: EdgeInsets) {
+        self.W = W; self.H = H
         land = W > H
+        let peek: CGFloat = 6     // 접힌 카드가 화면 가장자리에 보이는 폭
         if !land {
-            let side = (W * 0.22).rounded()
+            let band = ins.top + 34                      // 위쪽 띠(카드·아이콘) 가운데
+            let top = ins.top + 92                       // 차 위쪽
             var size = W - 28
-            let topRow: CGFloat = 40, gapB: CGFloat = 40
-            var avail = H - ins.top - ins.bottom - size - gapB - topRow
-            if avail - 18 < 230 { size -= (230 - (avail - 18)); avail = 230 + 18 }   // 작은 화면: 자켓을 줄여 차 높이 확보
-            let b = CGRect(x: side, y: ins.top + topRow + 18, width: W - side * 2, height: avail - 18)
-            body = b
-            album = CGRect(x: (W - size) / 2, y: b.maxY + gapB, width: size, height: size)
-            bt = CGPoint(x: 32, y: ins.top + 16)
-            gear = CGPoint(x: W - 33, y: ins.top + 13)
+            let gapB: CGFloat = 36
+            var bh = H - ins.bottom - size - gapB - top
+            if bh < 230 { size -= 230 - bh; bh = 230 }   // 작은 화면: 자켓을 줄여 차 높이 확보
+            let side = (W * 0.22).rounded()
+            body = CGRect(x: side, y: top, width: W - side * 2, height: bh)
+            album = CGRect(x: (W - size) / 2, y: body.maxY + gapB, width: size, height: size)
+            gear = CGPoint(x: W - 34, y: band)
+            bt = CGPoint(x: W - 76, y: band)
+            leftClosed = CGRect(x: peek - 150, y: band - 28, width: 150, height: 56)
+            leftOpen = CGRect(x: 12, y: band - 30, width: 178, height: 60)
+            rightClosed = CGRect(x: W - peek, y: band - 28, width: 150, height: 56)
+            rightOpen = CGRect(x: 12, y: ins.top + 4, width: W - 24, height: min(380, H - ins.top - ins.bottom - 8))
         } else {
             let top = ins.top + 26
             let bh = H - ins.bottom - top - 14
@@ -29,8 +39,14 @@ struct ClusterLayout {
             let bw = a + 230
             body = CGRect(x: (W - bw) / 2, y: top, width: bw, height: bh)
             album = CGRect(x: (W - a) / 2, y: top + 30, width: a, height: a)
-            bt = CGPoint(x: ins.leading + 16, y: 26)
-            gear = CGPoint(x: W - ins.trailing - 15, y: 25)
+            gear = CGPoint(x: W - ins.trailing - 20, y: 26)
+            bt = CGPoint(x: W - ins.trailing - 62, y: 26)
+            let mid = H / 2
+            leftClosed = CGRect(x: ins.leading + peek - 112, y: mid - 75, width: 112, height: 150)
+            leftOpen = CGRect(x: ins.leading + 8, y: mid - 82, width: 112, height: 164)
+            rightClosed = CGRect(x: W - ins.trailing - peek, y: mid - 75, width: 112, height: 150)
+            let rh = min(370, H - ins.bottom - 20)
+            rightOpen = CGRect(x: W - ins.trailing - 8 - 330, y: 10, width: 330, height: rh)
         }
     }
 
@@ -44,7 +60,7 @@ struct ClusterLayout {
         let x = (i % 2 == 0) ? body.minX : body.maxX
         return CGPoint(x: x, y: y)
     }
-    var pillW: CGFloat { land ? 150 : 120 }
+    var pillW: CGFloat { land ? 160 : 130 }
 }
 
 // MARK: 색
@@ -59,11 +75,13 @@ enum Palette {
     static let blue = Color(red: 0.298, green: 0.553, blue: 1.0)
     static let amber = Color(red: 1.0, green: 0.71, blue: 0.28)
     static let sub = Color(red: 0.56, green: 0.58, blue: 0.61)
+    static let red = Color(red: 1.0, green: 0.33, blue: 0.33)
+    static let card = Color(red: 0.090, green: 0.098, blue: 0.114)
+    static let live = Color(white: 0.80)          // 누를 수 있는 문
 }
 
 struct MainView: View {
     @EnvironmentObject var store: CarStore
-    @State private var showSettings = false
 
     var body: some View {
         GeometryReader { g in
@@ -71,27 +89,113 @@ struct MainView: View {
             let W = g.size.width + ins.leading + ins.trailing
             let H = g.size.height + ins.top + ins.bottom
             let L = ClusterLayout(W: W, H: H, ins: ins)
+            let camOn = store.cameraLimit != nil
             ZStack(alignment: .topLeading) {
                 Palette.bg
                 CarView(L: L)
                 AlbumView(rect: L.album, big: L.album.width > 320)
                     .frame(width: L.album.width, height: L.album.height)
                     .position(x: L.album.midX, y: L.album.midY)
+
+                // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
+                SideCard(rect: camOn ? L.leftOpen : L.leftClosed, open: camOn) {
+                    CameraCard(vertical: L.land)
+                }
+
                 LinkIcon(state: store.link).position(L.bt)
-                Button { showSettings = true } label: {
+                Button { store.showSettings.toggle() } label: {
                     Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("설정")
                 .position(L.gear)
+
+                // 오른쪽 카드: 설정 (바깥을 누르면 닫힘)
+                if store.showSettings {
+                    Color.black.opacity(0.001).onTapGesture { store.showSettings = false }
+                }
+                SideCard(rect: store.showSettings ? L.rightOpen : L.rightClosed, open: store.showSettings) {
+                    SettingsCard()
+                }
+
                 if store.speeding { SpeedingGlow().allowsHitTesting(false) }
             }
             .frame(width: W, height: H)
             .offset(x: -ins.leading, y: -ins.top)
             .animation(.spring(response: 0.6, dampingFraction: 0.86), value: L.land)
+            .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
+            .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
         }
+        .ignoresSafeArea(.keyboard)
         .background(Palette.bg.ignoresSafeArea())
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(store) }
+    }
+}
+
+/// 화면 가장자리에 아주 조금만 보이다가 열리면 필요한 크기로 나오는 카드
+struct SideCard<Content: View>: View {
+    let rect: CGRect
+    let open: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Palette.card)
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(open ? 0.08 : 0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(open ? 0.5 : 0), radius: 18)
+            if open { content().transition(.opacity) }
+        }
+        .frame(width: rect.width, height: rect.height)
+        .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+/// 제한속도 표지 + 지금 속도
+struct CameraCard: View {
+    @EnvironmentObject var store: CarStore
+    let vertical: Bool
+
+    var body: some View {
+        let limit = store.cameraLimit ?? 0
+        let speed = store.speedKmh.map { String(Int($0.rounded())) } ?? "--"
+        let over = store.speeding
+        Group {
+            if vertical {
+                VStack(spacing: 8) {
+                    LimitSign(limit: limit, size: 64)
+                    Text(speed).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(over ? Palette.red : .white)
+                    Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    LimitSign(limit: limit, size: 46)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(speed).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(over ? Palette.red : .white)
+                        Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("과속 카메라 제한속도 \(limit), 지금 \(speed)킬로미터")
+    }
+}
+
+struct LimitSign: View {
+    let limit: Int
+    let size: CGFloat
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.white)
+            Circle().strokeBorder(Color(red: 0.86, green: 0.12, blue: 0.12), lineWidth: size * 0.12)
+            Text("\(limit)").font(.system(size: size * (limit >= 100 ? 0.36 : 0.42), weight: .heavy, design: .rounded))
+                .foregroundStyle(.black).monospacedDigit()
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -123,13 +227,15 @@ struct CarView: View {
             }
 
             // 바퀴 + 공기압(차 밖)
+            let psi = store.tires.map { $0.map { Int($0.rounded()) } }
+            let top = psi.compactMap { $0 }.max() ?? 0
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0
                 let y = L.wheelY[i / 2]
                 RoundedRectangle(cornerRadius: 5).fill(Palette.part)
                     .frame(width: 10, height: L.wheelH)
                     .position(x: left ? b.minX - 2 : b.maxX + 2, y: y + L.wheelH / 2)
-                TireLabel(psi: store.tires[i], warn: store.tireWarn[i], alignRight: left)
+                TireLabel(psi: psi[i], tint: Self.tireTint(psi[i], top: top), alignRight: left)
                     .frame(width: 76, height: 50, alignment: left ? .trailing : .leading)
                     .position(x: left ? b.minX - 18 - 38 : b.maxX + 18 + 38, y: y + L.wheelH / 2)
             }
@@ -141,14 +247,24 @@ struct CarView: View {
 
             // 프렁크(앞) · 트렁크(뒤)
             PillButton(title: store.isOpen(store.frunk) ? "프렁크 열림" : "프렁크",
-                       on: store.isOpen(store.frunk), busy: store.pendingFrunk) { store.tapFrunk() }
-                .frame(width: L.pillW, height: 40)
+                       on: store.isOpen(store.frunk), enabled: store.operable && !store.isOpen(store.frunk),
+                       busy: store.pendingFrunk) { store.tapFrunk() }
+                .frame(width: L.pillW, height: 44)
                 .position(x: b.midX, y: b.minY + 1)
             PillButton(title: store.isOpen(store.trunk) ? "트렁크 열림" : "트렁크",
-                       on: store.isOpen(store.trunk), busy: store.pendingTrunk) { store.tapTrunk() }
-                .frame(width: L.pillW, height: 40)
+                       on: store.isOpen(store.trunk), enabled: store.operable,
+                       busy: store.pendingTrunk) { store.tapTrunk() }
+                .frame(width: L.pillW, height: 44)
                 .position(x: b.midX, y: b.maxY - 1)
         }
+    }
+
+    /// 38 이하 빨강, 가장 높은 타이어보다 2 이상 낮으면 노랑
+    static func tireTint(_ v: Int?, top: Int) -> Color {
+        guard let v else { return Color(white: 0.92) }
+        if v <= 38 { return Palette.red }
+        if top - v >= 2 { return Palette.amber }
+        return Color(white: 0.92)
     }
 
     private func glass(_ r: CGRect, r radius: CGFloat) -> some View {
@@ -170,21 +286,33 @@ struct DoorView: View {
     var body: some View {
         let open = store.isOpen(store.doors[index])
         let busy = store.pendingDoors.contains(index)
+        let enabled = store.operable && !open
         let left = index % 2 == 0
         ZStack {
+            // 누를 수 있을 때: 밝은 문 + 바깥쪽 화살표 / 못 누를 때: 어두운 점선
+            if enabled {
+                Image(systemName: left ? "chevron.left" : "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .offset(x: left ? -20 : 20)
+                    .transition(.opacity)
+            }
             RoundedRectangle(cornerRadius: 5)
-                .fill(open ? Palette.blue : Palette.part)
+                .fill(open ? Palette.blue : (enabled ? Palette.live : Palette.card))
+                .overlay(RoundedRectangle(cornerRadius: 5)
+                    .stroke(enabled || open ? Color.clear : Palette.part, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 .shadow(color: open ? Palette.blue.opacity(0.6) : .clear, radius: 9)
-                .frame(width: 10, height: height)
+                .frame(width: enabled ? 12 : 10, height: height)
                 .opacity(busy ? (blink ? 0.35 : 1) : 1)
                 .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
                 .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
         }
-        .frame(width: 56, height: height + 12)
+        .frame(width: 84, height: height + 20)
         .contentShape(Rectangle())
         .onTapGesture { store.tapDoor(index) }
         .position(x: top.x, y: top.y + height / 2)
-        .accessibilityLabel(["운전석 문", "조수석 문", "뒷좌석 왼쪽 문", "뒷좌석 오른쪽 문"][index] + (open ? " 열림" : " 열기"))
+        .animation(.easeInOut(duration: 0.25), value: enabled)
+        .accessibilityLabel(["운전석 문", "조수석 문", "뒷좌석 왼쪽 문", "뒷좌석 오른쪽 문"][index] + (open ? " 열림" : (enabled ? " 열기" : " 지금은 열 수 없음")))
         .accessibilityAddTraits(.isButton)
         .onChange(of: busy) { _, b in
             if b { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
@@ -196,37 +324,43 @@ struct DoorView: View {
 struct PillButton: View {
     let title: String
     let on: Bool
+    let enabled: Bool
     let busy: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: on ? .bold : .medium))
-                .foregroundStyle(on ? Color(red: 0.02, green: 0.07, blue: 0.16) : Color(white: 0.79))
+                .font(.system(size: 14, weight: on || enabled ? .bold : .medium))
+                .foregroundStyle(on ? Color(red: 0.02, green: 0.07, blue: 0.16) : (enabled ? Color(white: 0.95) : Color(white: 0.38)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Capsule().fill(on ? Palette.blue : Palette.pill))
-                .overlay(Capsule().stroke(on ? Palette.blue : Palette.part, lineWidth: 1))
+                .background(Capsule().fill(on ? Palette.blue : (enabled ? Color(red: 0.19, green: 0.21, blue: 0.25) : Palette.card)))
+                .overlay(Capsule().stroke(on ? Palette.blue : (enabled ? Color.white.opacity(0.45) : Palette.part.opacity(0.6)),
+                                          style: StrokeStyle(lineWidth: enabled || on ? 1.5 : 1, dash: enabled || on ? [] : [4, 4])))
                 .opacity(busy ? 0.55 : 1)
+                .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .animation(.easeInOut(duration: 0.25), value: on)
+        .animation(.easeInOut(duration: 0.25), value: enabled)
     }
 }
 
 struct TireLabel: View {
-    let psi: Double?
-    let warn: Bool
+    let psi: Int?
+    let tint: Color
     let alignRight: Bool
 
     var body: some View {
         VStack(alignment: alignRight ? .trailing : .leading, spacing: 1) {
-            Text(psi.map { String(Int($0.rounded())) } ?? "--")
+            Text(psi.map { String($0) } ?? "--")
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(warn ? Palette.amber : Color(white: 0.92))
+                .foregroundStyle(tint)
             Text("psi").font(.system(size: 12)).foregroundStyle(Palette.sub)
         }
+        .animation(.easeInOut(duration: 0.3), value: psi)
     }
 }
 

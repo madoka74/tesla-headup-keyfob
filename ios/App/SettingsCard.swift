@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// 오른쪽에서 나오는 설정 카드: 연결 상태, VIN, 키 등록, 정보
+struct SettingsCard: View {
+    @EnvironmentObject var store: CarStore
+    @State private var vinInput = ""
+    @State private var keyMsg = ""
+    @FocusState private var vinFocus: Bool
+
+    private var version: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        return "v\(v) (\(b))"
+    }
+
+    private var cameraData: String {
+        let i = CameraIndex.info
+        guard let n = i["cameras"] as? Int else { return "없음" }
+        return "\(n.formatted())곳 · \((i["built"] as? String) ?? "")"
+    }
+
+    private var vinReady: Bool {
+        let v = vinInput.trimmingCharacters(in: .whitespaces).uppercased()
+        return v.count == 17 && v != store.vin
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("설정").font(.system(size: 17, weight: .bold))
+                Spacer()
+                Button("완료") { vinFocus = false; store.showSettings = false }
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(minWidth: 44, minHeight: 36)
+            }
+
+            row("연결") {
+                HStack(spacing: 6) {
+                    LinkIcon(state: store.link)
+                    Text(LinkIcon.label(store.link)).foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("차량 VIN").font(.system(size: 13)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("17자리", text: $vinInput)
+                        .font(.system(size: 15, design: .monospaced))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .focused($vinFocus)
+                        .submitLabel(.done)
+                        .padding(.horizontal, 10).frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+                    Button("저장") { store.saveVIN(vinInput); vinFocus = false }
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 60, height: 40)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(vinReady ? Palette.blue : Color.white.opacity(0.07)))
+                        .foregroundStyle(vinReady ? Color.black : Color.white.opacity(0.35))
+                        .disabled(!vinReady)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                let canKey = store.link == .unpaired || store.link == .connected
+                Button {
+                    keyMsg = "보내는 중…"
+                    store.requestKey { ok in keyMsg = ok ? "차 안 카드 리더에 키 카드를 대 주세요" : "차와 연결된 뒤 다시 눌러 주세요" }
+                } label: {
+                    Text("차에 키 등록 요청").font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(canKey ? Color.white.opacity(0.14) : Color.white.opacity(0.05)))
+                        .foregroundStyle(canKey ? Color.white : Color.white.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canKey)
+                if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: 4) {
+                row("버전") { Text(version).foregroundStyle(.secondary) }
+                row("카메라 자료") { Text(cameraData).foregroundStyle(.secondary) }
+                Text("앨범 자켓: Apple iTunes 검색 · 카메라: 공공데이터포털").font(.system(size: 11)).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 14))
+        .padding(16)
+        .onAppear { vinInput = store.vin }
+    }
+
+    private func row<V: View>(_ title: String, @ViewBuilder _ value: () -> V) -> some View {
+        HStack {
+            Text(title).font(.system(size: 13)).foregroundStyle(.secondary)
+            Spacer()
+            value()
+        }
+    }
+}

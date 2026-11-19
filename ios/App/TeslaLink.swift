@@ -248,7 +248,8 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                     if let j = Self.json(c.drive()), j["err"] == nil {
                         infoFails = 0
                         let k = (j["kmh"] as? Double) ?? -1
-                        DispatchQueue.main.async { self.store?.applyCarSpeed(k) }
+                        let sh = (j["shift"] as? String) ?? ""
+                        DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
                     } else { infoFails += 1 }
                 }
                 if now.timeIntervalSince(tMedia) >= 3 {
@@ -257,7 +258,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                         DispatchQueue.main.async { self.store?.applyMedia(j) }
                     }
                 }
-                if now.timeIntervalSince(tTire) >= 30 {
+                if now.timeIntervalSince(tTire) >= 60 {   // 공기압은 1분에 한 번
                     tTire = now
                     if let j = Self.json(c.tirePressure()), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyTires(j) }

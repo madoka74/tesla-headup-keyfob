@@ -340,7 +340,8 @@ func (cl *Client) Media() string {
 	return string(out)
 }
 
-// Drive는 차가 알려 주는 현재 속도(km/h)를 JSON으로 돌려줍니다 {"kmh": 숫자}. 값이 없으면 -1.
+// Drive는 차가 알려 주는 현재 속도(km/h)와 기어를 JSON으로 돌려줍니다 {"kmh": 숫자, "shift": "P|R|N|D|"}.
+// 속도 값이 없으면 -1.
 func (cl *Client) Drive() string {
 	ctx, cancel := ctxSec(4)
 	defer cancel()
@@ -350,6 +351,7 @@ func (cl *Client) Drive() string {
 	}
 	ds := d.GetDriveState()
 	kmh := -1.0
+	shift := ""
 	if ds != nil {
 		// 차량 데이터의 속도 단위는 mph
 		mph := float64(ds.GetSpeedFloat())
@@ -357,8 +359,20 @@ func (cl *Client) Drive() string {
 			mph = float64(ds.GetSpeed())
 		}
 		kmh = mph * 1.609344
+		if st := ds.GetShiftState(); st != nil {
+			switch {
+			case st.GetP() != nil:
+				shift = "P"
+			case st.GetR() != nil:
+				shift = "R"
+			case st.GetN() != nil:
+				shift = "N"
+			case st.GetD() != nil:
+				shift = "D"
+			}
+		}
 	}
-	out, _ := json.Marshal(map[string]float64{"kmh": kmh})
+	out, _ := json.Marshal(map[string]any{"kmh": kmh, "shift": shift})
 	return string(out)
 }
 

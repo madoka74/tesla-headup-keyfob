@@ -14,32 +14,36 @@ final class CarStore: ObservableObject {
     @Published var pendingFrunk = false
     // 공기압 (psi, 없으면 nil) FL FR RL RR
     @Published var tires: [Double?] = [nil, nil, nil, nil]
-    @Published var tireWarn: [Bool] = [false, false, false, false]
     // 음악
     @Published var title = ""
     @Published var artist = ""
     @Published var album = ""
     @Published var artwork: UIImage?
-    // 과속
+    // 속도·카메라
+    @Published var speedKmh: Double?          // 지금 속도 (차 값 우선, 없으면 GPS)
+    @Published var cameraLimit: Int?          // 앞쪽(또는 구간단속) 카메라 제한속도
     @Published var speeding = false
+    @Published var operable = false           // 문·트렁크·프렁크 버튼 활성
+    // 카드
+    @Published var showSettings = false
     // 설정
     @Published var vin: String = UserDefaults.standard.string(forKey: "vin") ?? ""
 
     private let tesla = TeslaLink()
-    private let speed = SpeedWatcher()
+    private let cameras = CameraWatcher()
     private var carKmh: Double?, carAt = Date.distantPast
+    private var shift = ""
     private var gpsKmh: Double?, gpsAt = Date.distantPast
-    private var limit: Int?
     private var active = false
     private var tick: Timer?
 
-    var hasSpeedData: Bool { speed.hasData }
+    var cameraCount: Int { cameras.cameraCount }
 
     init() {
         tesla.store = self
-        speed.onUpdate = { [weak self] l, g in
+        cameras.onUpdate = { [weak self] l, g in
             guard let self else { return }
-            self.limit = l
+            if l != self.cameraLimit { self.cameraLimit = l }
             if let g { self.gpsKmh = g; self.gpsAt = Date() }
             self.evaluateSpeed()
         }
@@ -51,11 +55,11 @@ final class CarStore: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = on   // 계기판처럼 화면이 꺼지지 않게
         if on {
             tesla.start(vin: vin)
-            speed.start()
+            cameras.start()
             tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.evaluateSpeed() }
         } else {
             tesla.stop()
-            speed.stop()
+            cameras.stop()
             tick?.invalidate(); tick = nil
             speeding = false
         }
@@ -70,12 +74,17 @@ final class CarStore: ObservableObject {
 
     // MARK: 차에서 온 값
 
-    func linkChanged(_ s: LinkState) { link = s }
+    func linkChanged(_ s: LinkState) { link = s; refreshOperable() }
+
+    private func refreshOperable() {
+        let o = canOperate
+        if o != operable { operable = o }
+    }
 
     func applyBody(_ j: [String: Any]) {
-        if let d = j["doors"] as? [Int], d.count == 4 { doors = d }
-        if let t = j["trunk"] as? Int { trunk = t }
-        if let f = j["frunk"] as? Int { frunk = f }
+        if let d = j["doors"] as? [Int], d.count == 4, d != doors { doors = d }
+        if let t = j["trunk"] as? Int, t != trunk { trunk = t }
+        if let f = j["frunk"] as? Int, f != frunk { frunk = f }
         for i in pendingDoors where isOpen(doors[i]) { pendingDoors.remove(i) }
         if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
     }
@@ -84,7 +93,6 @@ final class CarStore: ObservableObject {
         if let b = j["bar"] as? [Double], b.count == 4 {
             tires = b.map { $0 > 0.3 ? $0 * 14.5038 : nil }
         }
-        if let w = j["warn"] as? [Bool], w.count == 4 { tireWarn = w }
     }
 
     func applyMedia(_ j: [String: Any]) {
@@ -101,8 +109,9 @@ final class CarStore: ObservableObject {
         }
     }
 
-    func applyCarSpeed(_ kmh: Double) {
+    func applyDrive(kmh: Double, shift s: String) {
         if kmh >= 0 { carKmh = kmh; carAt = Date() }
+        shift = s
         evaluateSpeed()
     }
 
@@ -111,22 +120,36 @@ final class CarStore: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
-    /// 속도는 차 값(블루투스)을 먼저, 3초 넘게 못 받으면 GPS 값으로
+    /// 속도는 차 값(블루투스)을 먼저, 3초 넘게 못 받으면 GPS 값으로.
+    /// 과속 알림은 앞쪽(또는 구간단속) 카메라가 있을 때만.
     private func evaluateSpeed() {
         let now = Date()
         let v: Double? = now.timeIntervalSince(carAt) < 3 ? carKmh : (now.timeIntervalSince(gpsAt) < 3 ? gpsKmh : nil)
-        guard let v, let l = limit else { if speeding { speeding = false }; return }
-        let lim = Double(l)
-        let next = speeding ? v >= lim + 0.5 : v >= lim + 1
+        if v.map({ ($0 * 2).rounded() }) != speedKmh.map({ ($0 * 2).rounded() }) { speedKmh = v }
+        var next = false
+        if let v, let l = cameraLimit {
+            let lim = Double(l)
+            next = speeding ? v >= lim + 0.5 : v >= lim + 1
+        }
         if next != speeding { speeding = next }
+        refreshOperable()
     }
 
-    // MARK: 화면에서 누름
+    // MARK: 버튼 (문·트렁크·프렁크는 연결돼 있고 서 있을 때만: 파킹이거나 속도 0)
+
+    private var canOperate: Bool {
+        guard link == .connected else { return false }
+        if shift == "P" { return true }
+        let now = Date()
+        if now.timeIntervalSince(carAt) < 3, let k = carKmh { return k < 0.5 }
+        if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh { return g < 1.5 }
+        return true     // 속도를 모를 때(차가 잠든 상태 등)는 서 있는 것으로 봄
+    }
 
     func isOpen(_ s: Int) -> Bool { s == 1 || s == 2 || s == 5 }
 
     func tapDoor(_ i: Int) {
-        guard link == .connected, !isOpen(doors[i]), !pendingDoors.contains(i) else { return }
+        guard operable, !isOpen(doors[i]), !pendingDoors.contains(i) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingDoors.insert(i)
         tesla.openDoor(i)
@@ -134,7 +157,7 @@ final class CarStore: ObservableObject {
     }
 
     func tapFrunk() {
-        guard link == .connected, !isOpen(frunk), !pendingFrunk else { return }
+        guard operable, !isOpen(frunk), !pendingFrunk else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingFrunk = true
         tesla.openFrunk()
@@ -142,7 +165,7 @@ final class CarStore: ObservableObject {
     }
 
     func tapTrunk() {
-        guard link == .connected, !pendingTrunk else { return }
+        guard operable, !pendingTrunk else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingTrunk = true
         tesla.toggleTrunk()
