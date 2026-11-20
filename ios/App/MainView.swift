@@ -403,9 +403,15 @@ struct DoorView: View {
 /// 어느 상태든 바탕은 불투명이라 뒤의 차 선이 비치지 않음.
 enum PartState { case disabled, enabled, busy, open }
 
+/// SF 심볼이 없는 iOS면 대신할 심볼로
+func symbol(_ name: String, _ fallback: String) -> String {
+    UIImage(systemName: name) != nil ? name : fallback
+}
+
 struct PillButton: View {
     @EnvironmentObject var store: CarStore
-    let title: String
+    let title: String              // 읽어 주기용 (화면엔 아이콘만)
+    let icon: String
     let state: PartState
     var tapWhenOpen = false        // 트렁크처럼 열린 상태에서 눌러 닫을 수 있을 때
     let action: () -> Void
@@ -422,8 +428,8 @@ struct PillButton: View {
             : (state == .disabled ? (neon ? Palette.neon.opacity(0.3) : Palette.part)
                : base.opacity(state == .busy && blink ? 0.95 : (neon ? 0.7 : 0.45)))
         Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
-            Text(title)
-                .font(.system(size: 14, weight: state == .disabled ? .medium : .bold))
+            Image(systemName: icon)
+                .font(.system(size: 24, weight: state == .disabled ? .regular : .semibold))
                 .foregroundStyle(text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Capsule().fill(fill))
@@ -440,7 +446,7 @@ struct PillButton: View {
             if s == .busy { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
             else { withAnimation(.default) { blink = false } }
         }
-        .accessibilityLabel(title + (state == .disabled ? ", 지금은 누를 수 없음" : ""))
+        .accessibilityLabel(title + (state == .open ? " 열림" : "") + (state == .disabled ? ", 지금은 누를 수 없음" : ""))
     }
 }
 
@@ -508,18 +514,22 @@ struct AlbumView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if !store.title.isEmpty {
-                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: rect.height * 0.46)
+                LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: rect.height * 0.55)
                     .frame(maxHeight: .infinity, alignment: .bottom)
-                VStack(alignment: .center, spacing: 3) {
-                    Marquee(text: store.title, size: big ? 24 : 20, weight: .bold, color: .white)
+                // 폰은 대시보드에 놓여 팔 길이보다 멀리서 보므로 크게: 제목 ≈ 자켓 폭의 10%, 가수 ≈ 6.5%
+                let ts = max(24, min(44, rect.width * (circle ? 0.105 : 0.098)))
+                let ss = max(17, min(28, rect.width * (circle ? 0.068 : 0.064)))
+                VStack(alignment: .center, spacing: 4) {
+                    Marquee(text: store.title, size: ts, weight: .heavy, color: .white)
                         .id(store.title)
                     Marquee(text: [store.artist, store.album].filter { !$0.isEmpty }.joined(separator: " · "),
-                            size: big ? 15 : 13, weight: .regular, color: Color(white: 0.85))
+                            size: ss, weight: .semibold, color: Color(white: 0.88))
                         .id(store.artist + store.album)
                 }
-                .padding(.horizontal, circle ? rect.width * 0.16 : 20)
-                .padding(.bottom, circle ? rect.height * 0.14 : 18)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                .padding(.horizontal, circle ? rect.width * 0.12 : 18)
+                .padding(.bottom, circle ? rect.height * 0.12 : 20)
             }
         }
         .frame(width: rect.width, height: rect.height)

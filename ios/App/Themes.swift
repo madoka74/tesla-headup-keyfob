@@ -26,10 +26,10 @@ struct FrunkTrunk: View {
 
     var body: some View {
         let b = L.body
-        PillButton(title: store.isOpen(store.frunk) ? "프렁크 열림" : "프렁크", state: store.frunkState) { store.tapFrunk() }
+        PillButton(title: "프렁크", icon: Part.frunk.icon, state: store.frunkState) { store.tapFrunk() }
             .frame(width: width, height: 44)
             .position(x: b.midX, y: frunkY)
-        PillButton(title: store.isOpen(store.trunk) ? "트렁크 열림" : "트렁크", state: store.trunkState,
+        PillButton(title: "트렁크", icon: Part.trunk.icon, state: store.trunkState,
                    tapWhenOpen: store.operable) { store.tapTrunk() }
             .frame(width: width, height: 44)
             .position(x: b.midX, y: trunkY)
@@ -230,10 +230,10 @@ struct HaloView: View {
         let b = L.body
         if L.land {
             let R = b.height / 2 - 4
-            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R, sw: 22)
+            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R - 6, sw: 36)
         } else {
             let R = min(L.W / 2 - 76, b.height / 2 - 6)
-            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R, sw: 20)
+            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R - 6, sw: 34)
         }
     }
 
@@ -246,14 +246,14 @@ struct HaloView: View {
 
     var body: some View {
         let g = Self.geo(L)
-        // 조각: 이름, 시작·끝 각도(위 0°, 시계 방향), 상태, 동작
-        let parts: [(String, Double, Double, PartState, Bool, () -> Void)] = [
-            ("프렁크", -30, 30, store.frunkState, false, { store.tapFrunk() }),
-            ("조수석", 36, 86, store.doorState(1), false, { store.tapDoor(1) }),
-            ("뒤 오른쪽", 94, 144, store.doorState(3), false, { store.tapDoor(3) }),
-            ("트렁크", 150, 210, store.trunkState, store.operable, { store.tapTrunk() }),
-            ("뒤 왼쪽", 216, 266, store.doorState(2), false, { store.tapDoor(2) }),
-            ("운전석", 274, 324, store.doorState(0), false, { store.tapDoor(0) }),
+        // 조각: 부품, 시작·끝 각도(위 0°, 시계 방향), 상태, 열린 채 누를 수 있는지, 동작 — 조각 사이 10° 틈
+        let parts: [(Part, Double, Double, PartState, Bool, () -> Void)] = [
+            (.frunk, -25, 25, store.frunkState, false, { store.tapFrunk() }),
+            (.door(1), 35, 85, store.doorState(1), false, { store.tapDoor(1) }),
+            (.door(3), 95, 145, store.doorState(3), false, { store.tapDoor(3) }),
+            (.trunk, 155, 205, store.trunkState, store.operable, { store.tapTrunk() }),
+            (.door(2), 215, 265, store.doorState(2), false, { store.tapDoor(2) }),
+            (.door(0), 275, 325, store.doorState(0), false, { store.tapDoor(0) }),
         ]
         ZStack(alignment: .topLeading) {
             Circle().fill(Color(red: 0.063, green: 0.071, blue: 0.082))
@@ -261,16 +261,14 @@ struct HaloView: View {
                 .position(g.c)
             ForEach(0..<parts.count, id: \.self) { k in
                 let p = parts[k]
-                ArcButton(center: g.c, radius: g.R, width: g.sw, start: p.1, end: p.2, title: p.0,
-                          state: p.3, tapWhenOpen: p.4, labelOut: L.land ? 30 : 20, action: p.5)
+                ArcButton(center: g.c, radius: g.R, width: g.sw, start: p.1, end: p.2, part: p.0,
+                          state: p.3, tapWhenOpen: p.4, action: p.5)
             }
             if !L.land {
-                VStack(spacing: 4) {
-                    Image(systemName: "chevron.up").font(.system(size: 14, weight: .bold))
-                    Text("앞").font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(Color(red: 0.36, green: 0.38, blue: 0.41))
-                .position(g.c)
+                Image(systemName: "chevron.compact.up").font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.30, green: 0.32, blue: 0.36))
+                    .position(g.c)
+                    .accessibilityHidden(true)
             }
             // 공기압 게이지 (36~45, 10칸)
             let gx: CGFloat = L.land ? g.R + 118 : L.W / 2 - 46
@@ -297,39 +295,62 @@ struct ArcShape: Shape {
     }
 }
 
+/// 문·프렁크·트렁크 — 화면엔 아이콘만 (운전 중 한눈에)
+enum Part {
+    case frunk, trunk, door(Int)
+    var title: String {
+        switch self {
+        case .frunk: return "프렁크"
+        case .trunk: return "트렁크"
+        case .door(let i): return ["운전석 문", "조수석 문", "뒤 왼쪽 문", "뒤 오른쪽 문"][i]
+        }
+    }
+    /// 위에서 본 차에서 해당 문이 열린 모양 / 옆에서 본 차의 앞·뒤 열림
+    var icon: String {
+        switch self {
+        case .frunk: return symbol("car.side.front.open", "arrow.up.square")
+        case .trunk: return symbol("car.side.rear.open", "arrow.down.square")
+        case .door(let i):
+            let n = ["car.top.door.front.left.open", "car.top.door.front.right.open",
+                     "car.top.door.rear.left.open", "car.top.door.rear.right.open"][i]
+            return symbol(n, "door.left.hand.open")
+        }
+    }
+}
+
+/// 링 조각 버튼: 굵은 조각 + 또렷한 테두리, 조각끼리 10° 틈으로 분리, 가운데 아이콘
+/// 비활성 = 어두운 바탕 + 점선 테두리 + 흐린 아이콘 / 활성 = 밝은 바탕 + 실선 / 보내는 중 = 테두리 깜빡임 / 열림 = 파랑
 struct ArcButton: View {
     let center: CGPoint
     let radius: CGFloat
     let width: CGFloat
     let start: Double
     let end: Double
-    let title: String
+    let part: Part
     let state: PartState
     let tapWhenOpen: Bool
-    let labelOut: CGFloat
     let action: () -> Void
     @State private var blink = false
 
     var body: some View {
-        let arc = ArcShape(center: center, radius: radius, start: start, end: end)
-        let color: Color = state == .open ? Palette.blue
-            : (state == .disabled ? Color(red: 0.12, green: 0.13, blue: 0.15) : Color(red: 0.23, green: 0.26, blue: 0.31))
+        // 둥근 끝이 틈을 먹지 않도록 끝 반지름만큼 각도를 줄임
+        let cap = Double(width / 2 / radius) * 180 / .pi
+        let arc = ArcShape(center: center, radius: radius, start: start + cap, end: end - cap)
+        let band = arc.path(in: .zero).strokedPath(StrokeStyle(lineWidth: width, lineCap: .round))
+        let fill: Color = state == .open ? Palette.blue
+            : (state == .disabled ? Color(red: 0.10, green: 0.11, blue: 0.13) : Color(red: 0.25, green: 0.28, blue: 0.33))
+        let edge: Color = state == .open ? Color(red: 0.62, green: 0.76, blue: 1.0)
+            : (state == .disabled ? Color(white: 0.30) : Color.white.opacity(state == .busy && blink ? 0.95 : 0.55))
+        let ink: Color = state == .open ? .white : (state == .disabled ? Color(white: 0.34) : Color(white: 0.96))
         let mid = (start + end) / 2 * .pi / 180
-        let lr = radius + width / 2 + labelOut - 14
         ZStack(alignment: .topLeading) {
-            arc.stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .shadow(color: state == .open ? Palette.blue.opacity(0.6) : .clear, radius: 8)
-            if state == .disabled {
-                arc.stroke(Palette.part, style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 4]))
-            }
-            if state == .busy {
-                arc.stroke(Color.white.opacity(blink ? 0.9 : 0.25), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            }
-            Text(title)
-                .font(.system(size: 11, weight: state == .disabled ? .regular : .semibold))
-                .foregroundStyle(state == .open ? Color(red: 0.56, green: 0.71, blue: 1.0) : (state == .disabled ? Color(white: 0.35) : Palette.sub))
-                .fixedSize()
-                .position(x: center.x + lr * CGFloat(sin(mid)), y: center.y - lr * CGFloat(cos(mid)))
+            band.fill(fill)
+                .shadow(color: state == .open ? Palette.blue.opacity(0.65) : .clear, radius: 10)
+            band.stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6, dash: state == .disabled ? [4, 4] : []))
+            Image(systemName: part.icon)
+                .font(.system(size: width * 0.62, weight: state == .disabled ? .regular : .semibold))
+                .foregroundStyle(ink)
+                .position(x: center.x + radius * CGFloat(sin(mid)), y: center.y - radius * CGFloat(cos(mid)))
         }
         .contentShape(arc.path(in: .zero).strokedPath(StrokeStyle(lineWidth: width + 22, lineCap: .round)))
         .onTapGesture { if state == .enabled || (state == .open && tapWhenOpen) { action() } }
@@ -339,7 +360,7 @@ struct ArcButton: View {
             else { withAnimation(.default) { blink = false } }
         }
         .accessibilityElement()
-        .accessibilityLabel(title + (state == .open ? " 열림" : (state == .disabled ? ", 지금은 누를 수 없음" : "")))
+        .accessibilityLabel(part.title + (state == .open ? " 열림" : (state == .disabled ? ", 지금은 누를 수 없음" : "")))
         .accessibilityAddTraits(.isButton)
     }
 }
