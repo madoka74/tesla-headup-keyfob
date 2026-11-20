@@ -46,6 +46,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var _client: TeslableClient?
     private var _gen = 0
     private var _refresh = false
+    private var _ready = false        // 보안 세션까지 준비됨 (명령 가능)
 
     private var vin = ""
     private var localName = ""
@@ -87,7 +88,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     private func teardown() {
         if cm.isScanning { cm.stopScan() }
-        lock.lock(); _gen += 1; let c = _client; _client = nil; lock.unlock()
+        lock.lock(); _gen += 1; let c = _client; _client = nil; _ready = false; lock.unlock()
         if let c { pollQ.async { c.disconnect() } }
         if let p = peripheral { cm.cancelPeripheralConnection(p) }
         peripheral = nil
@@ -223,6 +224,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             }
         }
         guard paired, isCurrent(g) else { return }
+        lock.lock(); _ready = true; lock.unlock()
         setState(.connected)
 
         var info = false, infoFails = 0, asleep = false
@@ -277,20 +279,39 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     // MARK: 명령 (cmdQ에서 실행, 상태 읽기와 따로)
 
-    private func command(_ body: @escaping (TeslableClient) throws -> Void) {
+    /// 명령: 연결·세션이 준비될 때까지 최대 12초 기다렸다 보냄. 실패하면 0.8초 뒤 한 번 더. 그래도 안 되면 실패 알림.
+    /// (예전엔 준비 전에 누르면 아무 말 없이 버려져 '될 때도 있고 안 될 때도 있는' 원인이 됐음)
+    private func command(_ name: String, _ body: @escaping (TeslableClient) throws -> Void) {
         cmdQ.async {
-            guard let c = self.client() else { return }
-            do { try body(c) } catch {
-                DispatchQueue.main.async { self.store?.commandFailed() }
+            let deadline = Date().addingTimeInterval(12)
+            var c: TeslableClient?
+            while Date() < deadline {
+                self.lock.lock(); let ready = self._ready; let cl = self._client; self.lock.unlock()
+                if ready, let cl { c = cl; break }
+                Thread.sleep(forTimeInterval: 0.2)
             }
+            guard let c else {
+                DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨") }
+                return
+            }
+            var err: Error?
+            for attempt in 0..<2 {
+                do { try body(c); err = nil; break } catch {
+                    err = error
+                    DriveLog.shared.log("명령 \(name) 시도 \(attempt + 1) 오류: \(error.localizedDescription)")
+                    Thread.sleep(forTimeInterval: 0.8)
+                }
+            }
+            if let err { DispatchQueue.main.async { self.store?.commandFailed("\(name): \(err.localizedDescription)") } }
+            else { DriveLog.shared.log("명령 \(name) 보냄") }
             self.lock.lock(); self._refresh = true; self.lock.unlock()
         }
     }
 
     /// 0 운전석, 1 조수석, 2 뒤 왼쪽, 3 뒤 오른쪽
-    func openDoor(_ i: Int) { command { try $0.openDoor(i) } }
-    func openFrunk() { command { try $0.openFrunk() } }
-    func toggleTrunk() { command { try $0.toggleTrunk() } }
+    func openDoor(_ i: Int) { command("문\(i)") { try $0.openDoor(i) } }
+    func openFrunk() { command("프렁크") { try $0.openFrunk() } }
+    func toggleTrunk() { command("트렁크") { try $0.toggleTrunk() } }
 
     func requestKey(done: @escaping (Bool) -> Void) {
         cmdQ.async {

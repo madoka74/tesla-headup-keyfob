@@ -60,7 +60,7 @@ public final class SpeedGuide {
     static let maxAngle = 30.0
     // 공공데이터 카메라 좌표는 주소 기준으로 찍힌 것이 많아 도로 반대편·길가 건물 쪽으로 수십 m 어긋나 있음
     // → 놓치지 않는 쪽으로 넓게 받음 (반대 방향 카메라가 가끔 잠깐 뜨는 건 감수)
-    static let maxLeft = 40.0, maxRight = 60.0
+    static let maxLeft = 45.0, maxRight = 60.0
     static let behind = -15.0
     static let goodAccuracy = 75.0      // 도심에서 30~65m 정확도가 흔함 — 이보다 나쁠 때만 위치 대신 추정
     static let minSearchSpeed = 8.0     // km/h 이하에서는 진행 방향을 믿지 않음
@@ -224,7 +224,7 @@ public final class SpeedGuide {
                 let d = Self.dist(a, b, s.cam.endLat, s.cam.endLon)
                 remain = max(remain ?? 0, d)
             }
-            if let tg = target, tg.sectionEnd { remain = max(0, targetDist) }
+            if let tg = target, tg.sectionEnd, isOurEnd(tg) { remain = max(0, targetDist) }   // 이 구간의 종점일 때만
             card = .section(limit: s.cam.limit, avg: avg, meters: remain)
             let nearEnd = (remain ?? .infinity) <= s.cam.lead
             over = exceeds(avg, s.cam.limit) || (nearEnd && exceeds(speed, s.cam.limit))

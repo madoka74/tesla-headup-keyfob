@@ -97,6 +97,16 @@ struct SettingsCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 row("버전") { Text(version).foregroundStyle(.secondary) }
                 row("카메라 자료") { Text(cameraData).foregroundStyle(.secondary) }
+                // 실제 주행에서 과속 안내·버튼 판단을 확인하기 위한 기록 (최근 15회)
+                let logs = DriveLog.files()
+                row("주행 기록") {
+                    if logs.isEmpty { Text("없음").foregroundStyle(.secondary) }
+                    else {
+                        ShareLink(items: logs) {
+                            Label("\(logs.count)개 보내기", systemImage: "square.and.arrow.up").font(.system(size: 13, weight: .semibold))
+                        }
+                    }
+                }
                 Text("앨범 자켓: Apple iTunes 검색 · 카메라: 공공데이터포털").font(.system(size: 11)).foregroundStyle(.tertiary)
             }
         }
