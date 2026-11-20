@@ -121,7 +121,9 @@ struct GlassCarView: View {
                 TireBadge(i: i).position(x: x0 + (left ? -lead - 29 : lead + 29), y: y)
             }
             let pw: CGFloat = L.land ? 140 : 110
-            FrunkTrunk(L: L, frunkY: b.minY + (L.land ? 26 : 34), trunkY: b.maxY - (L.land ? 26 : 34), width: pw)
+            // 가로: 자켓이 차 안 가운데라 버튼은 자켓 위·아래 바깥(차 위·아래 테두리)에 — 자켓과 겹치지 않게
+            FrunkTrunk(L: L, frunkY: L.land ? min(b.minY + 2, L.album.minY - 24) : b.minY + 34,
+                       trunkY: L.land ? max(b.maxY - 2, L.album.maxY + 24) : b.maxY - 34, width: pw)
         }
     }
 }

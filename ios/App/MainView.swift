@@ -523,9 +523,11 @@ struct AlbumView: View {
                 VStack(alignment: .center, spacing: 4) {
                     Marquee(text: store.title, size: ts, weight: .heavy, color: .white)
                         .id(store.title)
-                    Marquee(text: [store.artist, store.album].filter { !$0.isEmpty }.joined(separator: " · "),
-                            size: ss, weight: .semibold, color: Color(white: 0.88))
-                        .id(store.artist + store.album)
+                    // 제목 아래 가수만 (앨범 이름은 표시 안 함)
+                    if !store.artist.isEmpty {
+                        Marquee(text: store.artist, size: ss, weight: .semibold, color: Color(white: 0.88))
+                            .id(store.artist)
+                    }
                 }
                 .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
                 .padding(.horizontal, circle ? rect.width * 0.12 : 18)
@@ -547,11 +549,12 @@ struct Marquee: View {
     let weight: Font.Weight
     let color: Color
     @State private var textW: CGFloat = 0
-    @State private var go = false
+    @State private var boxW: CGFloat = 0
+    @State private var x: CGFloat = 0
 
+    /// 넘치는 만큼: 처음 보고(1.6초) → 끝까지 흐름 → 끝에서 멈춤(1.6초) → 반대로 처음까지 → 반복 (곡이 바뀌면 새로 시작)
     var body: some View {
         GeometryReader { g in
-            let over = max(0, textW - g.size.width)
             Text(text)
                 .font(.system(size: size, weight: weight))
                 .foregroundStyle(color)
@@ -562,14 +565,27 @@ struct Marquee: View {
                         .onAppear { textW = t.size.width }
                         .onChange(of: t.size.width) { _, w in textW = w }
                 })
-                .frame(width: max(g.size.width, textW), alignment: over > 0 ? .leading : .center)
-                .offset(x: go ? -over : 0)
-                .animation(over > 0 ? Animation.easeInOut(duration: Double(over) / 26 + 1.2).delay(1.6).repeatForever(autoreverses: true) : nil,
-                           value: go)
-                .onAppear { DispatchQueue.main.async { go = true } }
+                .offset(x: textW > g.size.width ? x : (g.size.width - textW) / 2)
+                .onAppear { boxW = g.size.width }
+                .onChange(of: g.size.width) { _, w in boxW = w }
         }
         .frame(height: size * 1.3)
         .clipped()
+        .task(id: "\(text)|\(Int(textW))|\(Int(boxW))") {
+            x = 0
+            let over = textW - boxW
+            guard over > 1, boxW > 0 else { return }
+            let dur = Double(over) / 30 + 0.8          // 초당 약 30pt
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.6))
+                if Task.isCancelled { break }
+                withAnimation(.easeInOut(duration: dur)) { x = -over }
+                try? await Task.sleep(for: .seconds(dur + 1.6))
+                if Task.isCancelled { break }
+                withAnimation(.easeInOut(duration: dur)) { x = 0 }
+                try? await Task.sleep(for: .seconds(dur))
+            }
+        }
     }
 }
 
