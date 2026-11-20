@@ -19,6 +19,15 @@ final class CarStore: ObservableObject {
     @Published var artist = ""
     @Published var album = ""
     @Published var artwork: UIImage?
+    @Published var mediaPlaying = false       // 차에서 지금 재생 중 (가로 화면은 이때만 자켓을 덮어 보여 줌)
+    @Published var pendingMedia = false
+    // 실내 (인포테인먼트가 깨어 있을 때만 값이 옴, 오래되면 모름)
+    @Published var insideC: Double?
+    @Published var outsideC: Double?
+    @Published var windowsOpen: Bool?
+    @Published var campOn: Bool?
+    @Published var pendingWindows = false
+    @Published var pendingCamp = false
     // 속도·카메라
     @Published var speedKmh: Double?          // 지금 속도 (차 값 우선, 없으면 GPS)
     @Published var guide: GuideCard = .none   // 과속 안내 카드 (일반 카메라 / 구간단속)
@@ -42,6 +51,7 @@ final class CarStore: ObservableObject {
     private var lastShiftAt = Date.distantPast
     private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
     private var gpsKmh: Double?, gpsAt = Date.distantPast
+    private var mediaAt = Date.distantPast, cabinAt = Date.distantPast
     private var active = false
     private var tick: Timer?
 
@@ -71,7 +81,7 @@ final class CarStore: ObservableObject {
             DriveLog.shared.begin(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             tesla.start(vin: vin)
             cameras.start()
-            tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.evaluateSpeed() }
+            tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.evaluateSpeed(); self?.expireStale() }
         } else {
             tesla.stop()
             cameras.stop()
@@ -124,7 +134,86 @@ final class CarStore: ObservableObject {
         }
     }
 
+    /// 차 값이 오래되면(차가 잠듦·연결 끊김) 모름으로 — 틀린 상태를 보여 주지 않게
+    private func expireStale() {
+        let now = Date()
+        if now.timeIntervalSince(mediaAt) > 12, mediaPlaying { mediaPlaying = false }
+        if now.timeIntervalSince(cabinAt) > 20 {
+            if insideC != nil { insideC = nil }
+            if outsideC != nil { outsideC = nil }
+            if windowsOpen != nil { windowsOpen = nil }
+            if campOn != nil { campOn = nil }
+        }
+    }
+
+    func applyCabin(_ j: [String: Any]) {
+        cabinAt = Date()
+        let i = j["in"] as? Double, o = j["out"] as? Double
+        if i.map({ ($0 * 2).rounded() }) != insideC.map({ ($0 * 2).rounded() }) { insideC = i }
+        if o.map({ ($0 * 2).rounded() }) != outsideC.map({ ($0 * 2).rounded() }) { outsideC = o }
+        if let w = j["windows"] as? Bool {
+            if w != windowsOpen { DriveLog.shared.log("창문 " + (w ? "열림" : "닫힘")); windowsOpen = w }
+            if pendingWindows && w == winTarget { pendingWindows = false }
+        }
+        if let c = j["camp"] as? Bool {
+            if c != campOn { DriveLog.shared.log("캠핑 모드 " + (c ? "켜짐" : "꺼짐")); campOn = c }
+            if pendingCamp && c == campTarget { pendingCamp = false }
+        }
+    }
+    private var winTarget = false, campTarget = false
+
+    // 실내 버튼 상태 — 창문·캠핑은 P에서만(차가 주행 중엔 거절), 음악은 연결돼 있고 인포테인먼트가 응답할 때
+    var mediaState: PartState {
+        if pendingMedia { return .busy }
+        guard link == .connected, Date().timeIntervalSince(mediaAt) < 12 else { return .disabled }
+        return mediaPlaying ? .open : .enabled
+    }
+    var windowState: PartState {
+        if pendingWindows { return .busy }
+        guard operable, link == .connected, let w = windowsOpen else { return .disabled }
+        return w ? .open : .enabled
+    }
+    var campState: PartState {
+        if pendingCamp { return .busy }
+        guard operable, link == .connected, let c = campOn else { return .disabled }
+        return c ? .open : .enabled
+    }
+
+    func tapMedia() {
+        guard mediaState == .enabled || mediaState == .open else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        pendingMedia = true
+        let target = !mediaPlaying
+        DriveLog.shared.log("명령 음악 " + (target ? "재생" : "멈춤"))
+        tesla.toggleMedia()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.pendingMedia = false }
+        mediaTarget = target
+    }
+    private var mediaTarget = false
+
+    func tapWindows() {
+        guard let w = windowsOpen, windowState == .enabled || windowState == .open else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        pendingWindows = true; winTarget = !w
+        DriveLog.shared.log("명령 창문 " + (w ? "닫기" : "환기"))
+        if w { tesla.closeWindows() } else { tesla.ventWindows() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.pendingWindows = false }
+    }
+
+    func tapCamp() {
+        guard let c = campOn, campState == .enabled || campState == .open else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        pendingCamp = true; campTarget = !c
+        DriveLog.shared.log("명령 캠핑 모드 " + (c ? "끄기" : "켜기"))
+        tesla.setCamp(!c)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.pendingCamp = false }
+    }
+
     func applyMedia(_ j: [String: Any]) {
+        mediaAt = Date()
+        let playing = (j["playing"] as? Bool) ?? false
+        if playing != mediaPlaying { mediaPlaying = playing }
+        if pendingMedia && playing == mediaTarget { pendingMedia = false }
         let t = (j["title"] as? String) ?? ""
         var a = (j["artist"] as? String) ?? ""
         let al = (j["album"] as? String) ?? ""
@@ -152,6 +241,7 @@ final class CarStore: ObservableObject {
     func commandFailed(_ why: String = "") {
         DriveLog.shared.log("명령 실패 " + why)
         pendingDoors.removeAll(); pendingTrunk = false; pendingFrunk = false
+        pendingMedia = false; pendingWindows = false; pendingCamp = false
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 

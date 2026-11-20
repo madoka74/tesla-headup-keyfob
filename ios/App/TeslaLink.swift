@@ -229,9 +229,11 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
         var info = false, infoFails = 0, asleep = false
         var tBody = Date.distantPast, tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
+        var tCabin = Date.distantPast
         while isCurrent(g) {
             let now = Date()
             lock.lock(); let refresh = _refresh; _refresh = false; lock.unlock()
+            if refresh { tMedia = .distantPast; tCabin = now.addingTimeInterval(-3) }   // 명령 뒤: 음악 바로, 실내는 1초 뒤
             if refresh || now.timeIntervalSince(tBody) >= 1.5 {
                 tBody = now
                 if let j = Self.json(c.bodyStatus()), j["err"] == nil {
@@ -258,6 +260,12 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                     tMedia = now
                     if let j = Self.json(c.media()), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyMedia(j) }
+                    }
+                }
+                if now.timeIntervalSince(tCabin) >= 4 {   // 실내 온도·창문·캠핑 모드
+                    tCabin = now
+                    if let j = Self.json(c.cabin()), j["err"] == nil {
+                        DispatchQueue.main.async { self.store?.applyCabin(j) }
                     }
                 }
                 if now.timeIntervalSince(tTire) >= 60 {   // 공기압은 1분에 한 번
@@ -312,6 +320,10 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func openDoor(_ i: Int) { command("문\(i)") { try $0.openDoor(i) } }
     func openFrunk() { command("프렁크") { try $0.openFrunk() } }
     func toggleTrunk() { command("트렁크") { try $0.toggleTrunk() } }
+    func toggleMedia() { command("음악") { try $0.toggleMedia() } }
+    func ventWindows() { command("창문 환기") { try $0.ventWindows() } }
+    func closeWindows() { command("창문 닫기") { try $0.closeWindows() } }
+    func setCamp(_ on: Bool) { command("캠핑 모드") { try $0.setCamp(on) } }
 
     func requestKey(done: @escaping (Bool) -> Void) {
         cmdQ.async {

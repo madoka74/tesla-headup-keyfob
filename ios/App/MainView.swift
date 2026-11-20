@@ -13,6 +13,7 @@ struct ClusterLayout {
     let album: CGRect
     let bt: CGPoint
     let gear: CGPoint
+    let temp: CGRect        // 실내·실외 온도: 아이콘 줄 반대편 (블루투스·설정과 좌우 대칭)
     let leftClosed: CGRect
     private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
     let rightClosed: CGRect, rightOpen: CGRect
@@ -40,6 +41,7 @@ struct ClusterLayout {
             let iconY = top + Self.iconRow / 2
             gear = CGPoint(x: W - 34, y: iconY)
             bt = CGPoint(x: W - 76, y: iconY)
+            temp = CGRect(x: 12, y: iconY - 22, width: 96, height: 44)
             // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
             let cardTop = top + 8
             leftClosed = CGRect(x: peek - 112, y: cardTop, width: 112, height: 140)
@@ -58,6 +60,7 @@ struct ClusterLayout {
             album = CGRect(x: (W - a) / 2, y: body.minY + 30, width: a, height: a)
             gear = CGPoint(x: W - ins.trailing - 24, y: 22)
             bt = CGPoint(x: W - ins.trailing - 66, y: 22)
+            temp = CGRect(x: ins.leading + 2, y: 0, width: 96, height: 44)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
             leftX = ins.leading + 8; leftTop = nil                                       // 다이내믹 아일랜드 오른쪽
@@ -94,6 +97,14 @@ struct ClusterLayout {
         return CGPoint(x: x, y: y)
     }
     var pillW: CGFloat { land ? 168 : 140 }
+
+    /// 가로: 자켓 자리 안 가운데 세로 줄 버튼(음악·창문·캠핑) — 지름과 가운데 점들
+    static func cabinButtons(in r: CGRect) -> (size: CGFloat, centers: [CGPoint]) {
+        let gap: CGFloat = 16
+        let d = min(64, (r.height - 2 * gap - 24) / 3)
+        let step = d + gap
+        return (d, (-1...1).map { CGPoint(x: r.midX, y: r.midY + CGFloat($0) * step) })
+    }
 }
 
 // MARK: 색
@@ -139,15 +150,28 @@ struct MainView: View {
                     }
                 }
                 .transition(.opacity)
-                AlbumView(rect: art, big: art.width > 320, circle: ring)
-                    .frame(width: art.width, height: art.height)
-                    .position(x: art.midX, y: art.midY)
+                // 가로: 자켓 자리 안에 늘 있는 버튼 (음악 재생 중이면 자켓이 덮음)
+                let showArt = !L.land || store.mediaPlaying
+                if L.land {
+                    CabinButtons(rect: art)
+                        .opacity(showArt ? 0 : 1)
+                        .allowsHitTesting(!showArt)
+                        .transition(.opacity)
+                }
+                if showArt {
+                    AlbumView(rect: art, big: art.width > 320, circle: ring)
+                        .frame(width: art.width, height: art.height)
+                        .contentShape(ring ? AnyShape(Circle()) : AnyShape(Rectangle()))
+                        .position(x: art.midX, y: art.midY)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
 
                 // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
                 SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W, open: camOn, fromRight: false) {
                     CameraCard()
                 }
 
+                CabinTemp().frame(width: L.temp.width, height: L.temp.height).position(x: L.temp.midX, y: L.temp.midY)
                 LinkIcon(state: store.link).position(L.bt)
                 Button { store.showSettings.toggle() } label: {
                     Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
@@ -172,6 +196,7 @@ struct MainView: View {
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
             .animation(.easeInOut(duration: 0.35), value: store.theme)
+            .animation(.easeInOut(duration: 0.4), value: store.mediaPlaying)
             // 좌우로 밀면 테마가 돌아가며 바뀜 (글래스 → 링 → 네온 → 글래스…, 끝 없음). 설정이 열려 있을 땐 안 함
             .simultaneousGesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
@@ -597,6 +622,48 @@ struct LinkIcon: View {
 }
 
 // MARK: 앨범 자켓 + 곡 정보(자켓 안)
+
+/// 실내·실외 온도 (아이콘 + 숫자°, 설정 아이콘 크기를 넘지 않게)
+struct CabinTemp: View {
+    @EnvironmentObject var store: CarStore
+    var body: some View {
+        HStack(spacing: 10) {
+            item(symbol("car.fill", "house.fill"), store.insideC)
+            item(symbol("tree.fill", "sun.max.fill"), store.outsideC)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.leading, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("실내 \(store.insideC.map { "\(Int($0.rounded()))도" } ?? "모름"), 실외 \(store.outsideC.map { "\(Int($0.rounded()))도" } ?? "모름")")
+    }
+    private func item(_ icon: String, _ v: Double?) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 13, weight: .regular))
+            Text(v.map { "\(Int($0.rounded()))°" } ?? "--°").font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(Palette.sub)
+    }
+}
+
+/// 가로 화면 자켓 자리 안의 버튼: 음악 재생 · 창문(환기/닫기) · 캠핑 모드 — 모양·상태 규칙은 프렁크·트렁크 버튼과 같음
+struct CabinButtons: View {
+    @EnvironmentObject var store: CarStore
+    let rect: CGRect
+    var body: some View {
+        let g = ClusterLayout.cabinButtons(in: rect)
+        ZStack(alignment: .topLeading) {
+            PillButton(title: "음악 재생", icon: store.mediaPlaying ? "pause.fill" : "play.fill", state: store.mediaState, tapWhenOpen: true) { store.tapMedia() }
+                .frame(width: g.size, height: g.size).position(g.centers[0])
+            PillButton(title: store.windowsOpen == true ? "창문 닫기" : "창문 환기",
+                       icon: symbol("arrowtriangle.up.arrowtriangle.down.window.right", "wind"),
+                       state: store.windowState, tapWhenOpen: true) { store.tapWindows() }
+                .frame(width: g.size, height: g.size).position(g.centers[1])
+            PillButton(title: "캠핑 모드", icon: symbol("tent.fill", "moon.zzz.fill"), state: store.campState, tapWhenOpen: true) { store.tapCamp() }
+                .frame(width: g.size, height: g.size).position(g.centers[2])
+        }
+    }
+}
 
 struct AlbumView: View {
     @EnvironmentObject var store: CarStore

@@ -17,6 +17,7 @@ def layout(W,H,ins,land):
         side=round(W*0.23); bt=top+ICON+gap+PILLH/2
         body=(side,bt,W-2*side,bh); album=((W-size)/2,bt+bh+PILLH/2+gap,size,size)
         iy=top+ICON/2; icons=[(W-34,iy),(W-76,iy)]
+        temp=(12,iy-22,96,44)
         peeks=[(0,top+8,PEEK,140),(W-PEEK,top+8,PEEK,140)]
         L['region']=(0,top,W,bottom-top)
     else:
@@ -25,15 +26,17 @@ def layout(W,H,ins,land):
         a=min(bh-60,bwMax-120); bw=min(a+230,bwMax)
         body=((W-bw)/2,m+PILLH/2,bw,bh); album=((W-a)/2,body[1]+30,a,a)
         icons=[(W-ins['r']-24,22),(W-ins['r']-66,22)]
+        temp=(ins['l']+2,0,96,44)
         peeks=[(0,H/2-70,PEEK,140),(W-PEEK,H/2-70,PEEK,140)]
         L['region']=(ins['l'],0,W-ins['l']-ins['r'],H)
-    L.update(body=body,album=album,icons=icons,peeks=peeks,land=land,W=W,H=H)
+    L.update(body=body,album=album,icons=icons,peeks=peeks,land=land,W=W,H=H,temp=temp)
     return L
 def elems(L,theme):
     bx,by,bw,bh=L['body']; land=L['land']; W=L['W']
     E=[]
     for (x,y) in L['icons']: E.append(R(x-22,y-22,44,44,'아이콘(누름 영역)'))
     for i,p in enumerate(L['peeks']): E.append(R(*p,'접힌 카드 탭'))
+    E.append(R(*L['temp'],'온도'))
     cy=[by+bh*0.17,by+bh*0.83]; wh=round(bh*0.15)
     ts=(104,82) if land else (58,60)
     tc=[]
@@ -73,6 +76,24 @@ def elems(L,theme):
                 fy=max(cy[0],ICON+4+gr*1.12); y = fy if i<2 else 2*(by+bh/2)-fy
             e=R(x-f/2,y-f/2,f,f,f'게이지{i}','gauge'); e['c']=(x,y); e['r']=f/2; E.append(e)
     return E
+def cabin(r):
+    x,y,w,h=r; gap=16; d=min(64,(h-2*gap-24)/3); step=d+gap
+    return d,[(x+w/2,y+h/2+k*step) for k in (-1,0,1)]
+def cabin_issues(L,theme,E):
+    if not L['land']: return []
+    if theme=='링':
+        e=[e for e in E if e['k']=='inring'][0]; r=(e['x'],e['y'],e['w'],e['h'])
+    else: r=L['album']
+    d,cs=cabin(r); out=[]
+    cx,cy=r[0]+r[2]/2,r[1]+r[3]/2
+    for (x,y) in cs:
+        if theme=='링':
+            # 원 안: 버튼 네 모서리까지 거리
+            far=max(math.hypot(x+sx*d/2-cx,y+sy*d/2-cy) for sx in(-1,1) for sy in(-1,1))
+            if far>r[2]/2-4: out.append(f'실내 버튼이 원 자켓 밖 ({far:.0f}>{r[2]/2-4:.0f})')
+        elif y-d/2<r[1]+4 or y+d/2>r[1]+r[3]-4: out.append('실내 버튼이 자켓 자리 밖')
+    if d<52: out.append(f'실내 버튼 작음 {d:.0f}')
+    return out
 def ring_hit(ring,g):
     d=math.hypot(g['c'][0]-ring['c'][0],g['c'][1]-ring['c'][1]); return d-g['r']<ring['ro']
 OK_PAIRS={('door','body'),('body','door')}
@@ -106,7 +127,7 @@ for dev,(W,H,t,b) in DEV.items():
             side = t if t>40 else 0
             L=layout(H,W,dict(t=0,b=21 if b else 0,l=side,r=side),True)
         for th in ('글래스','네온','링'):
-            iss,E=check(dev,orient,th,L); tot+=len(iss)
+            iss,E=check(dev,orient,th,L); iss+=cabin_issues(L,th,E); tot+=len(iss)
             # 여백 보고
             bx,by,bw,bh=L['body']
             if orient=='세로':

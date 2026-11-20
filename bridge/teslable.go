@@ -20,6 +20,7 @@ import (
 	"github.com/teslamotors/vehicle-command/pkg/connector"
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
 	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
+	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/carserver"
 	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/vcsec"
 	"github.com/teslamotors/vehicle-command/pkg/vehicle"
 	"google.golang.org/protobuf/proto"
@@ -374,6 +375,83 @@ func (cl *Client) Drive() string {
 	}
 	out, _ := json.Marshal(map[string]any{"kmh": kmh, "shift": shift})
 	return string(out)
+}
+
+type cabinJSON struct {
+	In      *float64 `json:"in"`      // 실내 온도 °C (없으면 null)
+	Out     *float64 `json:"out"`     // 실외 온도 °C
+	Camp    *bool    `json:"camp"`    // 캠핑 모드 켜짐
+	Windows *bool    `json:"windows"` // 창문 하나라도 열림
+}
+
+// Cabin은 실내·실외 온도, 캠핑 모드, 창문 열림을 JSON으로 돌려줍니다(인포테인먼트 필요).
+func (cl *Client) Cabin() string {
+	ctx, cancel := ctxSec(8)
+	defer cancel()
+	var j cabinJSON
+	got := false
+	if d, err := cl.v.GetState(ctx, vehicle.StateCategoryClimate); err == nil {
+		if cs := d.GetClimateState(); cs != nil {
+			got = true
+			if x, ok := cs.GetOptionalInsideTempCelsius().(*carserver.ClimateState_InsideTempCelsius); ok {
+				v := float64(x.InsideTempCelsius)
+				j.In = &v
+			}
+			if x, ok := cs.GetOptionalOutsideTempCelsius().(*carserver.ClimateState_OutsideTempCelsius); ok {
+				v := float64(x.OutsideTempCelsius)
+				j.Out = &v
+			}
+			if m := cs.GetClimateKeeperMode(); m != nil && m.GetType() != nil {
+				camp := m.GetParty() != nil
+				j.Camp = &camp
+			}
+		}
+	}
+	if d, err := cl.v.GetState(ctx, vehicle.StateCategoryClosures); err == nil {
+		if c := d.GetClosuresState(); c != nil {
+			got = true
+			open := c.GetWindowOpenDriverFront() || c.GetWindowOpenPassengerFront() ||
+				c.GetWindowOpenDriverRear() || c.GetWindowOpenPassengerRear()
+			j.Windows = &open
+		}
+	}
+	if !got {
+		return errJSON(errors.New("실내 상태 없음"))
+	}
+	out, _ := json.Marshal(j)
+	return string(out)
+}
+
+// ToggleMedia는 차에서 음악 재생·일시정지를 바꿉니다.
+func (cl *Client) ToggleMedia() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.ToggleMediaPlayback(ctx)
+}
+
+// VentWindows는 창문을 환기 위치로 살짝 내립니다.
+func (cl *Client) VentWindows() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.VentWindows(ctx)
+}
+
+// CloseWindows는 창문을 모두 닫습니다.
+func (cl *Client) CloseWindows() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.CloseWindows(ctx)
+}
+
+// SetCamp는 캠핑 모드를 켜거나 끕니다.
+func (cl *Client) SetCamp(on bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	mode := vehicle.ClimateKeeperModeOff
+	if on {
+		mode = vehicle.ClimateKeeperModeCamp
+	}
+	return cl.v.SetClimateKeeperMode(ctx, mode, true)
 }
 
 func errJSON(err error) string {
