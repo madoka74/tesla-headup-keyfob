@@ -125,7 +125,7 @@ struct ClusterLayout {
         let step = d + gap
         return (d, (-1...1).map { CGPoint(x: r.midX, y: r.midY + CGFloat($0) * step) })
     }
-}}
+}
 
 // MARK: 색
 
