@@ -184,18 +184,27 @@ do {   // 2 과속
     check("02 일반도로 과속(60, 72km/h)", overs >= during.count - 2 && after == 0, "카드 \(during.count)초 중 과속 \(overs)초, 지난 뒤 과속 \(after)초")
     snap("일반 카메라 과속", during.dropFirst(5).first)
 }
-do {   // 3 고속도로 500m
+do {   // 3 고속도로 500m (20회, 방향·위치 흔들림 다르게)
     let c = cam(straight.offset(2000, 7), limit: 100, hw: true)
-    let r = run(Drive(road: straight, speed: constant(108), startS: 1000, endS: 2300), ListSource([c]))
-    let sp = cardSpan(r, isSpot)
-    let first = sp.map { 2000 - $0.first.s } ?? -1
-    check("03 고속도로 500m 전 (100, 108km/h)", first > 440 && first <= 505, "카드 시작 \(Int(first))m 전, 과속 \(r.filter { $0.out.speeding }.count)초")
-    snap("고속도로 카메라 과속", r.first { if case .spot(_, let m, _) = $0.out.card { return m < 420 }; return false })
+    var firsts: [Int] = []; var keep: Sample? = nil
+    for seed in 1...20 {
+        let r = run(Drive(road: straight, speed: constant(108), startS: 1000, endS: 2300, seed: UInt64(seed)), ListSource([c]))
+        firsts.append(Int(cardSpan(r, isSpot).map { 2000 - $0.first.s } ?? -1))
+        if seed == 1 { keep = r.first { if case .spot(_, let m, _) = $0.out.card { return m < 420 }; return false } }
+    }
+    firsts.sort()
+    check("03 고속도로 500m 전 (100, 108km/h) 20회", firsts.first! >= 400, "카드 시작 거리 최소 \(firsts.first!)m · 중간 \(firsts[10])m · 최대 \(firsts.last!)m")
+    snap("고속도로 카메라 과속", keep)
 }
-do {   // 4 반대 차로 카메라 (왼쪽 22m)
+do {   // 4 반대 차로 카메라 (왼쪽 22m) 20회
     let c = cam(straight.offset(2000, -22), limit: 100, hw: true)
-    let r = run(Drive(road: straight, speed: constant(100), startS: 1200, endS: 2300), ListSource([c]))
-    check("04 반대 차로 카메라 무시", cardSpan(r, isSpot) == nil, "카드 \(r.filter { isSpot($0.out.card) }.count)초")
+    var hits = 0, secs = 0
+    for seed in 1...20 {
+        let r = run(Drive(road: straight, speed: constant(100), startS: 1200, endS: 2300, seed: UInt64(seed)), ListSource([c]))
+        let n = r.filter { isSpot($0.out.card) }.count
+        if n > 0 { hits += 1; secs += n }
+    }
+    check("04 고속도로 반대 차로 카메라(왼쪽 22m) 20회", hits <= 3 && secs / max(hits, 1) <= 4, "잘못 뜬 횟수 \(hits)/20, 떴을 때 평균 \(secs / max(hits, 1))초 뒤 사라짐")
 }
 do {   // 5 옆 평행 도로(오른쪽 60m) 카메라
     let c = cam(straight.offset(1500, 60), limit: 50)

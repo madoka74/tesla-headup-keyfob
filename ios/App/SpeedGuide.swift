@@ -185,13 +185,13 @@ public final class SpeedGuide {
             votes = next
             // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
             let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
-            // 옆 거리 평균이 범위 안이되, 오차(위치 정확도 + 먼 거리일수록 커지는 방향 오차)만큼 여유가 있어야 함
+            // 옆 거리 평균이 범위 안이되, 왼쪽 경계는 오차(위치 정확도 + 먼 거리일수록 커지는 방향 오차)만큼 여유가 있어야 함
             let acc = fix ? min(accuracy ?? 10, 30) : 10
             let ready = ok.filter { x in
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
                 let m = v.lat / Double(v.n)
                 let sigma = (acc * acc + pow(x.1 * 0.03, 2)).squareRoot() / Double(v.n).squareRoot()
-                return m >= -Self.maxLeft + sigma && m <= Self.maxRight - sigma
+                return m >= -Self.maxLeft + sigma && m <= Self.maxRight   // 왼쪽(반대 차로)만 여유를 둠 — 오른쪽 굽은 길 대비
             }.sorted { $0.1 < $1.1 }
             if target == nil, var best = ready.first {
                 // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
