@@ -457,3 +457,4 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
 print("\n결과: \(results.filter { $0.1 }.count)/\(results.count) 통과")
 let json = try! JSONSerialization.data(withJSONObject: snapshots, options: [.prettyPrinted])
 FileManager.default.createFile(atPath: "snapshots.json", contents: json)
+print("SNAPSHOTS " + String(data: try! JSONSerialization.data(withJSONObject: snapshots), encoding: .utf8)!)
