@@ -1,6 +1,7 @@
 // 과속 안내 시뮬레이션 — 앱과 같은 SpeedGuide.swift를 그대로 컴파일해 여러 상황을 돌려 봄
 // 실행: swiftc -O ios/App/SpeedGuide.swift sim/main.swift -o simrun && ./simrun [cameras.bin]
 import Foundation
+var lastLog: [String] = []
 
 // MARK: 난수 (재현 가능)
 struct RNG {
@@ -78,6 +79,9 @@ struct Sample { let t: Double; let s: Double; let out: GuideOutput; let trueKmh:
 
 func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
     let g = SpeedGuide(source: src)
+    lastLog = []
+    var curT = 0.0, curS = 0.0
+    g.log = { lastLog.append("  t=\(Int(curT)) s=\(Int(curS)): " + $0) }
     var rng = RNG(s: d.seed)
     var s = d.startS, v = 0.0, t = 0.0
     var stopIdx = 0, hold = 0.0
@@ -116,6 +120,7 @@ func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
             }
             let gps = inTunnel ? nil : max(0, v * 3.6 + rng.gauss() * 1.0)
             let spd: Double? = d.carSpeed ? v * 3.6 : gps
+            curT = t; curS = s
             let o = g.update(t: t, lat: la, lon: lo, accuracy: accuracy, course: course, speed: spd)
             out.append(Sample(t: t, s: s, out: o, trueKmh: v * 3.6))
         }
@@ -137,7 +142,11 @@ func meters(_ c: GuideCard) -> Double? {
 func avgOf(_ c: GuideCard) -> Double? { if case .section(_, let a, _) = c { return a }; return nil }
 
 var results: [(String, Bool, String)] = []
-func check(_ name: String, _ ok: Bool, _ note: String) { results.append((name, ok, note)); print((ok ? "PASS " : "FAIL ") + name + " — " + note) }
+
+func check(_ name: String, _ ok: Bool, _ note: String) {
+    results.append((name, ok, note)); print((ok ? "PASS " : "FAIL ") + name + " — " + note)
+    if !ok { for l in lastLog.prefix(25) { print(l) } }
+}
 
 var snapshots: [[String: Any]] = []
 func snap(_ name: String, _ x: Sample?) {
@@ -407,13 +416,17 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
         let v = Double(max(30, s.limit - 5))
         var t = 0.0, inSec = false, sawSec = false, endedNear = false, remGood = true
         var pos = -800.0
+        var prevM: Double? = nil
         while pos < d + 300 {
             t += 1; pos += v / 3.6
             let la = s.lat + uy * pos / 110_540, lo = s.lon + ux * pos / mxs
+            curT = t; curS = s
             let o = g.update(t: t, lat: la, lon: lo, accuracy: 6, course: course, speed: v)
             let now = isSection(o.card)
             if now { sawSec = true; if let m = meters(o.card), pos > 0, abs(m - (s.length - pos)) > max(150, 0.06 * s.length) && abs(m - (d - pos)) > 150 { remGood = false } }
             if inSec && !now { endedNear = abs(pos - d) < 250 }
+            if inSec && now, let pm = prevM, let m = meters(o.card), pm < 300, m > pm + 500 { endedNear = abs(pos - d) < 250 }   // 이어지는 다음 구간
+            prevM = now ? meters(o.card) : nil
             inSec = now
         }
         if sawSec { entered += 1 } else if failures.count < 15 { failures.append("구간 시작 못 함 \(s.lat),\(s.lon) 제한 \(s.limit)") }
