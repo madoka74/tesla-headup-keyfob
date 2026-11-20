@@ -96,7 +96,8 @@ public final class SpeedGuide {
     public init(source: GuideCameraSource) { self.source = source }
 
     public func reset() {
-        lat = nil; lon = nil; course = nil; lastT = nil; target = nil; section = nil; speeding = false; recent = []
+        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
+        votes = [:]; misses = 0; trackLat = (0, 0)
     }
 
     /// t: 초, 위치는 정확도 좋은 GPS가 있을 때만, course: 도(0=북), speed: km/h(차 값 우선, 없으면 GPS)
