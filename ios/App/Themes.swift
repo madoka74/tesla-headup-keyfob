@@ -154,6 +154,13 @@ struct HaloView: View {
     }
 
     /// 가로 모드: 고리 안 동그란 자켓 자리
+    /// 링 안쪽 빈 원 전체 (차 안 버튼 자리)
+    static func cabinCircle(_ L: ClusterLayout) -> CGRect {
+        let g = geo(L)
+        let d = (g.R - g.sw / 2 - 4) * 2
+        return CGRect(x: g.c.x - d / 2, y: g.c.y - d / 2, width: d, height: d)
+    }
+
     static func innerAlbum(_ L: ClusterLayout) -> CGRect {
         let g = geo(L)
         let d = (g.R - g.sw / 2 - 12) * 2
@@ -179,12 +186,6 @@ struct HaloView: View {
                 let p = parts[k]
                 ArcButton(center: g.c, radius: g.R, width: g.sw, start: p.1, end: p.2, part: p.0,
                           state: p.3, tapWhenOpen: p.4, action: p.5)
-            }
-            if !L.land {
-                Image(systemName: "chevron.compact.up").font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.30, green: 0.32, blue: 0.36))
-                    .position(g.c)
-                    .accessibilityHidden(true)
             }
             // 공기압 게이지 (36~45, 10칸)
             let gr: CGFloat = L.land ? 40 : 34

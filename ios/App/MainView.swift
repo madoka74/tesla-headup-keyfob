@@ -98,14 +98,34 @@ struct ClusterLayout {
     }
     var pillW: CGFloat { land ? 168 : 140 }
 
-    /// 가로: 자켓 자리 안 가운데 세로 줄 버튼(음악·창문·캠핑) — 지름과 가운데 점들
-    static func cabinButtons(in r: CGRect) -> (size: CGFloat, centers: [CGPoint]) {
-        let gap: CGFloat = 16
-        let d = min(64, (r.height - 2 * gap - 24) / 3)
+    /// 차 안 가운데 세로 줄 버튼(음악·창문·캠핑) 자리 — 가로·세로 모두 늘 있음
+    /// 가로: 자켓 자리 안 (재생 중엔 자켓이 덮음) / 세로: 차 몸통 안 (위·아래 버튼에 걸친 부분 제외)
+    func cabinArea(theme: Theme) -> (rect: CGRect, circle: Bool) {
+        if theme == .halo { return (HaloView.cabinCircle(self), true) }
+        if land { return (album, false) }
+        return (body.insetBy(dx: 30, dy: Self.pillH / 2 + 2), false)
+    }
+
+    /// 지름과 가운데 점들 — 원 안이면 버튼 네 모서리가 원 안에 들어오는 가장 큰 크기
+    static func cabinButtons(in r: CGRect, circle: Bool) -> (size: CGFloat, centers: [CGPoint]) {
+        var d: CGFloat, gap: CGFloat
+        if circle {
+            gap = 6
+            let rho = r.width / 2 - 2
+            d = 64
+            while d > 36 {
+                let far = ((d / 2) * (d / 2) + (1.5 * d + gap) * (1.5 * d + gap)).squareRoot()
+                if far <= rho { break }
+                d -= 1
+            }
+        } else {
+            gap = r.height > 230 ? 16 : 10        // 세로 차 몸통은 낮아 간격을 줄임
+            d = min(64, (r.height - 2 * gap - 4) / 3)
+        }
         let step = d + gap
         return (d, (-1...1).map { CGPoint(x: r.midX, y: r.midY + CGFloat($0) * step) })
     }
-}
+}}
 
 // MARK: 색
 
@@ -150,14 +170,13 @@ struct MainView: View {
                     }
                 }
                 .transition(.opacity)
-                // 가로: 자켓 자리 안에 늘 있는 버튼 (음악 재생 중이면 자켓이 덮음)
+                // 차 안 버튼은 가로·세로 늘 있음. 가로에서만 음악 재생 중이면 그 위를 자켓이 덮음 (세로는 자켓이 차 아래에 따로 있음)
                 let showArt = !L.land || store.mediaPlaying
-                if L.land {
-                    CabinButtons(rect: art)
-                        .opacity(showArt ? 0 : 1)
-                        .allowsHitTesting(!showArt)
-                        .transition(.opacity)
-                }
+                let covered = L.land && store.mediaPlaying
+                let cab = L.cabinArea(theme: store.theme)
+                CabinButtons(rect: cab.rect, circle: cab.circle)
+                    .opacity(covered ? 0 : 1)
+                    .allowsHitTesting(!covered)
                 if showArt {
                     AlbumView(rect: art, big: art.width > 320, circle: ring)
                         .frame(width: art.width, height: art.height)
@@ -412,14 +431,6 @@ struct CarView: View {
                 .frame(width: b.width, height: b.height)
                 .position(x: b.midX, y: b.midY)
 
-            // 세로 모드: 앞·지붕·뒤 유리 (가로 모드는 그 자리에 자켓)
-            if !L.land {
-                pane(CGRect(x: b.minX + 22, y: b.minY + b.height * 0.2, width: b.width - 44, height: b.height * 0.2), r: 22)
-                pane(CGRect(x: b.minX + 26, y: b.minY + b.height * 0.43, width: b.width - 52, height: b.height * 0.3), r: 14)
-                pane(CGRect(x: b.minX + 30, y: b.minY + b.height * 0.76, width: b.width - 60, height: b.height * 0.08), r: 10)
-                    .transition(.opacity)
-            }
-
             // 공기압: 바퀴 옆 유리 알약 (크게)
             ForEach(0..<4, id: \.self) { i in
                 TireLabel(psi: store.psi[i], tint: store.tireTint(i), big: L.land)
@@ -646,12 +657,13 @@ struct CabinTemp: View {
     }
 }
 
-/// 가로 화면 자켓 자리 안의 버튼: 음악 재생 · 창문(환기/닫기) · 캠핑 모드 — 모양·상태 규칙은 프렁크·트렁크 버튼과 같음
+/// 차 안 버튼: 음악 재생 · 창문(환기/닫기) · 캠핑 모드 — 모양·상태 규칙은 프렁크·트렁크 버튼과 같음
 struct CabinButtons: View {
     @EnvironmentObject var store: CarStore
     let rect: CGRect
+    let circle: Bool
     var body: some View {
-        let g = ClusterLayout.cabinButtons(in: rect)
+        let g = ClusterLayout.cabinButtons(in: rect, circle: circle)
         ZStack(alignment: .topLeading) {
             PillButton(title: "음악 재생", icon: store.mediaPlaying ? "pause.fill" : "play.fill", state: store.mediaState, tapWhenOpen: true) { store.tapMedia() }
                 .frame(width: g.size, height: g.size).position(g.centers[0])

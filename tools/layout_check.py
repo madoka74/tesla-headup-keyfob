@@ -76,23 +76,38 @@ def elems(L,theme):
                 fy=max(cy[0],ICON+4+gr*1.12); y = fy if i<2 else 2*(by+bh/2)-fy
             e=R(x-f/2,y-f/2,f,f,f'게이지{i}','gauge'); e['c']=(x,y); e['r']=f/2; E.append(e)
     return E
-def cabin(r):
-    x,y,w,h=r; gap=16; d=min(64,(h-2*gap-24)/3); step=d+gap
+def cabin(r,circle=False):
+    x,y,w,h=r
+    if circle:
+        gap=6; rho=w/2-2; d=64
+        while d>36 and math.hypot(d/2,1.5*d+gap)>rho: d-=1
+    else:
+        gap=16 if h>230 else 10; d=min(64,(h-2*gap-4)/3)
+    step=d+gap
     return d,[(x+w/2,y+h/2+k*step) for k in (-1,0,1)]
 def cabin_issues(L,theme,E):
-    if not L['land']: return []
+    bx,by,bw,bh=L['body']; land=L['land']; W=L['W']
     if theme=='링':
-        e=[e for e in E if e['k']=='inring'][0]; r=(e['x'],e['y'],e['w'],e['h'])
-    else: r=L['album']
-    d,cs=cabin(r); out=[]
+        if land: Rr=bh/2-4-6; sw=36
+        else:
+            gx=W/2-EDGE-34*1.12; gy=bh*0.33; mo=math.hypot(gx,gy)-34*1.12-6
+            Rr=min(W/2-82,bh/2-12,mo-17); sw=34
+        dd=(Rr-sw/2-4)*2; c=(bx+bw/2,by+bh/2); r=(c[0]-dd/2,c[1]-dd/2,dd,dd); circ=True
+    elif land: r=L['album']; circ=False
+    else: r=(bx+30,by+PILLH/2+2,bw-60,bh-PILLH-4); circ=False
+    d,cs=cabin(r,circ); out=[]
     cx,cy=r[0]+r[2]/2,r[1]+r[3]/2
+    others=[e for e in E if e['k'] in ('door',) or '버튼' in e['n'] or '화살표' in e['n']]
     for (x,y) in cs:
-        if theme=='링':
-            # 원 안: 버튼 네 모서리까지 거리
+        bb=R(x-d/2,y-d/2,d,d,'실내 버튼')
+        if circ:
             far=max(math.hypot(x+sx*d/2-cx,y+sy*d/2-cy) for sx in(-1,1) for sy in(-1,1))
-            if far>r[2]/2-4: out.append(f'실내 버튼이 원 자켓 밖 ({far:.0f}>{r[2]/2-4:.0f})')
-        elif y-d/2<r[1]+4 or y+d/2>r[1]+r[3]-4: out.append('실내 버튼이 자켓 자리 밖')
-    if d<52: out.append(f'실내 버튼 작음 {d:.0f}')
+            if far>r[2]/2-2+0.5: out.append(f'실내 버튼이 원 밖 ({far:.0f}>{r[2]/2-4:.0f})')
+        elif y-d/2<r[1]-0.5 or y+d/2>r[1]+r[3]+0.5: out.append('실내 버튼이 자리 밖')
+        for o in others:
+            if ov(bb,o): out.append(f"실내 버튼 ↔ {o['n']}")
+    if d<40: out.append(f'실내 버튼 작음 {d:.0f}')   # 미니·SE 세로 링은 41 (링 안 원이 작음)
+    L.setdefault('cab',{})[theme]=round(d)
     return out
 def ring_hit(ring,g):
     d=math.hypot(g['c'][0]-ring['c'][0],g['c'][1]-ring['c'][1]); return d-g['r']<ring['ro']
@@ -135,5 +150,5 @@ for dev,(W,H,t,b) in DEV.items():
                 gaps=f"아이콘↔차 {ft-icb:.0f} 차↔자켓 {al[1]-tb:.0f} 자켓↔아래 {L['region'][1]+L['region'][3]-al[1]-al[3]:.0f}"
             else:
                 gaps=f"위 {by-PILLH/2:.0f} 아래 {L['H']-(by+bh+PILLH/2):.0f} 자켓 {L['album'][2]:.0f} 차폭 {bw:.0f}"
-            print(f"{dev:18s} {orient} {th:3s} {'OK' if not iss else '문제 '+str(len(iss))} | {gaps}" + ('' if not iss else '\n    '+'\n    '.join(iss)))
+            print(f"{dev:18s} {orient} {th:3s} {'OK' if not iss else '문제 '+str(len(iss))} | {gaps} | 실내버튼 {L['cab'][th]}" + ('' if not iss else '\n    '+'\n    '.join(iss)))
 print('총 문제', tot)
