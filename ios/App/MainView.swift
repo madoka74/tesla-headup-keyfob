@@ -657,23 +657,26 @@ struct CabinTemp: View {
     }
 }
 
-/// 차 안 버튼: 음악 재생 · 창문(환기/닫기) · 캠핑 모드 — 모양·상태 규칙은 프렁크·트렁크 버튼과 같음
+/// 차 안 버튼: 설정에서 할당한 것만, 개수에 따라 배치 (0 비움 · 1 가운데 · 2 위·아래 · 3 위·가운데·아래)
+/// 모양·상태 규칙은 프렁크·트렁크 버튼과 같음
 struct CabinButtons: View {
     @EnvironmentObject var store: CarStore
     let rect: CGRect
     let circle: Bool
     var body: some View {
         let g = ClusterLayout.cabinButtons(in: rect, circle: circle)
+        let items = store.cabinSlots.filter { $0 != .none }
+        let slots: [Int] = items.count == 1 ? [1] : (items.count == 2 ? [0, 2] : [0, 1, 2])
         ZStack(alignment: .topLeading) {
-            PillButton(title: "음악 재생", icon: store.mediaPlaying ? "pause.fill" : "play.fill", state: store.mediaState, tapWhenOpen: true) { store.tapMedia() }
-                .frame(width: g.size, height: g.size).position(g.centers[0])
-            PillButton(title: store.windowsOpen == true ? "창문 닫기" : "창문 환기",
-                       icon: symbol("arrowtriangle.up.arrowtriangle.down.window.right", "wind"),
-                       state: store.windowState, tapWhenOpen: true) { store.tapWindows() }
-                .frame(width: g.size, height: g.size).position(g.centers[1])
-            PillButton(title: "캠핑 모드", icon: symbol("tent.fill", "moon.zzz.fill"), state: store.campState, tapWhenOpen: true) { store.tapCamp() }
-                .frame(width: g.size, height: g.size).position(g.centers[2])
+            ForEach(Array(items.enumerated()), id: \.element) { k, a in
+                let on = store.isActive(a) ?? false
+                PillButton(title: a.title, icon: a.icon(active: on), state: store.cabinState(a), tapWhenOpen: true) { store.tapCabin(a) }
+                    .frame(width: g.size, height: g.size)
+                    .position(g.centers[slots[k]])
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.3), value: items)
     }
 }
 

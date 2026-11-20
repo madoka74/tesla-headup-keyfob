@@ -94,6 +94,37 @@ struct SettingsCard: View {
                 }
             }
 
+            // 차 안 버튼 1~3: 누르면 기능 목록, 다른 버튼에 이미 할당된 기능은 고를 수 없음
+            VStack(alignment: .leading, spacing: 6) {
+                Text("버튼 설정").font(.system(size: 13)).foregroundStyle(.secondary)
+                ForEach(0..<3, id: \.self) { i in
+                    HStack {
+                        Text("버튼 \(i + 1)").font(.system(size: 14, weight: .medium))
+                        Spacer()
+                        Menu {
+                            ForEach(CabinAction.allCases) { a in
+                                let usedElsewhere = a != .none && store.cabinSlots.enumerated().contains { $0.offset != i && $0.element == a }
+                                Button {
+                                    store.assign(a, to: i)
+                                } label: {
+                                    if store.cabinSlots[i] == a { Label(a.title, systemImage: "checkmark") }
+                                    else { Text(a.title) }
+                                }
+                                .disabled(usedElsewhere)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(store.cabinSlots[i].title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(store.cabinSlots[i] == .none ? Color.white.opacity(0.6) : Color.white)
+                            .padding(.horizontal, 10).frame(minHeight: 34)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(store.cabinSlots[i] == .none ? 0.06 : 0.12)))
+                        }
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 row("버전") { Text(version).foregroundStyle(.secondary) }
                 row("카메라 자료") { Text(cameraData).foregroundStyle(.secondary) }

@@ -257,6 +257,7 @@ func (cl *Client) ToggleTrunk() error {
 type bodyJSON struct {
 	Doors  [4]int `json:"doors"` // 0 닫힘 1 열림 2 덜 닫힘 3 모름 5 여는 중 6 닫는 중
 	Trunk  int    `json:"trunk"`
+	Port   int    `json:"port"` // 충전 포트 0 닫힘 1 열림
 	Frunk  int    `json:"frunk"`
 	Locked bool   `json:"locked"`
 	Asleep bool   `json:"asleep"`
@@ -276,6 +277,7 @@ func (cl *Client) BodyStatus() string {
 			int(c.GetRearDriverDoor()), int(c.GetRearPassengerDoor())},
 		Trunk: int(c.GetRearTrunk()),
 		Frunk: int(c.GetFrontTrunk()),
+		Port:  int(c.GetChargePort()),
 		Locked: st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED ||
 			st.GetVehicleLockState() == vcsec.VehicleLockState_E_VEHICLELOCKSTATE_SELECTIVE_UNLOCKED,
 		Asleep: st.GetVehicleSleepStatus() == vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP,
@@ -380,8 +382,11 @@ func (cl *Client) Drive() string {
 type cabinJSON struct {
 	In      *float64 `json:"in"`      // 실내 온도 °C (없으면 null)
 	Out     *float64 `json:"out"`     // 실외 온도 °C
-	Camp    *bool    `json:"camp"`    // 캠핑 모드 켜짐
+	Keeper  *string  `json:"keeper"`  // 공조 유지 모드: off·on·dog·camp
+	Climate *bool    `json:"climate"` // 공조 켜짐
+	Bio     *bool    `json:"bio"`     // 생화학 방어 모드
 	Windows *bool    `json:"windows"` // 창문 하나라도 열림
+	Sentry  *bool    `json:"sentry"`  // 센트리 모드
 }
 
 // Cabin은 실내·실외 온도, 캠핑 모드, 창문 열림을 JSON으로 돌려줍니다(인포테인먼트 필요).
@@ -402,8 +407,28 @@ func (cl *Client) Cabin() string {
 				j.Out = &v
 			}
 			if m := cs.GetClimateKeeperMode(); m != nil && m.GetType() != nil {
-				camp := m.GetParty() != nil
-				j.Camp = &camp
+				k := ""
+				switch {
+				case m.GetParty() != nil:
+					k = "camp"
+				case m.GetDog() != nil:
+					k = "dog"
+				case m.GetOn() != nil:
+					k = "on"
+				case m.GetOff() != nil:
+					k = "off"
+				}
+				if k != "" {
+					j.Keeper = &k
+				}
+			}
+			if x, ok := cs.GetOptionalIsClimateOn().(*carserver.ClimateState_IsClimateOn); ok {
+				v := x.IsClimateOn
+				j.Climate = &v
+			}
+			if x, ok := cs.GetOptionalBioweaponModeOn().(*carserver.ClimateState_BioweaponModeOn); ok {
+				v := x.BioweaponModeOn
+				j.Bio = &v
 			}
 		}
 	}
@@ -413,6 +438,10 @@ func (cl *Client) Cabin() string {
 			open := c.GetWindowOpenDriverFront() || c.GetWindowOpenPassengerFront() ||
 				c.GetWindowOpenDriverRear() || c.GetWindowOpenPassengerRear()
 			j.Windows = &open
+			if sm := c.GetSentryModeState(); sm != nil && sm.GetType() != nil {
+				on := sm.GetOff() == nil
+				j.Sentry = &on
+			}
 		}
 	}
 	if !got {
@@ -443,15 +472,75 @@ func (cl *Client) CloseWindows() error {
 	return cl.v.CloseWindows(ctx)
 }
 
-// SetCamp는 캠핑 모드를 켜거나 끕니다.
-func (cl *Client) SetCamp(on bool) error {
+// SetKeeper는 공조 유지 모드를 바꿉니다: 0 끄기, 1 도그, 2 캠핑.
+func (cl *Client) SetKeeper(mode int) error {
 	ctx, cancel := ctxSec(10)
 	defer cancel()
-	mode := vehicle.ClimateKeeperModeOff
-	if on {
-		mode = vehicle.ClimateKeeperModeCamp
+	m := vehicle.ClimateKeeperModeOff
+	switch mode {
+	case 1:
+		m = vehicle.ClimateKeeperModeDog
+	case 2:
+		m = vehicle.ClimateKeeperModeCamp
 	}
-	return cl.v.SetClimateKeeperMode(ctx, mode, true)
+	return cl.v.SetClimateKeeperMode(ctx, m, true)
+}
+
+// SetLocked는 잠그거나(true) 잠금을 풉니다(false). 차가 잠들어 있어도 됨.
+func (cl *Client) SetLocked(lock bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	if lock {
+		return cl.v.Lock(ctx)
+	}
+	return cl.v.Unlock(ctx)
+}
+
+// SetChargePort는 충전 포트를 열거나 닫습니다. 차가 잠들어 있어도 됨.
+func (cl *Client) SetChargePort(open bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	if open {
+		return cl.v.OpenChargePort(ctx)
+	}
+	return cl.v.CloseChargePort(ctx)
+}
+
+// SetClimate는 공조를 켜거나 끕니다.
+func (cl *Client) SetClimate(on bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	if on {
+		return cl.v.ClimateOn(ctx)
+	}
+	return cl.v.ClimateOff(ctx)
+}
+
+// SetBioweapon은 생화학 방어 모드를 켜거나 끕니다.
+func (cl *Client) SetBioweapon(on bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.SetBioweaponDefenseMode(ctx, on, true)
+}
+
+// SetSentry는 센트리 모드를 켜거나 끕니다.
+func (cl *Client) SetSentry(on bool) error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.SetSentryMode(ctx, on)
+}
+
+// MediaNext·MediaPrev는 다음·이전 곡.
+func (cl *Client) MediaNext() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.MediaNextTrack(ctx)
+}
+
+func (cl *Client) MediaPrev() error {
+	ctx, cancel := ctxSec(10)
+	defer cancel()
+	return cl.v.MediaPreviousTrack(ctx)
 }
 
 func errJSON(err error) string {

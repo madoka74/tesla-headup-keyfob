@@ -323,7 +323,14 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func toggleMedia() { command("음악") { try $0.toggleMedia() } }
     func ventWindows() { command("창문 환기") { try $0.ventWindows() } }
     func closeWindows() { command("창문 닫기") { try $0.closeWindows() } }
-    func setCamp(_ on: Bool) { command("캠핑 모드") { try $0.setCamp(on) } }
+    func setKeeper(_ m: Int) { command("공조 유지 모드") { try $0.setKeeper(m) } }
+    func setLocked(_ l: Bool) { command(l ? "잠금" : "잠금 해제") { try $0.setLocked(l) } }
+    func setChargePort(_ o: Bool) { command("충전 포트") { try $0.setChargePort(o) } }
+    func setClimate(_ on: Bool) { command("공조") { try $0.setClimate(on) } }
+    func setBioweapon(_ on: Bool) { command("생화학 방어") { try $0.setBioweapon(on) } }
+    func setSentry(_ on: Bool) { command("센트리") { try $0.setSentry(on) } }
+    func mediaNext() { command("다음 곡") { try $0.mediaNext() } }
+    func mediaPrev() { command("이전 곡") { try $0.mediaPrev() } }
 
     func requestKey(done: @escaping (Bool) -> Void) {
         cmdQ.async {
