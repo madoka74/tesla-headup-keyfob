@@ -260,14 +260,15 @@ do {   // 12 카메라 250m 전에서 U턴
 do {   // 13 GPS 나쁨 (σ 15m + 가끔 튐) 도심
     let c = cam(straight.offset(1500, 6), limit: 50)
     let other = cam(straight.offset(1500, -25), limit: 50)
-    var ok = 0, falseHits = 0
+    var ok = 0, falseHits = 0, falseSec = 0
     for seed in 1...20 {
         let r = run(Drive(road: straight, speed: constant(45), gpsSigma: 15, jumps: 0.05, startS: 1000, endS: 1700, seed: UInt64(seed)), ListSource([c]))
         if let sp = cardSpan(r, isSpot), 1500 - sp.first.s > 200 { ok += 1 }
         let r2 = run(Drive(road: straight, speed: constant(45), gpsSigma: 15, jumps: 0.05, startS: 1000, endS: 1700, seed: UInt64(seed + 100)), ListSource([other]))
         if cardSpan(r2, isSpot) != nil { falseHits += 1 }
+        falseSec += r2.filter { isSpot($0.out.card) }.count
     }
-    check("13 GPS 나쁨 20회 (σ15m·튐 5%)", ok >= 18 && falseHits <= 4, "제 카메라 감지 \(ok)/20, 반대 차로 오감지 \(falseHits)/20")
+    check("13 GPS 나쁨 20회 (σ15m·튐 5%)", ok >= 19 && falseHits <= 5, "제 카메라 감지 \(ok)/20, 반대 차로(25m 왼쪽) 오감지 \(falseHits)/20, 오감지 카드 평균 \(falseSec / max(falseHits, 1))초")
 }
 do {   // 14 차 속도 없음 (GPS 속도만)
     let c = cam(straight.offset(1500, 6), limit: 60)

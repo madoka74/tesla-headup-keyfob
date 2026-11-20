@@ -111,7 +111,13 @@ public final class SpeedGuide {
         var fix = false
         if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
             lat = a; lon = b; fix = true; lastFixT = t
-            if let c = fixCourse, v >= Self.minSearchSpeed { course = c }
+            if let c = fixCourse, v >= Self.minSearchSpeed {
+                // 방향은 흔들림이 커서(멀리 있는 카메라의 옆 거리 오차가 커짐) 부드럽게 따라감
+                if let old = course, v > 15 {
+                    var d = c - old; if d > 180 { d -= 360 }; if d < -180 { d += 360 }
+                    course = abs(d) > 25 ? c : (old + 0.35 * d + 360).truncatingRemainder(dividingBy: 360)
+                } else { course = c }
+            }
         } else if let a = lat, let b = lon, let c = course, moved > 0 {
             let p = Self.move(a, b, c, moved)
             lat = p.0; lon = p.1
@@ -165,10 +171,10 @@ public final class SpeedGuide {
             var ok: [(GuideCamera, Double, Double)] = []
             for cam in source.cameras(lat: a, lon: b, radius: 620) {
                 if recent.contains(where: { Self.same($0.cam, cam) }) { continue }
-                if let s = section, cam.sectionStart && Self.same(cam, s.cam) { continue }
+                if let s = section, cam.sectionStart, Self.same(cam, s.cam) || Self.sameEnd(cam, s.cam) { continue }
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
-                // 알림 거리보다 조금 앞(60m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
-                guard g.along > 5, g.along <= cam.lead + 60, g.angle <= Self.maxAngle,
+                // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
+                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle,
                       g.lateral >= -Self.maxLeft - 8, g.lateral <= Self.maxRight + 8 else { continue }
                 ok.append((cam, g.along, max(-60, min(60, g.lateral))))
             }
@@ -176,7 +182,7 @@ public final class SpeedGuide {
             for (cam, _, l) in ok { let k = Self.key(cam); let o = votes[k] ?? (0, 0); next[k] = (o.n + 1, o.lat + l) }
             votes = next
             // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
-            let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 3 : 2)
+            let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
             let ready = ok.filter { x in
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
                 let m = v.lat / Double(v.n)
@@ -184,8 +190,9 @@ public final class SpeedGuide {
             }.sorted { $0.1 < $1.1 }
             if var best = ready.first {
                 // 같은 자리(40m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
-                if !best.0.sectionStart && !best.0.sectionEnd,
-                   let sec = ready.first(where: { ($0.0.sectionStart || $0.0.sectionEnd) && $0.1 - best.1 < 40 }) { best = sec }
+                let near = ready.filter { $0.1 - best.1 < 50 }
+                if section != nil, let e = near.first(where: { $0.0.sectionEnd && self.isOurEnd($0.0) }) { best = e }
+                else if let st = near.first(where: { $0.0.sectionStart && self.endAhead($0.0, a, b, c) }) { best = st }
                 let v = votes[Self.key(best.0)]!
                 target = best.0; targetDist = best.1; misses = 0; trackLat = (v.n, v.lat)
                 log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
@@ -226,15 +233,36 @@ public final class SpeedGuide {
         recent.append((cam, t))
         target = nil
         log?("지나침: \(cam.sectionStart ? "시점" : (cam.sectionEnd ? "종점" : "일반"))")
-        if cam.sectionEnd && section != nil { section = nil; log?("구간 끝: 종점 통과") }
-        // 종점이 곧 다음 구간 시점인 경우도 있음
-        if cam.sectionStart {
-            // 카메라를 지난 만큼 시각도 되돌려 평균이 처음에 튀지 않게
-            let over = max(0, -targetDist)
-            let d0 = cam.hasEnd ? Self.dist(cam.lat, cam.lon, cam.endLat, cam.endLon) : .infinity
-            section = Section(cam: cam, startT: t - over / max(v / 3.6, 1), traveled: over, minEnd: d0)
-            log?("구간 시작: 제한 \(cam.limit) 길이 \(Int(cam.length)) 종점 \(cam.hasEnd)")
-        }
+        // 지금 구간의 종점일 때만 구간을 끝냄 (반대 방향·다른 구간 종점은 일반 카메라로 취급)
+        if section != nil && cam.sectionEnd && isOurEnd(cam) { section = nil; log?("구간 끝: 종점 통과") }
+        // 같은 자리(50m 안)에 진행 방향으로 이어지는 구간 시점이 있으면 구간 시작 (종점=다음 시점, 시점·종점 겹침)
+        guard let a = lat, let b = lon, let c = course else { return }
+        var cands = [cam] + source.cameras(lat: cam.lat, lon: cam.lon, radius: 50)
+        cands = cands.filter { $0.sectionStart && endAhead($0, a, b, c) }
+        if let s = section { cands = cands.filter { !Self.same($0, s.cam) && !Self.sameEnd($0, s.cam) } }
+        guard let st = cands.first else { return }
+        for x in cands where !Self.same(x, cam) { recent.append((x, t)) }
+        let over = max(0, -targetDist)
+        let d0 = st.hasEnd ? Self.dist(st.lat, st.lon, st.endLat, st.endLon) : .infinity
+        // 카메라를 지난 만큼 시각도 되돌려 평균이 처음에 튀지 않게
+        section = Section(cam: st, startT: t - over / max(v / 3.6, 1), traveled: over, minEnd: d0)
+        log?("구간 시작: 제한 \(st.limit) 길이 \(Int(st.length)) 종점 \(st.hasEnd)")
+    }
+
+    /// 구간 종점이 진행 방향 앞쪽에 있는지 (종점 모르면 참)
+    private func endAhead(_ st: GuideCamera, _ a: Double, _ b: Double, _ c: Double) -> Bool {
+        guard st.hasEnd else { return true }
+        let g = Self.geo(a, b, c, st.endLat, st.endLon)
+        return g.along > 0 && g.angle < 60
+    }
+    /// 지나친 종점이 지금 구간의 종점인지
+    private func isOurEnd(_ cam: GuideCamera) -> Bool {
+        guard let s = section else { return false }
+        if s.cam.hasEnd { return Self.dist(cam.lat, cam.lon, s.cam.endLat, s.cam.endLon) < 300 }
+        return s.cam.length == 0 || s.traveled > 0.6 * s.cam.length
+    }
+    static func sameEnd(_ a: GuideCamera, _ b: GuideCamera) -> Bool {
+        a.hasEnd && b.hasEnd && dist(a.endLat, a.endLon, b.endLat, b.endLon) < 150 && dist(a.lat, a.lon, b.lat, b.lon) < 150
     }
 
     static func key(_ c: GuideCamera) -> String { "\(Int(c.lat * 1e6)),\(Int(c.lon * 1e6)),\(c.limit)" }
