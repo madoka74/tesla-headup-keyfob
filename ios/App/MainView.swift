@@ -172,6 +172,19 @@ struct MainView: View {
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
             .animation(.easeInOut(duration: 0.35), value: store.theme)
+            // 좌우로 밀면 테마가 돌아가며 바뀜 (글래스 → 링 → 네온 → 글래스…, 끝 없음). 설정이 열려 있을 땐 안 함
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 30).onEnded { v in
+                    guard !store.showSettings else { return }
+                    let dx = v.translation.width, dy = v.translation.height
+                    guard abs(dx) > 80, abs(dx) > abs(dy) * 2 else { return }
+                    let all = Theme.allCases
+                    let i = all.firstIndex(of: store.theme) ?? 0
+                    let n = all.count
+                    store.theme = all[(i + (dx < 0 ? 1 : -1) + n) % n]
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            )
         }
         .ignoresSafeArea(.keyboard)
         .background(Palette.bg.ignoresSafeArea())
