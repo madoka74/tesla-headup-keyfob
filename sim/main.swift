@@ -427,7 +427,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             let now = isSection(o.card)
             if now { sawSec = true; if let m = meters(o.card), pos > 0, abs(m - (s.length - pos)) > max(150, 0.06 * s.length) && abs(m - (d - pos)) > 150 { remGood = false } }
             if inSec && !now { endedNear = abs(pos - d) < 250 }
-            if inSec && now, let pm = prevM, let m = meters(o.card), pm < 300, m > pm + 500 { endedNear = abs(pos - d) < 250 }   // 이어지는 다음 구간
+            if inSec && now, let pm = prevM, pm < 300, (meters(o.card) ?? 1e9) > pm + 500 { endedNear = abs(pos - d) < 250 }   // 이어지는 다음 구간
             prevM = now ? meters(o.card) : nil
             inSec = now
         }

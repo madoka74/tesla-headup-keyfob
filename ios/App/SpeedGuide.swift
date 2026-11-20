@@ -165,12 +165,14 @@ public final class SpeedGuide {
             section = end == nil ? s : nil
         }
 
-        // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 2번 연속 조건을 만족해야 잡음
-        if target == nil, let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed || !fix {
+        // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 3번(정확도 나쁘면 4번) 연속 조건을 만족해야 잡음
+        // 잡은 카메라가 있어도 다음 카메라는 미리 세어 둠 (연속 카메라에서 바로 이어지게)
+        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed || !fix {
             recent.removeAll { t - $0.t > 120 }
             var ok: [(GuideCamera, Double, Double)] = []
             for cam in source.cameras(lat: a, lon: b, radius: 620) {
                 if recent.contains(where: { Self.same($0.cam, cam) }) { continue }
+                if let tg = target, Self.same(tg, cam) { continue }
                 if let s = section, cam.sectionStart, Self.same(cam, s.cam) || Self.sameEnd(cam, s.cam) { continue }
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
                 // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
@@ -183,13 +185,16 @@ public final class SpeedGuide {
             votes = next
             // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
             let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
+            // 옆 거리 평균이 범위 안이되, 오차(위치 정확도 + 먼 거리일수록 커지는 방향 오차)만큼 여유가 있어야 함
+            let acc = fix ? min(accuracy ?? 10, 30) : 10
             let ready = ok.filter { x in
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
                 let m = v.lat / Double(v.n)
-                return m >= -Self.maxLeft && m <= Self.maxRight
+                let sigma = (acc * acc + pow(x.1 * 0.03, 2)).squareRoot() / Double(v.n).squareRoot()
+                return m >= -Self.maxLeft + sigma && m <= Self.maxRight - sigma
             }.sorted { $0.1 < $1.1 }
-            if var best = ready.first {
-                // 같은 자리(40m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
+            if target == nil, var best = ready.first {
+                // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
                 let near = ready.filter { $0.1 - best.1 < 50 }
                 if section != nil, let e = near.first(where: { $0.0.sectionEnd && self.isOurEnd($0.0) }) { best = e }
                 else if let st = near.first(where: { $0.0.sectionStart && self.endAhead($0.0, a, b, c) }) { best = st }
@@ -197,7 +202,7 @@ public final class SpeedGuide {
                 target = best.0; targetDist = best.1; misses = 0; trackLat = (v.n, v.lat)
                 log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
             }
-        } else if target != nil { votes = [:] }
+        }
 
         // 6) 카드·과속
         var card = GuideCard.none
