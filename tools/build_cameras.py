@@ -3,9 +3,18 @@
 자료: 공공데이터포털 '전국무인교통단속카메라표준데이터' CSV (https://www.data.go.kr/data/15028200/standard.do)
      GitHub 릴리스 'data'(또는 'nodelink')에 첨부한 .csv 를 씀.
 
-파일 형식(리틀 엔디언): 'CAM1' | u32 개수 | 기록[개수] (위도 오름차순)
- 기록 12바이트: i32 위도*1e6, i32 경도*1e6, u8 제한속도, u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝), u16 구간 길이(m)
+파일 형식(리틀 엔디언): 'CAM2' | u32 개수 | 기록[개수] (위도 오름차순)
+ 기록 20바이트: i32 위도*1e6, i32 경도*1e6, u8 제한속도, u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝),
+               u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0)
+
+정리 규칙
+ - 시점·종점은 설치장소 글자('시점'·'종점')가 코드보다 우선 (코드가 반대로 적힌 자료가 있음)
+ - 구간 길이: km 숫자가 보통, 100 이상이면 m로 봄
+ - 같은 자리(30m 안)·같은 제한속도·같은 종류의 차로별 카메라는 하나로 합침
+ - 시점마다 종점을 짝지음: 제한속도 같고, 직선거리 300m~길이×1.12, 길이 값이 비슷하고(±10%·150m), 도로 이름이 같은 것을 우선
+   길이가 없으면 같은 도로 이름의 20km 안 종점 중 가장 가까운 것. 길이는 max(자료 길이, 직선거리)
 """
+import math
 import csv, io, sys, os, json, struct, datetime
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'ios', 'Resources')
@@ -40,8 +49,20 @@ def num(v, default=0.0):
         return default
 
 
+def dist(a, c):
+    mx = 111320 * math.cos(math.radians(a[0]))
+    return math.hypot((a[1] - c[1]) * mx, (a[0] - c[0]) * 110540)
+
+
+def norm_len(v):
+    v = num(v)
+    if v <= 0:
+        return 0.0
+    return v * 1000 if v < 100 else v
+
+
 def main(paths):
-    recs, skipped, names = [], 0, set()
+    cams, skipped, names = [], 0, set()
     for path in paths:
         rows = read_rows(path)
         if rows:
@@ -61,24 +82,66 @@ def main(paths):
                 skipped += 1
                 continue
             road = col(r, '도로종류')
-            flags = 1 if ('고속' in road or road in ('1', '01') or spd >= 100) else 0
+            place = col(r, '설치장소')
+            hw = ('고속' in road or road in ('1', '01') or spd >= 100)
             pos = col(r, '단속구간위치구분', '구간위치')
-            if '시점' in pos or pos in ('1', '01'):
-                flags |= 2
+            sec = 0
+            if '시점' in place:
+                sec = 2
+            elif '종점' in place:
+                sec = 4
+            elif '시점' in pos or pos in ('1', '01'):
+                sec = 2
             elif '종점' in pos or pos in ('2', '02'):
-                flags |= 4
-            length = num(col(r, '과속단속구간길이', '구간길이'))
-            if 0 < length < 50:     # km로 적힌 경우
-                length *= 1000
-            recs.append((round(lat * 1e6), round(lon * 1e6), spd, flags, int(min(max(length, 0), 65535))))
-    recs = sorted(set(recs))
+                sec = 4
+            cams.append(dict(p=(lat, lon), lim=spd, hw=hw, sec=sec, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
+                             road=col(r, '도로노선명'), end=None))
+    # 차로별 중복 합치기 (30m 안, 같은 제한속도·종류)
+    cams.sort(key=lambda c: c['p'])
+    merged = []
+    for c in cams:
+        dup = None
+        for m in merged[-40:]:
+            if m['lim'] == c['lim'] and m['sec'] == c['sec'] and dist(m['p'], c['p']) < 30:
+                dup = m
+                break
+        if dup:
+            dup['L'] = max(dup['L'], c['L'])
+        else:
+            merged.append(c)
+    cams = merged
+    # 시점 ↔ 종점 짝짓기
+    ends = [c for c in cams if c['sec'] == 4]
+    paired = 0
+    for s in (c for c in cams if c['sec'] == 2):
+        L = s['L']
+        cand = [e for e in ends if e['lim'] == s['lim'] and 300 < dist(s['p'], e['p']) <= max(L, e['L'], 1) * 1.12
+                and (L <= 0 or e['L'] <= 0 or abs(e['L'] - L) <= max(150, 0.1 * L))]
+        if s['road']:
+            cand = [e for e in cand if e['road'] == s['road']] or cand
+        if not cand and L <= 0 and s['road']:
+            cand = [e for e in ends if e['lim'] == s['lim'] and e['road'] == s['road'] and 300 < dist(s['p'], e['p']) <= 20000]
+        if cand:
+            target = L * 0.95 if L > 0 else 0
+            e = min(cand, key=lambda e: abs(dist(s['p'], e['p']) - target))
+            s['end'] = e['p']
+            s['L'] = max(L, dist(s['p'], e['p']))
+            paired += 1
+    recs = []
+    for c in cams:
+        flags = (1 if c['hw'] else 0) | c['sec']
+        el, eo = (round(c['end'][0] * 1e6), round(c['end'][1] * 1e6)) if c['end'] else (0, 0)
+        recs.append((round(c['p'][0] * 1e6), round(c['p'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo))
+    recs.sort()
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, 'cameras.bin'), 'wb') as f:
-        f.write(b'CAM1' + struct.pack('<I', len(recs)))
+        f.write(b'CAM2' + struct.pack('<I', len(recs)))
         for r in recs:
-            f.write(struct.pack('<iiBBH', *r))
+            f.write(struct.pack('<iiBBHii', *r))
+    starts = sum(1 for r in recs if r[3] & 2)
     meta = {'source': '전국무인교통단속카메라표준데이터', 'cameras': len(recs), 'skipped': skipped,
-            'highway': sum(1 for r in recs if r[3] & 1), 'section': sum(1 for r in recs if r[3] & 6),
+            'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
+            'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired,
             'built': datetime.date.today().isoformat()}
     json.dump(meta, open(os.path.join(OUT, 'cameras.json'), 'w'), ensure_ascii=False)
     print(meta)
