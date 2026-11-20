@@ -2,11 +2,15 @@ import SwiftUI
 
 /// 화면 테마 (설정에서 고름)
 enum Theme: String, CaseIterable, Identifiable {
-    case basic, glass, halo, neon
+    case glass, halo, neon
     var id: String { rawValue }
+    /// 저장된 값 읽기 — 예전 '기본'(basic)은 글래스로 합쳐짐
+    static func stored(_ raw: String?) -> Theme {
+        if raw == "basic" { return .glass }
+        return Theme(rawValue: raw ?? "") ?? .glass
+    }
     var name: String {
         switch self {
-        case .basic: return "기본"
         case .glass: return "글래스"
         case .halo: return "링"
         case .neon: return "네온"
@@ -65,158 +69,71 @@ private extension ClusterLayout {
     var tireH: CGFloat { body.height * 0.12 }
 }
 
-// MARK: 글래스 (실루엣 + 유리 질감)
-
-struct GlassCarView: View {
-    @EnvironmentObject var store: CarStore
-    let L: ClusterLayout
-
-    var body: some View {
-        let b = L.body
-        ZStack(alignment: .topLeading) {
-            // 바닥 빛
-            Ellipse()
-                .fill(RadialGradient(colors: [Palette.blue.opacity(0.18), .clear], center: .center, startRadius: 0, endRadius: max(b.width, b.height) * 0.7))
-                .frame(width: b.width * 1.5, height: b.height * 1.25)
-                .position(x: b.midX, y: b.midY)
-            // 타이어 (홈 있는 고무)
-            ForEach(0..<4, id: \.self) { i in
-                let left = i % 2 == 0
-                Tread(height: L.tireH)
-                    .position(x: left ? b.minX + 1 : b.maxX - 1, y: L.tireY[i / 2] - L.tireH / 2)
-            }
-            CarShape()
-                .fill(LinearGradient(colors: [Color(red: 0.165, green: 0.18, blue: 0.21), Palette.body, Color(red: 0.063, green: 0.067, blue: 0.078)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(CarShape().stroke(Color(red: 0.23, green: 0.25, blue: 0.28), lineWidth: 1.5))
-                .frame(width: b.width, height: b.height)
-                .position(x: b.midX, y: b.midY)
-            // 유리
-            if L.land {
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(red: 0.11, green: 0.13, blue: 0.19), Color(red: 0.043, green: 0.05, blue: 0.07)], startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Color(red: 0.18, green: 0.2, blue: 0.25), lineWidth: 1))
-                    .frame(width: L.album.width + 28, height: L.album.height + 28)
-                    .position(x: L.album.midX, y: L.album.midY)
-            } else {
-                GlassRoof()
-                    .fill(LinearGradient(colors: [Color(red: 0.11, green: 0.13, blue: 0.19), Color(red: 0.043, green: 0.05, blue: 0.07)], startPoint: .top, endPoint: .bottom))
-                    .overlay(GlassRoof().stroke(Color(red: 0.18, green: 0.2, blue: 0.25), lineWidth: 1))
-                    .overlay(alignment: .top) {
-                        Capsule().fill(Color.white.opacity(0.16)).frame(width: b.width * 0.36, height: 2).padding(.top, b.height * 0.07)
-                    }
-                    .frame(width: b.width * 0.74, height: b.height * 0.5)
-                    .position(x: b.midX, y: b.minY + b.height * 0.51)
-            }
-            // 문
-            ForEach(0..<4, id: \.self) { i in DoorView(index: i, top: L.doorTop(i), height: L.doorH) }
-            // 공기압 배지 (바퀴에서 선으로 이음)
-            ForEach(0..<4, id: \.self) { i in
-                let left = i % 2 == 0
-                let y = L.tireY[i / 2] - L.tireH / 2
-                let lead: CGFloat = L.land ? 26 : 8
-                let x0 = left ? b.minX - 12 : b.maxX + 12
-                Path { p in p.move(to: CGPoint(x: x0, y: y)); p.addLine(to: CGPoint(x: x0 + (left ? -lead : lead), y: y)) }
-                    .stroke(Color(red: 0.23, green: 0.25, blue: 0.28), lineWidth: 1)
-                TireBadge(i: i).position(x: x0 + (left ? -lead - 29 : lead + 29), y: y)
-            }
-            let pw: CGFloat = L.land ? 140 : 110
-            // 가로: 자켓이 차 안 가운데라 버튼은 자켓 위·아래 바깥(차 위·아래 테두리)에 — 자켓과 겹치지 않게
-            FrunkTrunk(L: L, frunkY: L.land ? min(b.minY + 2, L.album.minY - 24) : b.minY + 34,
-                       trunkY: L.land ? max(b.maxY - 2, L.album.maxY + 24) : b.maxY - 34, width: pw)
-        }
-    }
-}
-
-private struct Tread: View {
-    let height: CGFloat
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7).fill(Color(red: 0.10, green: 0.105, blue: 0.118))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(red: 0.23, green: 0.25, blue: 0.27), lineWidth: 1.2))
-            VStack(spacing: height / 5 - 1.5) {
-                ForEach(0..<4, id: \.self) { _ in Rectangle().fill(Color(red: 0.2, green: 0.21, blue: 0.235)).frame(width: 14, height: 1.5) }
-            }
-        }
-        .frame(width: 22, height: height)
-    }
-}
-
-private struct GlassRoof: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + r.width * 0.08, y: r.minY + r.height * 0.12))
-        p.addQuadCurve(to: CGPoint(x: r.maxX - r.width * 0.08, y: r.minY + r.height * 0.12), control: CGPoint(x: r.midX, y: r.minY - r.height * 0.06))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - r.height * 0.06))
-        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - r.height * 0.06), control: CGPoint(x: r.midX, y: r.maxY + r.height * 0.06))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct TireBadge: View {
-    @EnvironmentObject var store: CarStore
-    let i: Int
-    var body: some View {
-        let tint = store.tireTint(i)
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: 20, weight: .bold, design: .rounded)).monospacedDigit()
-                .foregroundStyle(tint)
-            Text("psi").font(.system(size: 10)).foregroundStyle(Palette.sub)
-        }
-        .frame(width: 58, height: 34)
-        .background(Capsule().fill(Color(red: 0.082, green: 0.09, blue: 0.106)))
-        .overlay(Capsule().stroke(tint == Color(white: 0.92) ? Color.white.opacity(0.12) : tint.opacity(0.6), lineWidth: 1))
-    }
-}
-
 // MARK: 네온 (빛나는 선)
 
 struct NeonCarView: View {
     @EnvironmentObject var store: CarStore
     let L: ClusterLayout
+    @State private var pulse = false
 
     var body: some View {
         let b = L.body
-        let grad = LinearGradient(colors: [Palette.neon, Palette.neon2], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let grad = LinearGradient(colors: [Palette.neon, Palette.neon2, Color(red: 0.75, green: 0.35, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing)
         ZStack(alignment: .topLeading) {
-            CarShape().stroke(grad, lineWidth: 2)
-                .shadow(color: Palette.neon.opacity(0.7), radius: 6)
-                .shadow(color: Palette.neon2.opacity(0.4), radius: 14)
+            // 바닥 빛
+            Ellipse()
+                .fill(RadialGradient(colors: [Palette.neon2.opacity(0.32), Palette.neon.opacity(0.08), .clear], center: .center, startRadius: 0, endRadius: max(b.width, b.height) * 0.75))
+                .frame(width: b.width * 1.7, height: b.height * 1.35)
+                .position(x: b.midX, y: b.midY)
+            // 차 윤곽: 굵은 선 + 세 겹 빛 (천천히 숨 쉬듯)
+            CarShape().stroke(grad, lineWidth: 3.5)
+                .shadow(color: Palette.neon.opacity(0.95), radius: 3)
+                .shadow(color: Palette.neon.opacity(pulse ? 0.75 : 0.5), radius: 12)
+                .shadow(color: Palette.neon2.opacity(pulse ? 0.7 : 0.45), radius: 28)
                 .frame(width: b.width, height: b.height)
                 .position(x: b.midX, y: b.midY)
-            CarShape().stroke(Palette.neon.opacity(0.18), lineWidth: 1)
+            CarShape().stroke(Palette.neon.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [6, 6]))
+                .shadow(color: Palette.neon.opacity(0.5), radius: 4)
                 .frame(width: b.width * 0.8, height: b.height * 0.86)
                 .position(x: b.midX, y: b.midY)
-            // 공기압: 바퀴 자리의 빛나는 상자
+            // 바퀴 자리 빛 막대 + 공기압 상자
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0
-                let h = L.tireH + 12
-                NeonTire(i: i, height: h)
-                    .position(x: left ? b.minX - 30 : b.maxX + 30, y: L.tireY[i / 2] - L.tireH / 2)
+                RoundedRectangle(cornerRadius: 5).fill(Palette.neon.opacity(0.9))
+                    .frame(width: 8, height: L.tireH)
+                    .shadow(color: Palette.neon, radius: 8)
+                    .position(x: left ? b.minX + 2 : b.maxX - 2, y: L.tireY[i / 2] - L.tireH / 2)
+                let w: CGFloat = L.land ? 100 : 74
+                NeonTire(i: i, big: L.land)
+                    .frame(width: w)
+                    .position(x: left ? b.minX - 14 - w / 2 : b.maxX + 14 + w / 2, y: L.tireY[i / 2] - L.tireH / 2)
             }
             ForEach(0..<4, id: \.self) { i in DoorView(index: i, top: L.doorTop(i), height: L.doorH) }
-            FrunkTrunk(L: L, frunkY: b.minY, trunkY: b.maxY, width: L.land ? 140 : 110)
+            FrunkTrunk(L: L, frunkY: b.minY, trunkY: b.maxY, width: L.pillW)
         }
+        .onAppear { withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true } }
     }
 }
 
 private struct NeonTire: View {
     @EnvironmentObject var store: CarStore
     let i: Int
-    let height: CGFloat
+    let big: Bool
     var body: some View {
         let tint = store.tireTint(i)
-        let edge = tint == Color(white: 0.92) ? Palette.neon.opacity(0.55) : tint
-        VStack(spacing: 0) {
-            Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
-                .foregroundStyle(tint)
-            Text("psi").font(.system(size: 9)).foregroundStyle(Color(red: 0.44, green: 0.46, blue: 0.5))
+        let edge = tint == Color(white: 0.92) ? Palette.neon : tint
+        VStack(spacing: -2) {
+            Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: big ? 44 : 32, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(tint == Color(white: 0.92) ? Palette.neonText : tint)
+                .shadow(color: edge.opacity(0.8), radius: 6)
+            Text("psi").font(.system(size: big ? 13 : 11, weight: .medium)).foregroundStyle(edge.opacity(0.8))
         }
-        .frame(width: 56, height: max(48, height))
-        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.bg))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(edge, lineWidth: 1.5))
-        .shadow(color: edge.opacity(0.35), radius: 7)
+        .frame(height: big ? 84 : 66)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bg))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(edge, lineWidth: 2))
+        .shadow(color: edge.opacity(0.7), radius: 6)
+        .shadow(color: edge.opacity(0.35), radius: 16)
     }
 }
 
@@ -273,11 +190,12 @@ struct HaloView: View {
                     .accessibilityHidden(true)
             }
             // 공기압 게이지 (36~45, 10칸)
-            let gx: CGFloat = L.land ? g.R + 118 : L.W / 2 - 46
-            let gy: CGFloat = L.land ? g.R * 0.52 : g.R * 0.92
+            let gr: CGFloat = L.land ? 48 : 34
+            let gx: CGFloat = L.land ? g.R + 70 + gr : L.W / 2 - gr - 12
+            let gy: CGFloat = L.land ? g.R * 0.5 : g.R * 0.95
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0, front = i < 2
-                SegmentGauge(i: i, radius: L.land ? 34 : 26)
+                SegmentGauge(i: i, radius: gr)
                     .position(x: g.c.x + (left ? -gx : gx), y: g.c.y + (front ? -gy : gy))
             }
         }
@@ -379,20 +297,20 @@ struct SegmentGauge: View {
         let tint = store.tireTint(i)
         let span = 270.0, gap = 4.0
         let seg = (span - gap * 9) / 10
-        let c = CGPoint(x: radius + 6, y: radius + 6)
+        let c = CGPoint(x: radius + radius * 0.12, y: radius + radius * 0.12)
         ZStack {
             ForEach(0..<10, id: \.self) { k in
                 let a0 = -135 + Double(k) * (seg + gap)
                 ArcShape(center: c, radius: radius, start: a0, end: a0 + seg)
-                    .stroke(k < filled ? tint : Color(red: 0.13, green: 0.145, blue: 0.17), style: StrokeStyle(lineWidth: 6, lineCap: .butt))
+                    .stroke(k < filled ? tint : Color(red: 0.16, green: 0.175, blue: 0.2), style: StrokeStyle(lineWidth: radius * 0.2, lineCap: .butt))
             }
             VStack(spacing: 0) {
-                Text(v.map { String($0) } ?? "--").font(.system(size: radius * 0.66, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(v.map { String($0) } ?? "--").font(.system(size: radius * 0.78, weight: .bold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(tint)
-                Text("psi").font(.system(size: 9)).foregroundStyle(Palette.sub)
+                Text("psi").font(.system(size: radius * 0.28, weight: .medium)).foregroundStyle(Palette.sub)
             }
         }
-        .frame(width: radius * 2 + 12, height: radius * 2 + 12)
+        .frame(width: radius * 2.24, height: radius * 2.24)
         .animation(.easeInOut(duration: 0.4), value: filled)
     }
 }

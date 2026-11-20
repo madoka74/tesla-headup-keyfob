@@ -29,7 +29,7 @@ final class CarStore: ObservableObject {
     @Published var showSettings = false
     // 설정
     @Published var vin: String = UserDefaults.standard.string(forKey: "vin") ?? ""
-    @Published var theme: Theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .basic {
+    @Published var theme: Theme = Theme.stored(UserDefaults.standard.string(forKey: "theme")) {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
     }
 

@@ -62,15 +62,15 @@ struct ClusterLayout {
 
     var wheelH: CGFloat { (body.height * 0.15).rounded() }
     var wheelY: [CGFloat] { [body.minY + body.height * 0.14, body.minY + body.height * 0.86 - wheelH] }
-    var doorH: CGFloat { body.height * 0.17 }
+    var doorH: CGFloat { body.height * 0.18 }
     /// 문 위쪽 끝(경첩) 위치: 0 운전석 1 조수석 2 뒤 왼쪽 3 뒤 오른쪽
     func doorTop(_ i: Int) -> CGPoint {
-        let y0 = body.minY + body.height * 0.33
+        let y0 = body.minY + body.height * 0.315
         let y = (i < 2) ? y0 : y0 + doorH + 8
         let x = (i % 2 == 0) ? body.minX : body.maxX
         return CGPoint(x: x, y: y)
     }
-    var pillW: CGFloat { land ? 160 : 130 }
+    var pillW: CGFloat { land ? 168 : 140 }
 }
 
 // MARK: 색
@@ -105,12 +105,12 @@ struct MainView: View {
             let camOn = store.guide != .none
             ZStack(alignment: .topLeading) {
                 Palette.bg
+                if store.theme == .glass { GlassBackdrop(L: L).transition(.opacity) }
                 let ring = store.theme == .halo && L.land
                 let art = ring ? HaloView.innerAlbum(L) : L.album
                 Group {
                     switch store.theme {
-                    case .basic: CarView(L: L)
-                    case .glass: GlassCarView(L: L)
+                    case .glass: CarView(L: L)
                     case .halo: HaloView(L: L)
                     case .neon: NeonCarView(L: L)
                     }
@@ -289,6 +289,46 @@ struct LimitSign: View {
 
 // MARK: 차 (앞이 위)
 
+/// 글래스 테마 바탕: 지금 곡 자켓을 크게 흐리게 깔아 유리 뒤로 색이 비치게 (자켓 없으면 색 덩어리)
+struct GlassBackdrop: View {
+    @EnvironmentObject var store: CarStore
+    let L: ClusterLayout
+    var body: some View {
+        ZStack {
+            if let img = store.artwork {
+                Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: L.W, height: L.H).clipped()
+                    .blur(radius: 70).saturation(1.5)
+                    .opacity(0.85)
+                    .transition(.opacity)
+            } else {
+                Circle().fill(Palette.blue).frame(width: L.W * 0.7).position(x: L.W * 0.2, y: L.H * 0.22).blur(radius: 90)
+                Circle().fill(Color(red: 0.55, green: 0.3, blue: 1.0)).frame(width: L.W * 0.6).position(x: L.W * 0.85, y: L.H * 0.5).blur(radius: 100)
+                Circle().fill(Color(red: 0.1, green: 0.8, blue: 0.75)).frame(width: L.W * 0.55).position(x: L.W * 0.3, y: L.H * 0.9).blur(radius: 100)
+            }
+            Color.black.opacity(0.38)
+        }
+        .frame(width: L.W, height: L.H)
+        .position(x: L.W / 2, y: L.H / 2)
+        .animation(.easeInOut(duration: 0.8), value: store.artwork)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 유리 판 꾸밈: 뒤를 흐리는 재질 + 위에서 비치는 광택 + 빛 받는 테두리 + 그림자
+struct GlassSurface<S: InsettableShape>: View {
+    let shape: S
+    var strong = false
+    var body: some View {
+        shape.fill(.ultraThinMaterial)
+            .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(strong ? 0.26 : 0.18), Color.white.opacity(0.03), Color.white.opacity(0.08)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.12), Color.white.opacity(0.45)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: strong ? 1.6 : 1.2))
+            .shadow(color: .black.opacity(0.35), radius: strong ? 24 : 10, y: strong ? 12 : 4)
+    }
+}
+
 struct CarView: View {
     @EnvironmentObject var store: CarStore
     let L: ClusterLayout
@@ -296,35 +336,38 @@ struct CarView: View {
     var body: some View {
         let b = L.body
         let rTop = min(L.land ? 130 : 96, b.width / 2), rBot = min(L.land ? 96 : 64, b.width / 2)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: rTop, bottomLeadingRadius: rBot,
+                                           bottomTrailingRadius: rBot, topTrailingRadius: rTop, style: .continuous)
         ZStack(alignment: .topLeading) {
-            UnevenRoundedRectangle(topLeadingRadius: rTop, bottomLeadingRadius: rBot,
-                                   bottomTrailingRadius: rBot, topTrailingRadius: rTop, style: .continuous)
-                .fill(Palette.body)
-                .overlay(UnevenRoundedRectangle(topLeadingRadius: rTop, bottomLeadingRadius: rBot,
-                                                bottomTrailingRadius: rBot, topTrailingRadius: rTop, style: .continuous)
-                    .stroke(Palette.line, lineWidth: 2))
+            // 바퀴 (차 몸통 뒤)
+            ForEach(0..<4, id: \.self) { i in
+                let left = i % 2 == 0
+                GlassSurface(shape: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .frame(width: 16, height: L.wheelH)
+                    .position(x: left ? b.minX - 3 : b.maxX + 3, y: L.wheelY[i / 2] + L.wheelH / 2)
+            }
+            // 몸통: 유리
+            GlassSurface(shape: shape, strong: true)
                 .frame(width: b.width, height: b.height)
                 .position(x: b.midX, y: b.midY)
 
             // 세로 모드: 앞·지붕·뒤 유리 (가로 모드는 그 자리에 자켓)
             if !L.land {
-                glass(CGRect(x: b.minX + 22, y: b.minY + b.height * 0.2, width: b.width - 44, height: b.height * 0.2), r: 22)
-                glass(CGRect(x: b.minX + 26, y: b.minY + b.height * 0.43, width: b.width - 52, height: b.height * 0.3), r: 14)
-                glass(CGRect(x: b.minX + 30, y: b.minY + b.height * 0.76, width: b.width - 60, height: b.height * 0.08), r: 10)
+                pane(CGRect(x: b.minX + 22, y: b.minY + b.height * 0.2, width: b.width - 44, height: b.height * 0.2), r: 22)
+                pane(CGRect(x: b.minX + 26, y: b.minY + b.height * 0.43, width: b.width - 52, height: b.height * 0.3), r: 14)
+                pane(CGRect(x: b.minX + 30, y: b.minY + b.height * 0.76, width: b.width - 60, height: b.height * 0.08), r: 10)
                     .transition(.opacity)
             }
 
-            // 바퀴 + 공기압(차 밖)
-            let psi = store.psi
+            // 공기압: 바퀴 옆 유리 알약 (크게)
+            let tw: CGFloat = L.land ? 104 : 72
+            let th: CGFloat = L.land ? 86 : 66
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0
-                let y = L.wheelY[i / 2]
-                RoundedRectangle(cornerRadius: 5).fill(Palette.part)
-                    .frame(width: 10, height: L.wheelH)
-                    .position(x: left ? b.minX - 2 : b.maxX + 2, y: y + L.wheelH / 2)
-                TireLabel(psi: psi[i], tint: store.tireTint(i), alignRight: left)
-                    .frame(width: 76, height: 50, alignment: left ? .trailing : .leading)
-                    .position(x: left ? b.minX - 18 - 38 : b.maxX + 18 + 38, y: y + L.wheelH / 2)
+                TireLabel(psi: store.psi[i], tint: store.tireTint(i), big: L.land)
+                    .frame(width: tw, height: th)
+                    .background(GlassSurface(shape: RoundedRectangle(cornerRadius: 20, style: .continuous)))
+                    .position(x: left ? b.minX - 14 - tw / 2 : b.maxX + 14 + tw / 2, y: L.wheelY[i / 2] + L.wheelH / 2)
             }
 
             // 문 4개
@@ -335,17 +378,24 @@ struct CarView: View {
             // 프렁크(앞) · 트렁크(뒤)
             FrunkTrunk(L: L, frunkY: b.minY + 1, trunkY: b.maxY - 1, width: L.pillW)
         }
+        .environment(\.colorScheme, .dark)
     }
 
-    private func glass(_ r: CGRect, r radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Palette.glass)
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))
+    /// 차 안 유리창: 더 어둡고 반사 줄이 있는 유리
+    private func pane(_ r: CGRect, r radius: CGFloat) -> some View {
+        let s = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return s.fill(Color.black.opacity(0.35))
+            .overlay(s.fill(.ultraThinMaterial).opacity(0.6))
+            .overlay(s.fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0), .init(color: .white.opacity(0.02), location: 0.45),
+                                                   .init(color: .white.opacity(0.10), location: 0.5), .init(color: .clear, location: 0.62)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(s.strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
             .frame(width: r.width, height: r.height)
             .position(x: r.midX, y: r.midY)
     }
 }
 
+/// 문: 차 옆에 붙은 굵은 막대 + 바깥쪽 큰 화살표(누를 수 있을 때). 열리면 파랗게 바깥으로 벌어짐.
 struct DoorView: View {
     @EnvironmentObject var store: CarStore
     let index: Int
@@ -358,34 +408,43 @@ struct DoorView: View {
         let busy = store.pendingDoors.contains(index)
         let enabled = store.operable && !open
         let left = index % 2 == 0
+        let th = store.theme
+        let neon = th == .neon
+        let w: CGFloat = 18
+        let s = RoundedRectangle(cornerRadius: w / 2, style: .continuous)
+        let live: Color = neon ? Palette.neonText : Color.white.opacity(0.92)
         ZStack {
-            // 누를 수 있을 때: 밝은 문 + 바깥쪽 화살표 / 못 누를 때: 어두운 점선
             if enabled {
                 Image(systemName: left ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .offset(x: left ? -20 : 20)
+                    .font(.system(size: 22, weight: .heavy))
+                    .foregroundStyle(neon ? Palette.neon : Color.white.opacity(0.85))
+                    .shadow(color: neon ? Palette.neon.opacity(0.9) : .black.opacity(0.4), radius: neon ? 8 : 3)
+                    .offset(x: left ? -30 : 30)
                     .transition(.opacity)
             }
-            let th = store.theme
-            let liveColor: Color = th == .neon ? Color(red: 0.91, green: 0.97, blue: 1.0) : Palette.live
-            let deadEdge: Color = th == .neon ? Palette.neon.opacity(0.35) : Palette.part
-            let w: CGFloat = th == .basic ? (enabled ? 12 : 10) : (open ? 8 : (enabled ? 6 : 5))
-            RoundedRectangle(cornerRadius: w / 2)
-                .fill(open ? Palette.blue : (enabled ? liveColor : Palette.card))
-                .overlay(RoundedRectangle(cornerRadius: w / 2)
-                    .stroke(enabled || open ? Color.clear : deadEdge, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .shadow(color: open ? Palette.blue.opacity(0.7)
-                        : (busy && blink ? Color.white.opacity(0.9) : (th == .neon && enabled ? Palette.neon.opacity(0.6) : .clear)), radius: 9)
-                .frame(width: w, height: height)
-                .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
-                .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
+            ZStack {
+                if open {
+                    s.fill(Palette.blue)
+                } else if enabled {
+                    s.fill(live)
+                } else {
+                    s.fill(neon ? Palette.bg : Color.black.opacity(0.45))
+                    if th == .glass { s.fill(.ultraThinMaterial).opacity(0.5) }
+                    s.strokeBorder(neon ? Palette.neon.opacity(0.45) : Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                }
+            }
+            .shadow(color: open ? Palette.blue.opacity(0.85)
+                    : (busy && blink ? Color.white.opacity(0.95) : (neon && enabled ? Palette.neon.opacity(0.9) : .clear)), radius: neon ? 12 : 10)
+            .frame(width: w, height: height)
+            .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
+            .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
         }
-        .frame(width: 84, height: height + 20)
+        .frame(width: 96, height: height + 24)
         .contentShape(Rectangle())
         .onTapGesture { store.tapDoor(index) }
         .position(x: top.x, y: top.y + height / 2)
         .animation(.easeInOut(duration: 0.25), value: enabled)
+        .environment(\.colorScheme, .dark)
         .accessibilityLabel(["운전석 문", "조수석 문", "뒷좌석 왼쪽 문", "뒷좌석 오른쪽 문"][index] + (open ? " 열림" : (enabled ? " 열기" : " 지금은 열 수 없음")))
         .accessibilityAddTraits(.isButton)
         .onChange(of: busy) { _, b in
@@ -419,6 +478,7 @@ struct PillButton: View {
 
     var body: some View {
         let neon = store.theme == .neon
+        let glass = store.theme == .glass
         let fill: Color = state == .open ? Palette.blue
             : (state == .disabled ? Palette.card : (neon ? Palette.bg : Color(red: 0.19, green: 0.21, blue: 0.25)))
         let text: Color = state == .open ? Color(red: 0.02, green: 0.07, blue: 0.16)
@@ -426,18 +486,28 @@ struct PillButton: View {
         let base: Color = neon ? Palette.neon : Color.white
         let edge: Color = state == .open ? Palette.blue
             : (state == .disabled ? (neon ? Palette.neon.opacity(0.3) : Palette.part)
-               : base.opacity(state == .busy && blink ? 0.95 : (neon ? 0.7 : 0.45)))
+               : base.opacity(state == .busy && blink ? 0.95 : (neon ? 0.95 : 0.6)))
         Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
             Image(systemName: icon)
-                .font(.system(size: 24, weight: state == .disabled ? .regular : .semibold))
-                .foregroundStyle(text)
+                .font(.system(size: 27, weight: state == .disabled ? .regular : .semibold))
+                .foregroundStyle(glass && state == .enabled ? .white : text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Capsule().fill(fill))
-                .background(Capsule().fill(Palette.bg))
-                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1 : 1.5,
+                .background {
+                    if glass && state != .open {
+                        // 유리: 뒤를 흐리는 재질 + 광택, 비활성은 어둡게
+                        Capsule().fill(.ultraThinMaterial)
+                            .overlay(Capsule().fill(state == .disabled ? Color.black.opacity(0.4)
+                                                    : Color.white.opacity(0.16)))
+                            .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center)))
+                    } else {
+                        Capsule().fill(fill).background(Capsule().fill(Palette.bg))
+                    }
+                }
+                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : (neon ? 2 : 1.6),
                                                                    dash: state == .disabled ? [4, 4] : [])))
                 .compositingGroup()
-                .shadow(color: state == .open ? Palette.blue.opacity(neon ? 0.6 : 0) : (neon && state != .disabled ? Palette.neon.opacity(0.35) : .clear), radius: 8)
+                .shadow(color: state == .open ? Palette.blue.opacity(neon || glass ? 0.7 : 0) : (neon && state != .disabled ? Palette.neon.opacity(0.75) : .clear), radius: neon ? 12 : 8)
+                .shadow(color: neon && state != .disabled ? Palette.neon2.opacity(0.45) : .clear, radius: 24)
                 .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
@@ -453,15 +523,15 @@ struct PillButton: View {
 struct TireLabel: View {
     let psi: Int?
     let tint: Color
-    let alignRight: Bool
+    let big: Bool
 
     var body: some View {
-        VStack(alignment: alignRight ? .trailing : .leading, spacing: 1) {
+        VStack(spacing: -2) {
             Text(psi.map { String($0) } ?? "--")
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(.system(size: big ? 46 : 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
-            Text("psi").font(.system(size: 12)).foregroundStyle(Palette.sub)
+            Text("psi").font(.system(size: big ? 14 : 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.6))
         }
         .animation(.easeInOut(duration: 0.3), value: psi)
     }
@@ -537,8 +607,8 @@ struct AlbumView: View {
         .frame(width: rect.width, height: rect.height)
         .clipShape(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous)
-            .stroke(store.theme == .neon ? Palette.neon.opacity(0.35) : .clear, lineWidth: 1))
-        .shadow(color: store.theme == .neon ? Palette.neon.opacity(0.15) : .black.opacity(0.45), radius: 20, y: store.theme == .neon ? 0 : 10)
+            .stroke(store.theme == .neon ? Palette.neon.opacity(0.6) : (store.theme == .glass ? Color.white.opacity(0.35) : .clear), lineWidth: store.theme == .neon ? 1.5 : 1))
+        .shadow(color: store.theme == .neon ? Palette.neon.opacity(0.35) : .black.opacity(0.45), radius: store.theme == .neon ? 26 : 20, y: store.theme == .neon ? 0 : 10)
     }
 }
 
