@@ -78,7 +78,11 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
 
     override init() {
         super.init()
-        if let index { guide = SpeedGuide(source: index) }
+        if let index {
+            let g = SpeedGuide(source: index)
+            g.log = { DriveLog.shared.log("판단 " + $0) }
+            guide = g
+        }
         lm.delegate = self
         lm.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         lm.activityType = .automotiveNavigation
@@ -104,6 +108,14 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         if m.authorizationStatus == .authorizedWhenInUse || m.authorizationStatus == .authorizedAlways { m.startUpdatingLocation() }
     }
 
+    static func describe(_ c: GuideCard) -> String {
+        switch c {
+        case .none: return "-"
+        case .spot(let l, let m, let st): return "일반\(l) \(Int(m))m" + (st ? " 시점" : "")
+        case .section(let l, let a, let m): return "구간\(l) 평균\(a.map { String(Int($0)) } ?? "-") 남은\(m.map { String(Int($0)) } ?? "-")"
+        }
+    }
+
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let loc = locs.last else { return }
         fix = loc
@@ -118,7 +130,23 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
             course = f.course >= 0 ? f.course : nil
         }
         fix = nil
-        let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: speed())
+        let v = speed()
+        let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: v)
         onGuide?(out)
+        // 기록: 위치·방향·속도·카드 + 반경 600m 카메라의 (앞 거리/옆 거리/각도)
+        var line = "위치 " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
+            + " 방향 " + (course.map { String(format: "%.0f", $0) } ?? "-")
+            + " 속도 " + (v.map { String(format: "%.0f", $0) } ?? "-")
+            + " 카드 " + Self.describe(out.card) + (out.speeding ? " 과속" : "") + (out.deadReckoning ? " 추정" : "")
+        if let a = la, let b = lo, let index {
+            let near = index.cameras(lat: a, lon: b, radius: 600).prefix(6).map { cam -> String in
+                let g = SpeedGuide.geo(a, b, course ?? 0, cam.lat, cam.lon)
+                let kind = cam.sectionStart ? "시" : (cam.sectionEnd ? "종" : "")
+                return course == nil ? "\(cam.limit)\(kind)@\(Int(g.dist))m"
+                    : "\(cam.limit)\(kind)@앞\(Int(g.along))/옆\(Int(g.lateral))/\(Int(g.angle))°"
+            }
+            if !near.isEmpty { line += " | 주변 " + near.joined(separator: " ") }
+        }
+        DriveLog.shared.log(line)
     }
 }

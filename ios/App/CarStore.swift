@@ -38,6 +38,9 @@ final class CarStore: ObservableObject {
     private var carKmh: Double?, carAt = Date.distantPast
     private var shift = ""
     private var shiftAt = Date.distantPast
+    private var lastShift = ""                 // 마지막으로 알게 된 기어 (P/R/N/D)
+    private var lastShiftAt = Date.distantPast
+    private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
     private var gpsKmh: Double?, gpsAt = Date.distantPast
     private var active = false
     private var tick: Timer?
@@ -65,6 +68,7 @@ final class CarStore: ObservableObject {
         active = on
         UIApplication.shared.isIdleTimerDisabled = on   // 계기판처럼 화면이 꺼지지 않게
         if on {
+            DriveLog.shared.begin(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             tesla.start(vin: vin)
             cameras.start()
             tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.evaluateSpeed() }
@@ -73,6 +77,7 @@ final class CarStore: ObservableObject {
             cameras.stop()
             tick?.invalidate(); tick = nil
             speeding = false
+            DriveLog.shared.end()
         }
     }
 
@@ -85,11 +90,24 @@ final class CarStore: ObservableObject {
 
     // MARK: 차에서 온 값
 
-    func linkChanged(_ s: LinkState) { link = s; refreshOperable() }
+    func linkChanged(_ s: LinkState) {
+        if s != link { DriveLog.shared.log("연결 \(s)") }
+        link = s; refreshOperable()
+    }
 
+    /// 끄는 건 바로, 켜는 건 조건이 1.5초 이어질 때 (잠깐 튀는 값으로 깜빡이지 않게)
     private func refreshOperable() {
-        let o = canOperate
-        if o != operable { operable = o }
+        let (want, why) = canOperate
+        var o = operable
+        if !want { o = false; enableSince = nil }
+        else if !operable {
+            if enableSince == nil { enableSince = Date() }
+            if Date().timeIntervalSince(enableSince!) >= 1.5 { o = true }
+        }
+        if o != operable {
+            operable = o
+            DriveLog.shared.log("버튼 " + (o ? "켬" : "끔") + " — " + why)
+        }
     }
 
     func applyBody(_ j: [String: Any]) {
@@ -123,11 +141,16 @@ final class CarStore: ObservableObject {
     func applyDrive(kmh: Double, shift s: String) {
         if kmh >= 0 { carKmh = kmh; carAt = Date() }
         shift = s
-        if !s.isEmpty { shiftAt = Date() }
+        if !s.isEmpty {
+            shiftAt = Date()
+            if s != lastShift { DriveLog.shared.log("기어 \(s)") }
+            lastShift = s; lastShiftAt = Date()
+        }
         evaluateSpeed()
     }
 
-    func commandFailed() {
+    func commandFailed(_ why: String = "") {
+        DriveLog.shared.log("명령 실패 " + why)
         pendingDoors.removeAll(); pendingTrunk = false; pendingFrunk = false
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
@@ -147,10 +170,25 @@ final class CarStore: ObservableObject {
 
     // MARK: 버튼 (문·트렁크·프렁크는 연결돼 있고 P일 때만 — 차가 P가 아니면 열기 명령을 받지 않음)
 
-    private var canOperate: Bool {
-        guard link == .connected else { return false }
-        if Date().timeIntervalSince(shiftAt) < 3 { return shift == "P" }
-        return true     // 기어를 모를 때(차가 잠든 상태 등 = 주차 중)는 P로 봄
+    /// 판단 순서:
+    /// 1) 키 미등록·VIN 없음·블루투스 꺼짐 → 끔 (연결 중·찾는 중은 켤 수 있음 — 누르면 연결될 때까지 기다렸다 보냄)
+    /// 2) 움직이는 중(차 속도 3km/h 초과 또는 GPS 6km/h 초과) → 끔
+    /// 3) 기어를 5초 안에 받았으면 그대로 (P만 켬)
+    /// 4) 기어가 끊겼어도 마지막 기어가 P가 아니고 3분이 안 지났으면 → 끔 (주행 중 상태 읽기가 잠깐 늦는 경우)
+    /// 5) 그 밖(차가 잠들어 기어를 안 줌 = 주차) → 켬
+    private var canOperate: (Bool, String) {
+        switch link {
+        case .off, .noVIN, .unpaired: return (false, "연결 \(link)")
+        default: break
+        }
+        let now = Date()
+        if now.timeIntervalSince(carAt) < 3, let k = carKmh, k > 3 { return (false, "차 속도 \(Int(k))") }
+        if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh, g > 6 { return (false, "GPS 속도 \(Int(g))") }
+        if now.timeIntervalSince(shiftAt) < 5 { return (shift == "P", "기어 \(shift)") }
+        if !lastShift.isEmpty && lastShift != "P" && now.timeIntervalSince(lastShiftAt) < 180 {
+            return (false, "마지막 기어 \(lastShift) \(Int(now.timeIntervalSince(lastShiftAt)))초 전")
+        }
+        return (true, "기어 모름(주차로 봄) 마지막 \(lastShift.isEmpty ? "-" : lastShift)")
     }
 
     func isOpen(_ s: Int) -> Bool { s == 1 || s == 2 || s == 5 }
@@ -185,24 +223,27 @@ final class CarStore: ObservableObject {
         guard operable, !isOpen(doors[i]), !pendingDoors.contains(i) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingDoors.insert(i)
+        DriveLog.shared.log("명령 문\(i)")
         tesla.openDoor(i)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.pendingDoors.remove(i) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in self?.pendingDoors.remove(i) }
     }
 
     func tapFrunk() {
         guard operable, !isOpen(frunk), !pendingFrunk else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingFrunk = true
+        DriveLog.shared.log("명령 프렁크")
         tesla.openFrunk()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.pendingFrunk = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in self?.pendingFrunk = false }
     }
 
     func tapTrunk() {
         guard operable, !pendingTrunk else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pendingTrunk = true
+        DriveLog.shared.log("명령 트렁크")
         tesla.toggleTrunk()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.pendingTrunk = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in self?.pendingTrunk = false }
     }
 
     func requestKey(done: @escaping (Bool) -> Void) { tesla.requestKey(done: done) }
