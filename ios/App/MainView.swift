@@ -9,7 +9,8 @@ struct ClusterLayout {
     let album: CGRect
     let bt: CGPoint
     let gear: CGPoint
-    let leftClosed: CGRect, leftOpen: CGRect
+    let leftClosed: CGRect
+    private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
     let rightClosed: CGRect, rightOpen: CGRect
 
     init(W: CGFloat, H: CGFloat, ins: EdgeInsets) {
@@ -28,10 +29,12 @@ struct ClusterLayout {
             album = CGRect(x: (W - size) / 2, y: body.maxY + gapB, width: size, height: size)
             gear = CGPoint(x: W - 34, y: band)
             bt = CGPoint(x: W - 76, y: band)
-            leftClosed = CGRect(x: peek - 150, y: band - 28, width: 150, height: 56)
-            leftOpen = CGRect(x: 12, y: band - 30, width: 178, height: 60)
-            rightClosed = CGRect(x: W - peek, y: band - 28, width: 150, height: 56)
-            rightOpen = CGRect(x: 12, y: ins.top + 4, width: W - 24, height: min(450, H - ins.top - ins.bottom - 8))
+            // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
+            let cardTop = ins.top + 8
+            leftClosed = CGRect(x: peek - 112, y: cardTop, width: 112, height: 140)
+            leftX = 12; leftTop = cardTop
+            rightClosed = CGRect(x: W - peek, y: cardTop, width: 112, height: 140)
+            rightOpen = CGRect(x: W - 12 - 330, y: ins.top + 4, width: 330, height: min(370, H - ins.top - ins.bottom - 8))
         } else {
             let top = ins.top + 26
             let bh = H - ins.bottom - top - 14
@@ -43,11 +46,18 @@ struct ClusterLayout {
             bt = CGPoint(x: W - ins.trailing - 62, y: 26)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
-            leftOpen = CGRect(x: ins.leading + 8, y: mid - 70, width: 104, height: 140)
+            leftX = ins.leading + 8; leftTop = nil                                       // 다이내믹 아일랜드 오른쪽
+            bottomInset = ins.bottom
             rightClosed = CGRect(x: W - peek, y: mid - 70, width: 112, height: 140)
             let rh = min(370, H - ins.bottom - 20)
             rightOpen = CGRect(x: W - ins.trailing - 8 - 330, y: 10, width: 330, height: rh)
         }
+    }
+
+    private var bottomInset: CGFloat = 0
+    /// 열린 과속 카드 자리 (높이는 내용에 맞춤)
+    func leftOpen(height h: CGFloat) -> CGRect {
+        CGRect(x: leftX, y: leftTop ?? ((H - bottomInset - h) / 2 + 4), width: CameraCard.width, height: h)
     }
 
     var wheelH: CGFloat { (body.height * 0.15).rounded() }
@@ -92,7 +102,7 @@ struct MainView: View {
             let W = g.size.width + ins.leading + ins.trailing
             let H = g.size.height + ins.top + ins.bottom
             let L = ClusterLayout(W: W, H: H, ins: ins)
-            let camOn = store.cameraLimit != nil
+            let camOn = store.guide != .none
             ZStack(alignment: .topLeading) {
                 Palette.bg
                 let ring = store.theme == .halo && L.land
@@ -111,8 +121,8 @@ struct MainView: View {
                     .position(x: art.midX, y: art.midY)
 
                 // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
-                SideCard(closed: L.leftClosed, openRect: L.leftOpen, screenW: W, open: camOn, fromRight: false) {
-                    CameraCard(vertical: L.land)
+                SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W, open: camOn, fromRight: false) {
+                    CameraCard()
                 }
 
                 LinkIcon(state: store.link).position(L.bt)
@@ -179,38 +189,87 @@ struct SideCard<Content: View>: View {
     }
 }
 
-/// 제한속도 표지 + 지금 속도
+/// 과속 안내 카드 — 가로·세로 같은 모양(세로로 긴 카드)
+/// 일반: 제한속도 · 현재 · 카메라까지 / 구간단속: 제한속도 · 현재 · 구간 평균 · 종점까지
 struct CameraCard: View {
     @EnvironmentObject var store: CarStore
-    let vertical: Bool
+    static let width: CGFloat = 108
+    static func height(_ c: GuideCard) -> CGFloat {
+        switch c {
+        case .spot(_, _, let start): return start ? 236 : 222
+        case .section: return 304
+        case .none: return 222
+        }
+    }
+    @State private var last: GuideCard = .none   // 닫히는 동안 내용 유지
 
     var body: some View {
-        let limit = store.cameraLimit ?? 0
+        let c = store.guide == .none ? last : store.guide
         let speed = store.speedKmh.map { String(Int($0.rounded())) } ?? "--"
-        let over = store.speeding
-        Group {
-            if vertical {
-                VStack(spacing: 6) {
-                    LimitSign(limit: limit, size: 58)
-                    Text(speed).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
-                        .foregroundStyle(over ? Palette.red : .white)
-                    Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    LimitSign(limit: limit, size: 46)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(speed).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
-                            .foregroundStyle(over ? Palette.red : .white)
-                        Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
+        VStack(spacing: 8) {
+            switch c {
+            case .spot(let limit, let m, let start):
+                let over = store.speeding
+                if start { Tag(text: "구간단속 시작") }
+                LimitSign(limit: limit, size: 56)
+                value("현재", speed, size: 30, red: over)
+                Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub).padding(.top, -6)
+                divider
+                value(start ? "시점까지" : "카메라까지", Self.dist(m), size: 22, red: false)
+                if store.guideEstimated { estimated }
+            case .section(let limit, let avg, let m):
+                let v = store.speedKmh
+                let avgOver = store.speeding && (avg ?? 0) >= Double(limit) + 0.5
+                let curOver = store.speeding && (v ?? 0) >= Double(limit) + 0.5
+                Tag(text: "구간단속")
+                LimitSign(limit: limit, size: 52)
+                value("현재", speed, size: 28, red: curOver)
+                value("구간 평균", avg.map { String(Int($0.rounded())) } ?? "--", size: 28, red: avgOver)
+                divider
+                value("종점까지", Self.dist(m), size: 22, red: false)
+                if store.guideEstimated { estimated }
+            case .none:
+                EmptyView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: store.guide) { _, g in if g != .none { last = g } }
+        .onAppear { if store.guide != .none { last = store.guide } }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("과속 카메라 제한속도 \(limit), 지금 \(speed)킬로미터")
+    }
+
+    private var divider: some View { Rectangle().fill(Color.white.opacity(0.10)).frame(width: 72, height: 1) }
+    private var estimated: some View { Text("위치 추정").font(.system(size: 10)).foregroundStyle(Palette.sub) }
+
+    private func value(_ label: String, _ v: AttributedString, size: CGFloat, red: Bool) -> some View {
+        VStack(spacing: 4) {
+            Text(label).font(.system(size: 11)).foregroundStyle(Palette.sub)
+            Text(v).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(red ? Palette.red : .white).lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+    private func value(_ label: String, _ v: String, size: CGFloat, red: Bool) -> some View {
+        value(label, AttributedString(v), size: size, red: red)
+    }
+
+    /// 1km 미만은 10m 단위, 이상은 0.1km 단위, 모르면 —
+    static func dist(_ m: Double?) -> AttributedString {
+        guard let m else { return AttributedString("—") }
+        var num: AttributedString, unit: AttributedString
+        if m < 1000 { num = AttributedString(String(Int((m / 10).rounded()) * 10)); unit = AttributedString(" m") }
+        else { num = AttributedString(String(format: "%.1f", m / 1000)); unit = AttributedString(" km") }
+        unit.font = .system(size: 11, weight: .medium)
+        unit.foregroundColor = Palette.sub
+        return num + unit
+    }
+}
+
+struct Tag: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.system(size: 10, weight: .bold)).foregroundStyle(Color(red: 0.04, green: 0.05, blue: 0.06))
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color(red: 1.0, green: 0.79, blue: 0.24)))
     }
 }
 

@@ -1,0 +1,26 @@
+# 과속 안내 시뮬레이션 (앱과 같은 SpeedGuide.swift를 리눅스에서 컴파일해 실행)
+name: Speed guide simulation
+on:
+  workflow_dispatch:
+  push:
+    branches: [speed-guide-sim]
+jobs:
+  sim:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with: { swift-version: '5.10' }
+      - name: 실제 카메라 자료 만들기
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p /tmp/d && gh release download data --pattern '*.csv' -D /tmp/d
+          python3 -c "import sys;sys.path.insert(0,'tools');import build_cameras as b;b.OUT='/tmp/out';b.main(['/tmp/d/'+__import__('os').listdir('/tmp/d')[0]])" | head -1
+      - name: 시뮬레이션
+        run: |
+          swiftc -O ios/App/SpeedGuide.swift sim/main.swift -o simrun
+          ./simrun /tmp/out/cameras.bin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: snapshots, path: snapshots.json }

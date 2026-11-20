@@ -21,7 +21,8 @@ final class CarStore: ObservableObject {
     @Published var artwork: UIImage?
     // 속도·카메라
     @Published var speedKmh: Double?          // 지금 속도 (차 값 우선, 없으면 GPS)
-    @Published var cameraLimit: Int?          // 앞쪽(또는 구간단속) 카메라 제한속도
+    @Published var guide: GuideCard = .none   // 과속 안내 카드 (일반 카메라 / 구간단속)
+    @Published var guideEstimated = false     // 위치 없이 추정 중(터널)
     @Published var speeding = false
     @Published var operable = false           // 문·트렁크·프렁크 버튼 활성
     // 카드
@@ -45,11 +46,17 @@ final class CarStore: ObservableObject {
 
     init() {
         tesla.store = self
-        cameras.onUpdate = { [weak self] l, g in
+        cameras.speed = { [weak self] in self?.currentSpeed() }
+        cameras.onGPS = { [weak self] g in
             guard let self else { return }
-            if l != self.cameraLimit { self.cameraLimit = l }
-            if let g { self.gpsKmh = g; self.gpsAt = Date() }
+            self.gpsKmh = g; self.gpsAt = Date()
             self.evaluateSpeed()
+        }
+        cameras.onGuide = { [weak self] o in
+            guard let self else { return }
+            if o.card != self.guide { self.guide = o.card }
+            if o.deadReckoning != self.guideEstimated { self.guideEstimated = o.deadReckoning }
+            if o.speeding != self.speeding { self.speeding = o.speeding }
         }
     }
 
@@ -126,17 +133,15 @@ final class CarStore: ObservableObject {
     }
 
     /// 속도는 차 값(블루투스)을 먼저, 3초 넘게 못 받으면 GPS 값으로.
-    /// 과속 알림은 앞쪽(또는 구간단속) 카메라가 있을 때만.
-    private func evaluateSpeed() {
+    private func currentSpeed() -> Double? {
         let now = Date()
-        let v: Double? = now.timeIntervalSince(carAt) < 3 ? carKmh : (now.timeIntervalSince(gpsAt) < 3 ? gpsKmh : nil)
+        return now.timeIntervalSince(carAt) < 3 ? carKmh : (now.timeIntervalSince(gpsAt) < 3 ? gpsKmh : nil)
+    }
+
+    /// 과속 판단은 과속 안내 엔진(SpeedGuide)이 1초마다 함 — 여기서는 표시 속도만 갱신
+    private func evaluateSpeed() {
+        let v = currentSpeed()
         if v.map({ ($0 * 2).rounded() }) != speedKmh.map({ ($0 * 2).rounded() }) { speedKmh = v }
-        var next = false
-        if let v, let l = cameraLimit {
-            let lim = Double(l)
-            next = speeding ? v >= lim + 0.5 : v >= lim + 1
-        }
-        if next != speeding { speeding = next }
         refreshOperable()
     }
 

@@ -1,0 +1,306 @@
+import Foundation
+
+// 과속 안내 엔진 — Foundation만 써서 앱과 시뮬레이션(리눅스)에서 같은 코드로 돌아감.
+//
+// 일반 카메라
+//  - 진행 방향 앞, 고속도로 500m·일반도로 300m 안에 들어오면 카드(제한속도·현재 속도·남은 거리)
+//  - 앞쪽 판정: 진행 방향과 카메라 방향 차이 30° 이내, 옆으로 왼쪽 15m·오른쪽 40m 이내
+//    (반대 차로 카메라는 보통 왼쪽 멀리 있음 — 한국은 우측 통행)
+//  - 지나침: 카메라가 진행 방향 뒤로 15m 넘게 가거나, 위치가 없을 때는 추측 항법 거리로 판단
+//  - 과속: 지금 속도 ≥ 제한+1 (해제는 제한+0.5 아래)
+// 구간단속
+//  - 시점 카메라까지는 일반 카메라처럼 안내('구간 시작' 표시)
+//  - 시점을 지나면 구간 카드: 제한속도·현재 속도·구간 평균 속도·남은 거리
+//    평균 = 시점 통과 후 달린 거리 ÷ 걸린 시간 (거리는 속도 적분 — 터널에서도 이어짐)
+//    남은 거리 = max(구간 길이 − 달린 거리, 종점까지 직선거리)
+//  - 과속: 평균 ≥ 제한+1(200m 이상 달린 뒤), 또는 종점이 알림 거리 안일 때 지금 속도 ≥ 제한+1
+//  - 끝: 종점 카메라 통과, 또는 종점에서 800m 넘게 멀어짐(중간에 나감), 또는 길이+여유를 넘음
+// 위치가 끊기면(터널) 마지막 진행 방향으로 속도 × 시간만큼 위치를 추정해 계속 판단
+
+public struct GuideCamera: Equatable {
+    public let lat: Double
+    public let lon: Double
+    public let limit: Int
+    public let highway: Bool
+    public let sectionStart: Bool
+    public let sectionEnd: Bool
+    public let length: Double        // 구간 길이(m), 모르면 0
+    public let endLat: Double        // 짝지은 종점, 모르면 0
+    public let endLon: Double
+
+    public init(lat: Double, lon: Double, limit: Int, highway: Bool, sectionStart: Bool = false, sectionEnd: Bool = false,
+                length: Double = 0, endLat: Double = 0, endLon: Double = 0) {
+        self.lat = lat; self.lon = lon; self.limit = limit; self.highway = highway
+        self.sectionStart = sectionStart; self.sectionEnd = sectionEnd
+        self.length = length; self.endLat = endLat; self.endLon = endLon
+    }
+    public var lead: Double { highway ? 500 : 300 }
+    var hasEnd: Bool { endLat != 0 && endLon != 0 }
+}
+
+public protocol GuideCameraSource {
+    func cameras(lat: Double, lon: Double, radius: Double) -> [GuideCamera]
+}
+
+public enum GuideCard: Equatable {
+    case none
+    case spot(limit: Int, meters: Double, sectionStart: Bool)
+    case section(limit: Int, avg: Double?, meters: Double?)
+}
+
+public struct GuideOutput: Equatable {
+    public var card: GuideCard
+    public var speed: Double?          // km/h
+    public var speeding: Bool
+    public var deadReckoning: Bool     // 위치 없이 추정 중
+}
+
+public final class SpeedGuide {
+    // 조정값
+    static let maxAngle = 30.0
+    static let maxLeft = 15.0, maxRight = 40.0
+    static let behind = -15.0
+    static let goodAccuracy = 50.0
+    static let minSearchSpeed = 8.0     // km/h 이하에서는 진행 방향을 믿지 않음
+
+    private let source: GuideCameraSource
+
+    // 위치(최근 GPS 또는 추정)
+    private var lat: Double?, lon: Double?
+    private var course: Double?
+    private var lastT: Double?
+    private var lastFixT = -1e9
+
+    // 다가가는 카메라
+    private var target: GuideCamera?
+    private var targetDist = 0.0           // 앞으로 남은 거리(m)
+    private var recent: [(cam: GuideCamera, t: Double)] = []
+
+    // 구간단속
+    private struct Section {
+        let cam: GuideCamera
+        let startT: Double
+        var traveled: Double
+        var minEnd: Double
+    }
+    private var section: Section?
+
+    private var speeding = false
+    // 후보가 연속으로 조건을 만족한 횟수 (GPS 흔들림으로 한 번 들어온 것은 무시)
+    private var votes: [String: (n: Int, lat: Double)] = [:]   // 횟수, 옆 거리 합
+    private var trackLat = (n: 0, sum: 0.0)                      // 잡은 카메라의 옆 거리 누적
+    private var misses = 0
+    /// 시뮬레이션용 기록
+    public var log: ((String) -> Void)?
+
+    public init(source: GuideCameraSource) { self.source = source }
+
+    public func reset() {
+        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
+        votes = [:]; misses = 0; trackLat = (0, 0)
+    }
+
+    /// t: 초, 위치는 정확도 좋은 GPS가 있을 때만, course: 도(0=북), speed: km/h(차 값 우선, 없으면 GPS)
+    public func update(t: Double, lat fixLat: Double?, lon fixLon: Double?, accuracy: Double?,
+                       course fixCourse: Double?, speed: Double?) -> GuideOutput {
+        let dt = lastT.map { min(max(t - $0, 0), 3) } ?? 0
+        lastT = t
+        let v = speed ?? 0
+        let moved = v / 3.6 * dt
+
+        // 1) 위치: GPS가 좋으면 그것, 아니면 마지막 방향으로 추정
+        var fix = false
+        if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
+            lat = a; lon = b; fix = true; lastFixT = t
+            if let c = fixCourse, v >= Self.minSearchSpeed {
+                // 방향은 흔들림이 커서(멀리 있는 카메라의 옆 거리 오차가 커짐) 부드럽게 따라감
+                if let old = course, v > 15 {
+                    var d = c - old; if d > 180 { d -= 360 }; if d < -180 { d += 360 }
+                    course = abs(d) > 25 ? c : (old + 0.35 * d + 360).truncatingRemainder(dividingBy: 360)
+                } else { course = c }
+            }
+        } else if let a = lat, let b = lon, let c = course, moved > 0 {
+            let p = Self.move(a, b, c, moved)
+            lat = p.0; lon = p.1
+        }
+
+        // 2) 구간 진행 거리
+        if section != nil { section!.traveled += moved }
+
+        // 3) 다가가는 카메라 갱신·지나침 판정
+        if let tg = target {
+            if let a = lat, let b = lon, let c = course {
+                let g = Self.geo(a, b, c, tg.lat, tg.lon)
+                targetDist = g.along
+                let off = g.along > 30 && (g.angle > Self.maxAngle + 15 || g.lateral < -Self.maxLeft - 10 || g.lateral > Self.maxRight + 15)
+                misses = (fix && off) ? misses + 1 : 0
+                if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
+                let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
+                if trackLat.n >= 4 && (meanLat < -Self.maxLeft - 2 || meanLat > Self.maxRight + 4) { misses = 2 }
+                if g.along < Self.behind { pass(tg, t: t, speed: v) }
+                else if g.dist > tg.lead + 250 { log?("놓음: 멀어짐"); target = nil }        // 다른 길로 감
+                else if misses >= 2 { log?("놓음: 방향 벗어남 lat=\(Int(g.lateral)) ang=\(Int(g.angle))"); target = nil; misses = 0 }
+            } else {
+                targetDist -= moved
+                if targetDist < Self.behind { pass(tg, t: t, speed: v) }
+            }
+        }
+
+        // 4) 구간 끝 판정 (종점 카메라를 못 잡는 경우 대비)
+        if var s = section {
+            var end: String? = nil
+            let d0 = s.cam.hasEnd ? Self.dist(s.cam.lat, s.cam.lon, s.cam.endLat, s.cam.endLon) : 0
+            let ref = max(s.cam.length, d0)          // 구간 길이 기준
+            if s.cam.hasEnd, let a = lat, let b = lon {
+                let d = Self.dist(a, b, s.cam.endLat, s.cam.endLon)
+                s.minEnd = min(s.minEnd, d)
+                // 달린 거리 + 종점까지 직선거리가 구간 길이보다 크게 넘치면 길을 벗어난 것
+                let excess = s.traveled + d - ref
+                let allow = s.cam.length > 0 ? max(400, 0.12 * ref) : max(800, 0.35 * ref)
+                if excess > allow { end = "길 벗어남" }
+                if s.minEnd < 80 && d > s.minEnd + 60 && target == nil { end = "종점 지나 멀어짐" }
+            }
+            let cap = s.cam.hasEnd ? ref * 1.3 : (s.cam.length > 0 ? s.cam.length : 20_000)
+            if s.traveled > cap * 1.15 + 500 { end = "길이 초과" }
+            if let e = end { log?("구간 끝: \(e) 달린 \(Int(s.traveled))") }
+            section = end == nil ? s : nil
+        }
+
+        // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 3번(정확도 나쁘면 4번) 연속 조건을 만족해야 잡음
+        // 잡은 카메라가 있어도 다음 카메라는 미리 세어 둠 (연속 카메라에서 바로 이어지게)
+        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed || !fix {
+            recent.removeAll { t - $0.t > 120 }
+            var ok: [(GuideCamera, Double, Double)] = []
+            for cam in source.cameras(lat: a, lon: b, radius: 620) {
+                if recent.contains(where: { Self.same($0.cam, cam) }) { continue }
+                if let tg = target, Self.same(tg, cam) { continue }
+                if let s = section, cam.sectionStart, Self.same(cam, s.cam) || Self.sameEnd(cam, s.cam) { continue }
+                let g = Self.geo(a, b, c, cam.lat, cam.lon)
+                // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
+                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle,
+                      g.lateral >= -Self.maxLeft - 8, g.lateral <= Self.maxRight + 8 else { continue }
+                ok.append((cam, g.along, max(-60, min(60, g.lateral))))
+            }
+            var next: [String: (n: Int, lat: Double)] = [:]
+            for (cam, _, l) in ok { let k = Self.key(cam); let o = votes[k] ?? (0, 0); next[k] = (o.n + 1, o.lat + l) }
+            votes = next
+            // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
+            let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
+            // 옆 거리 평균이 범위 안이되, 왼쪽 경계는 오차(위치 정확도 + 먼 거리일수록 커지는 방향 오차)만큼 여유가 있어야 함
+            let acc = fix ? min(accuracy ?? 10, 30) : 10
+            let ready = ok.filter { x in
+                guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
+                let m = v.lat / Double(v.n)
+                let sigma = (acc * acc + pow(x.1 * 0.03, 2)).squareRoot() / Double(v.n).squareRoot()
+                return m >= -Self.maxLeft + sigma && m <= Self.maxRight   // 왼쪽(반대 차로)만 여유를 둠 — 오른쪽 굽은 길 대비
+            }.sorted { $0.1 < $1.1 }
+            if target == nil, var best = ready.first {
+                // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
+                let near = ready.filter { $0.1 - best.1 < 50 }
+                if section != nil, let e = near.first(where: { $0.0.sectionEnd && self.isOurEnd($0.0) }) { best = e }
+                else if let st = near.first(where: { $0.0.sectionStart && self.endAhead($0.0, a, b, c) }) { best = st }
+                let v = votes[Self.key(best.0)]!
+                target = best.0; targetDist = best.1; misses = 0; trackLat = (v.n, v.lat)
+                log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
+            }
+        }
+
+        // 6) 카드·과속
+        var card = GuideCard.none
+        var over = false
+        let up = Double(1), down = 0.5
+        func exceeds(_ x: Double?, _ lim: Int) -> Bool {
+            guard let x else { return false }
+            return speeding ? x >= Double(lim) + down : x >= Double(lim) + up
+        }
+        if let s = section {
+            let elapsed = t - s.startT
+            let avg: Double? = (s.traveled >= 200 && elapsed >= 10) ? s.traveled / elapsed * 3.6 : nil
+            var remain: Double? = nil
+            if s.cam.length > 0 { remain = max(0, s.cam.length - s.traveled) }
+            if s.cam.hasEnd, let a = lat, let b = lon {
+                let d = Self.dist(a, b, s.cam.endLat, s.cam.endLon)
+                remain = max(remain ?? 0, d)
+            }
+            if let tg = target, tg.sectionEnd { remain = max(0, targetDist) }
+            card = .section(limit: s.cam.limit, avg: avg, meters: remain)
+            let nearEnd = (remain ?? .infinity) <= s.cam.lead
+            over = exceeds(avg, s.cam.limit) || (nearEnd && exceeds(speed, s.cam.limit))
+            if let tg = target, !tg.sectionEnd, targetDist <= tg.lead { over = over || exceeds(speed, tg.limit) }
+        } else if let tg = target, targetDist <= tg.lead {
+            card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: tg.sectionStart)
+            over = exceeds(speed, tg.limit)
+        }
+        speeding = over
+        return GuideOutput(card: card, speed: speed, speeding: over, deadReckoning: t - lastFixT > 2.5)
+    }
+
+    private func pass(_ cam: GuideCamera, t: Double, speed v: Double) {
+        recent.append((cam, t))
+        target = nil
+        log?("지나침: \(cam.sectionStart ? "시점" : (cam.sectionEnd ? "종점" : "일반"))")
+        // 지금 구간의 종점일 때만 구간을 끝냄 (반대 방향·다른 구간 종점은 일반 카메라로 취급)
+        if section != nil && cam.sectionEnd && isOurEnd(cam) { section = nil; log?("구간 끝: 종점 통과") }
+        // 같은 자리(50m 안)에 진행 방향으로 이어지는 구간 시점이 있으면 구간 시작 (종점=다음 시점, 시점·종점 겹침)
+        guard let a = lat, let b = lon, let c = course else { return }
+        var cands = [cam] + source.cameras(lat: cam.lat, lon: cam.lon, radius: 50)
+        cands = cands.filter { $0.sectionStart && endAhead($0, a, b, c) }
+        if let s = section { cands = cands.filter { !Self.same($0, s.cam) && !Self.sameEnd($0, s.cam) } }
+        guard let st = cands.first else { return }
+        for x in cands where !Self.same(x, cam) { recent.append((x, t)) }
+        let over = max(0, -targetDist)
+        let d0 = st.hasEnd ? Self.dist(st.lat, st.lon, st.endLat, st.endLon) : .infinity
+        // 카메라를 지난 만큼 시각도 되돌려 평균이 처음에 튀지 않게
+        section = Section(cam: st, startT: t - over / max(v / 3.6, 1), traveled: over, minEnd: d0)
+        log?("구간 시작: 제한 \(st.limit) 길이 \(Int(st.length)) 종점 \(st.hasEnd)")
+    }
+
+    /// 구간 종점이 진행 방향 앞쪽에 있는지 (종점 모르면 참)
+    private func endAhead(_ st: GuideCamera, _ a: Double, _ b: Double, _ c: Double) -> Bool {
+        guard st.hasEnd else { return true }
+        let g = Self.geo(a, b, c, st.endLat, st.endLon)
+        return g.along > 0 && g.angle < 60
+    }
+    /// 지나친 종점이 지금 구간의 종점인지
+    private func isOurEnd(_ cam: GuideCamera) -> Bool {
+        guard let s = section else { return false }
+        if s.cam.hasEnd { return Self.dist(cam.lat, cam.lon, s.cam.endLat, s.cam.endLon) < 300 }
+        return s.cam.length == 0 || s.traveled > 0.6 * s.cam.length
+    }
+    static func sameEnd(_ a: GuideCamera, _ b: GuideCamera) -> Bool {
+        a.hasEnd && b.hasEnd && dist(a.endLat, a.endLon, b.endLat, b.endLon) < 150 && dist(a.lat, a.lon, b.lat, b.lon) < 150
+    }
+
+    static func key(_ c: GuideCamera) -> String { "\(Int(c.lat * 1e6)),\(Int(c.lon * 1e6)),\(c.limit)" }
+
+    // MARK: 계산
+
+    static func same(_ a: GuideCamera, _ b: GuideCamera) -> Bool {
+        abs(a.lat - b.lat) < 1e-6 && abs(a.lon - b.lon) < 1e-6
+    }
+
+    static func dist(_ a1: Double, _ o1: Double, _ a2: Double, _ o2: Double) -> Double {
+        let mx = 111_320 * cos(a1 * .pi / 180)
+        return hypot((o2 - o1) * mx, (a2 - a1) * 110_540)
+    }
+
+    /// 진행 방향 기준: 거리, 앞쪽 거리(along), 옆 거리(오른쪽 +), 방향 차이(도)
+    static func geo(_ a: Double, _ o: Double, _ course: Double, _ ta: Double, _ to: Double)
+        -> (dist: Double, along: Double, lateral: Double, angle: Double) {
+        let mx = 111_320 * cos(a * .pi / 180)
+        let x = (to - o) * mx, y = (ta - a) * 110_540
+        let c = course * .pi / 180
+        let fx = sin(c), fy = cos(c)            // 진행 방향 단위벡터 (동, 북)
+        let along = x * fx + y * fy
+        let lateral = x * fy - y * fx           // 오른쪽이 +
+        let d = hypot(x, y)
+        let ang = d > 0 ? abs(atan2(lateral, along)) * 180 / .pi : 0
+        return (d, along, lateral, ang)
+    }
+
+    static func move(_ a: Double, _ o: Double, _ course: Double, _ m: Double) -> (Double, Double) {
+        let c = course * .pi / 180
+        let mx = 111_320 * cos(a * .pi / 180)
+        return (a + m * cos(c) / 110_540, o + m * sin(c) / mx)
+    }
+}
