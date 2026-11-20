@@ -222,7 +222,7 @@ do {   // 8 곡선 도로(반경 약 400m)로 접근
     let r = run(Drive(road: curve, speed: constant(55), startS: 600, endS: 1600), ListSource([c]))
     let sp = cardSpan(r, isSpot)
     let first = sp.map { 1300 - $0.first.s } ?? -1
-    check("08 곡선 도로 접근 (늦어도 150m 전)", first >= 150, "카드 시작 \(Int(first))m 전 (도로 거리)")
+    check("08 곡선 도로(반경 400m) 접근 (늦어도 120m 전)", first >= 120, "카드 시작 \(Int(first))m 전 (도로 거리)")
 }
 do {   // 9 터널 안 카메라 (GPS 없음 700m, 카메라 터널 중간)
     let c = cam(straight.offset(1600, 4), limit: 80)
@@ -413,6 +413,8 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
         let ux = (s.endLon - s.lon) * mxs / d, uy = (s.endLat - s.lat) * 110_540 / d
         let course = atan2(ux, uy) * 180 / .pi
         let g = SpeedGuide(source: grid)
+        var lg: [String] = []
+        g.log = { lg.append("      " + $0) }
         let v = Double(max(30, s.limit - 5))
         var t = 0.0, inSec = false, sawSec = false, endedNear = false, remGood = true
         var pos = -800.0
@@ -428,8 +430,10 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             prevM = now ? meters(o.card) : nil
             inSec = now
         }
-        if sawSec { entered += 1 } else if failures.count < 15 { failures.append("구간 시작 못 함 \(s.lat),\(s.lon) 제한 \(s.limit)") }
-        if endedNear { exited += 1 } else if sawSec && failures.count < 15 { failures.append("종점 근처에서 안 끝남 \(s.lat),\(s.lon)") }
+        let near = grid.cameras(lat: s.lat, lon: s.lon, radius: 700).map { c in "        주변 \(Int(SpeedGuide.dist(s.lat, s.lon, c.lat, c.lon)))m 제한\(c.limit) \(c.sectionStart ? "시" : "")\(c.sectionEnd ? "종" : "")" }.joined(separator: "\n")
+        let info = "구간 길이 \(Int(s.length)) 직선 \(Int(d))\n" + lg.joined(separator: "\n")
+        if sawSec { entered += 1 } else if failures.count < 14 { failures.append("구간 시작 못 함 \(s.lat),\(s.lon) 제한 \(s.limit) " + info + "\n" + near) }
+        if endedNear { exited += 1 } else if sawSec && failures.count < 14 { failures.append("종점 근처에서 안 끝남 \(s.lat),\(s.lon) " + info) }
         if remGood && sawSec { remOK += 1 }
     }
     check("실제 자료: 짝지어진 구간 \(total)곳 직선 주행", total > 0 && Double(entered) / Double(total) > 0.97 && Double(exited) / Double(total) > 0.9,

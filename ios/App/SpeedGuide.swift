@@ -87,7 +87,8 @@ public final class SpeedGuide {
 
     private var speeding = false
     // 후보가 연속으로 조건을 만족한 횟수 (GPS 흔들림으로 한 번 들어온 것은 무시)
-    private var votes: [String: Int] = [:]
+    private var votes: [String: (n: Int, lat: Double)] = [:]   // 횟수, 옆 거리 합
+    private var trackLat = (n: 0, sum: 0.0)                      // 잡은 카메라의 옆 거리 누적
     private var misses = 0
     /// 시뮬레이션용 기록
     public var log: ((String) -> Void)?
@@ -126,6 +127,9 @@ public final class SpeedGuide {
                 targetDist = g.along
                 let off = g.along > 30 && (g.angle > Self.maxAngle + 15 || g.lateral < -Self.maxLeft - 10 || g.lateral > Self.maxRight + 15)
                 misses = (fix && off) ? misses + 1 : 0
+                if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
+                let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
+                if trackLat.n >= 4 && (meanLat < -Self.maxLeft - 2 || meanLat > Self.maxRight + 4) { misses = 2 }
                 if g.along < Self.behind { pass(tg, t: t, speed: v) }
                 else if g.dist > tg.lead + 250 { log?("놓음: 멀어짐"); target = nil }        // 다른 길로 감
                 else if misses >= 2 { log?("놓음: 방향 벗어남 lat=\(Int(g.lateral)) ang=\(Int(g.angle))"); target = nil; misses = 0 }
@@ -158,25 +162,32 @@ public final class SpeedGuide {
         // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 2번 연속 조건을 만족해야 잡음
         if target == nil, let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed || !fix {
             recent.removeAll { t - $0.t > 120 }
-            var ok: [(GuideCamera, Double)] = []
-            for cam in source.cameras(lat: a, lon: b, radius: 560) {
+            var ok: [(GuideCamera, Double, Double)] = []
+            for cam in source.cameras(lat: a, lon: b, radius: 620) {
                 if recent.contains(where: { Self.same($0.cam, cam) }) { continue }
                 if let s = section, cam.sectionStart && Self.same(cam, s.cam) { continue }
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
-                guard g.along > 20, g.along <= cam.lead, g.angle <= Self.maxAngle,
-                      g.lateral >= -Self.maxLeft, g.lateral <= Self.maxRight else { continue }
-                ok.append((cam, g.along))
+                // 알림 거리보다 조금 앞(60m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
+                guard g.along > 5, g.along <= cam.lead + 60, g.angle <= Self.maxAngle,
+                      g.lateral >= -Self.maxLeft - 8, g.lateral <= Self.maxRight + 8 else { continue }
+                ok.append((cam, g.along, max(-60, min(60, g.lateral))))
             }
-            var next: [String: Int] = [:]
-            for (cam, _) in ok { let k = Self.key(cam); next[k] = (votes[k] ?? 0) + 1 }
+            var next: [String: (n: Int, lat: Double)] = [:]
+            for (cam, _, l) in ok { let k = Self.key(cam); let o = votes[k] ?? (0, 0); next[k] = (o.n + 1, o.lat + l) }
             votes = next
-            let need = fix ? 2 : 1
-            let ready = ok.filter { (votes[Self.key($0.0)] ?? 0) >= need }.sorted { $0.1 < $1.1 }
+            // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
+            let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 3 : 2)
+            let ready = ok.filter { x in
+                guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
+                let m = v.lat / Double(v.n)
+                return m >= -Self.maxLeft && m <= Self.maxRight
+            }.sorted { $0.1 < $1.1 }
             if var best = ready.first {
                 // 같은 자리(40m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
                 if !best.0.sectionStart && !best.0.sectionEnd,
                    let sec = ready.first(where: { ($0.0.sectionStart || $0.0.sectionEnd) && $0.1 - best.1 < 40 }) { best = sec }
-                target = best.0; targetDist = best.1; misses = 0
+                let v = votes[Self.key(best.0)]!
+                target = best.0; targetDist = best.1; misses = 0; trackLat = (v.n, v.lat)
                 log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
             }
         } else if target != nil { votes = [:] }
