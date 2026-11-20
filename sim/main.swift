@@ -420,7 +420,6 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
         while pos < d + 300 {
             t += 1; pos += v / 3.6
             let la = s.lat + uy * pos / 110_540, lo = s.lon + ux * pos / mxs
-            curT = t; curS = s
             let o = g.update(t: t, lat: la, lon: lo, accuracy: 6, course: course, speed: v)
             let now = isSection(o.card)
             if now { sawSec = true; if let m = meters(o.card), pos > 0, abs(m - (s.length - pos)) > max(150, 0.06 * s.length) && abs(m - (d - pos)) > 150 { remGood = false } }
