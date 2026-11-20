@@ -63,11 +63,6 @@ struct CarShape: Shape {
     }
 }
 
-private extension ClusterLayout {
-    /// 글래스·네온 테마의 바퀴 위치 (위·아래 중심 y)와 높이
-    var tireY: [CGFloat] { [body.minY + body.height * 0.21, body.minY + body.height * 0.86] }
-    var tireH: CGFloat { body.height * 0.12 }
-}
 
 // MARK: 네온 (빛나는 선)
 
@@ -100,13 +95,12 @@ struct NeonCarView: View {
             ForEach(0..<4, id: \.self) { i in
                 let left = i % 2 == 0
                 RoundedRectangle(cornerRadius: 5).fill(Palette.neon.opacity(0.9))
-                    .frame(width: 8, height: L.tireH)
+                    .frame(width: 8, height: L.wheelH)
                     .shadow(color: Palette.neon, radius: 8)
-                    .position(x: left ? b.minX + 2 : b.maxX - 2, y: L.tireY[i / 2] - L.tireH / 2)
-                let w: CGFloat = L.land ? 100 : 74
+                    .position(x: left ? b.minX + 2 : b.maxX - 2, y: L.wheelCY[i / 2])
                 NeonTire(i: i, big: L.land)
-                    .frame(width: w)
-                    .position(x: left ? b.minX - 14 - w / 2 : b.maxX + 14 + w / 2, y: L.tireY[i / 2] - L.tireH / 2)
+                    .frame(width: L.tireSize.width, height: L.tireSize.height)
+                    .position(L.tireCenter(i))
             }
             ForEach(0..<4, id: \.self) { i in DoorView(index: i, top: L.doorTop(i), height: L.doorH) }
             FrunkTrunk(L: L, frunkY: b.minY, trunkY: b.maxY, width: L.pillW)
@@ -123,13 +117,13 @@ private struct NeonTire: View {
         let tint = store.tireTint(i)
         let edge = tint == Color(white: 0.92) ? Palette.neon : tint
         VStack(spacing: -2) {
-            Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: big ? 44 : 32, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: big ? 46 : 32, weight: .bold, design: .rounded)).monospacedDigit()
+                .minimumScaleFactor(0.7).lineLimit(1)
                 .foregroundStyle(tint == Color(white: 0.92) ? Palette.neonText : tint)
                 .shadow(color: edge.opacity(0.8), radius: 6)
             Text("psi").font(.system(size: big ? 13 : 11, weight: .medium)).foregroundStyle(edge.opacity(0.8))
         }
-        .frame(height: big ? 84 : 66)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bg))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(edge, lineWidth: 2))
         .shadow(color: edge.opacity(0.7), radius: 6)
@@ -151,8 +145,11 @@ struct HaloView: View {
             let R = b.height / 2 - 4
             return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R - 6, sw: 36)
         } else {
-            let R = min(L.W / 2 - 76, b.height / 2 - 6)
-            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R - 6, sw: 34)
+            // 모서리 공기압 게이지(반지름 34)와 6pt 이상 떨어지게
+            let gx = L.W / 2 - ClusterLayout.edge - 34 * 1.12, gy = b.height * 0.33
+            let maxOuter = (gx * gx + gy * gy).squareRoot() - 34 * 1.12 - 6
+            let R = min(L.W / 2 - 82, b.height / 2 - 12, maxOuter - 17)
+            return Geo(c: CGPoint(x: b.midX, y: b.midY), R: R, sw: 34)
         }
     }
 
@@ -190,13 +187,16 @@ struct HaloView: View {
                     .accessibilityHidden(true)
             }
             // 공기압 게이지 (36~45, 10칸)
-            let gr: CGFloat = L.land ? 48 : 34
-            let gx: CGFloat = L.land ? g.R + 70 + gr : L.W / 2 - gr - 12
-            let gy: CGFloat = L.land ? g.R * 0.5 : g.R * 0.95
+            let gr: CGFloat = L.land ? 40 : 34
             ForEach(0..<4, id: \.self) { i in
-                let left = i % 2 == 0, front = i < 2
+                let left = i % 2 == 0
+                let p = L.tireCenter(i)
+                let x = L.land ? p.x : (left ? ClusterLayout.edge + gr * 1.12 : L.W - ClusterLayout.edge - gr * 1.12)
+                // 가로: 위쪽 게이지는 아이콘 줄(높이 44) 아래로, 아래쪽은 차 가운데 기준 대칭
+                let fy = L.land ? max(L.wheelCY[0], ClusterLayout.iconRow + 4 + gr * 1.12) : L.wheelCY[0]
+                let y = i < 2 ? fy : (L.land ? 2 * L.body.midY - fy : L.wheelCY[1])
                 SegmentGauge(i: i, radius: gr)
-                    .position(x: g.c.x + (left ? -gx : gx), y: g.c.y + (front ? -gy : gy))
+                    .position(x: x, y: y)
             }
         }
     }

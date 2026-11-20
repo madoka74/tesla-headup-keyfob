@@ -2,6 +2,10 @@ import SwiftUI
 
 // MARK: 배치 계산 (세로: 위 차·아래 자켓 / 가로: 넓게 늘린 차 가운데 자켓)
 
+/// 모든 테마가 같은 자리를 씀 (테마는 꾸밈만 다름). 기준:
+/// - 세로: 다이내믹 아일랜드 아래 안전 영역 안에서 [아이콘 줄] · [차(위·아래 버튼 포함)] · [자켓] 사이와 아래 끝을 같은 간격으로
+/// - 가로: 차(위·아래 버튼 포함)를 화면 위아래 가운데에, 위·아래 여백 같게
+/// - 공기압 상자는 접힌 카드 탭(화면 끝 6pt) 안쪽으로, 문 화살표와 겹치지 않는 높이에
 struct ClusterLayout {
     let land: Bool
     let W: CGFloat, H: CGFloat
@@ -12,38 +16,48 @@ struct ClusterLayout {
     let leftClosed: CGRect
     private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
     let rightClosed: CGRect, rightOpen: CGRect
+    private var bottomInset: CGFloat = 0
+
+    static let peek: CGFloat = 6        // 접힌 카드가 화면 가장자리에 보이는 폭
+    static let edge: CGFloat = 14       // 화면 끝에서 내용까지 최소 여백
+    static let pillH: CGFloat = 44      // 프렁크·트렁크 버튼 높이 (차 위·아래 끝에 반쯤 걸침)
+    static let iconRow: CGFloat = 44    // 블루투스·설정 아이콘 줄
 
     init(W: CGFloat, H: CGFloat, ins: EdgeInsets) {
         self.W = W; self.H = H
         land = W > H
-        let peek: CGFloat = 6     // 접힌 카드가 화면 가장자리에 보이는 폭
+        let peek = Self.peek
         if !land {
-            let band = ins.top + 34                      // 위쪽 띠(카드·아이콘) 가운데
-            let top = ins.top + 92                       // 차 위쪽
-            var size = W - 28
-            let gapB: CGFloat = 36
-            var bh = H - ins.bottom - size - gapB - top
+            let top = ins.top, bottom = H - ins.bottom
+            var size = min(W - 28, 420)                  // 자켓
+            let gap: CGFloat = 22                        // 아이콘 줄↔차, 차↔자켓, 자켓↔아래 끝
+            var bh = bottom - top - Self.iconRow - Self.pillH - size - gap * 3
             if bh < 230 { size -= 230 - bh; bh = 230 }   // 작은 화면: 자켓을 줄여 차 높이 확보
-            let side = (W * 0.22).rounded()
-            body = CGRect(x: side, y: top, width: W - side * 2, height: bh)
-            album = CGRect(x: (W - size) / 2, y: body.maxY + gapB, width: size, height: size)
-            gear = CGPoint(x: W - 34, y: band)
-            bt = CGPoint(x: W - 76, y: band)
+            let side = (W * 0.23).rounded()
+            let bodyTop = top + Self.iconRow + gap + Self.pillH / 2
+            body = CGRect(x: side, y: bodyTop, width: W - side * 2, height: bh)
+            album = CGRect(x: (W - size) / 2, y: body.maxY + Self.pillH / 2 + gap, width: size, height: size)
+            let iconY = top + Self.iconRow / 2
+            gear = CGPoint(x: W - 34, y: iconY)
+            bt = CGPoint(x: W - 76, y: iconY)
             // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
-            let cardTop = ins.top + 8
+            let cardTop = top + 8
             leftClosed = CGRect(x: peek - 112, y: cardTop, width: 112, height: 140)
             leftX = 12; leftTop = cardTop
             rightClosed = CGRect(x: W - peek, y: cardTop, width: 112, height: 140)
-            rightOpen = CGRect(x: W - 12 - 330, y: ins.top + 4, width: 330, height: min(370, H - ins.top - ins.bottom - 8))
+            rightOpen = CGRect(x: W - 12 - 330, y: top + 4, width: 330, height: min(370, H - ins.top - ins.bottom - 8))
         } else {
-            let top = ins.top + 26
-            let bh = H - ins.bottom - top - 14
-            let a = bh - 60
-            let bw = a + 230
-            body = CGRect(x: (W - bw) / 2, y: top, width: bw, height: bh)
-            album = CGRect(x: (W - a) / 2, y: top + 30, width: a, height: a)
-            gear = CGPoint(x: W - ins.trailing - 20, y: 26)
-            bt = CGPoint(x: W - ins.trailing - 62, y: 26)
+            let m: CGFloat = 14                          // 위·아래 같은 여백 (버튼 끝 기준)
+            let bh = H - 2 * m - Self.pillH
+            // 좌우: 공기압 칸(바퀴 11 + 6 + 상자 104)이 안전 영역 안(끝에서 8 이상, 화면 끝 14 이상)에 들어오게 차 폭을 맞춤
+            let sideIn = max(ins.leading, ins.trailing, Self.edge - 8) + 8
+            let bwMax = W - 2 * (sideIn + 17 + 104)
+            let a = min(bh - 60, bwMax - 120)            // 자켓: 차 안에 문 자리(좌우 60) 남김
+            let bw = min(a + 230, bwMax)
+            body = CGRect(x: (W - bw) / 2, y: m + Self.pillH / 2, width: bw, height: bh)
+            album = CGRect(x: (W - a) / 2, y: body.minY + 30, width: a, height: a)
+            gear = CGPoint(x: W - ins.trailing - 24, y: 22)
+            bt = CGPoint(x: W - ins.trailing - 66, y: 22)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
             leftX = ins.leading + 8; leftTop = nil                                       // 다이내믹 아일랜드 오른쪽
@@ -54,18 +68,27 @@ struct ClusterLayout {
         }
     }
 
-    private var bottomInset: CGFloat = 0
     /// 열린 과속 카드 자리 (높이는 내용에 맞춤)
     func leftOpen(height h: CGFloat) -> CGRect {
         CGRect(x: leftX, y: leftTop ?? ((H - bottomInset - h) / 2 + 4), width: CameraCard.width, height: h)
     }
 
+    // 바퀴·공기압: 앞(0.17)·뒤(0.83) 높이 중심
+    var wheelCY: [CGFloat] { [body.minY + body.height * 0.17, body.minY + body.height * 0.83] }
     var wheelH: CGFloat { (body.height * 0.15).rounded() }
-    var wheelY: [CGFloat] { [body.minY + body.height * 0.14, body.minY + body.height * 0.86 - wheelH] }
-    var doorH: CGFloat { body.height * 0.18 }
+    var wheelY: [CGFloat] { wheelCY.map { $0 - wheelH / 2 } }
+    /// 공기압 상자 크기 (세로: 차 옆 좁은 칸, 가로: 넓은 칸)
+    var tireSize: CGSize { land ? CGSize(width: 104, height: 82) : CGSize(width: 58, height: 60) }
+    /// 공기압 상자 가운데: 바퀴 바깥쪽 (0 앞왼 1 앞오 2 뒤왼 3 뒤오)
+    func tireCenter(_ i: Int) -> CGPoint {
+        let left = i % 2 == 0
+        let off: CGFloat = 17 + tireSize.width / 2      // 바퀴(몸통 밖 11pt) + 6pt 띄움
+        return CGPoint(x: left ? body.minX - off : body.maxX + off, y: wheelCY[i / 2])
+    }
+    var doorH: CGFloat { body.height * 0.17 }
     /// 문 위쪽 끝(경첩) 위치: 0 운전석 1 조수석 2 뒤 왼쪽 3 뒤 오른쪽
     func doorTop(_ i: Int) -> CGPoint {
-        let y0 = body.minY + body.height * 0.315
+        let y0 = body.minY + body.height * 0.32
         let y = (i < 2) ? y0 : y0 + doorH + 8
         let x = (i % 2 == 0) ? body.minX : body.maxX
         return CGPoint(x: x, y: y)
@@ -344,7 +367,7 @@ struct CarView: View {
                 let left = i % 2 == 0
                 GlassSurface(shape: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .frame(width: 16, height: L.wheelH)
-                    .position(x: left ? b.minX - 3 : b.maxX + 3, y: L.wheelY[i / 2] + L.wheelH / 2)
+                    .position(x: left ? b.minX - 3 : b.maxX + 3, y: L.wheelCY[i / 2])
             }
             // 몸통: 유리
             GlassSurface(shape: shape, strong: true)
@@ -360,14 +383,11 @@ struct CarView: View {
             }
 
             // 공기압: 바퀴 옆 유리 알약 (크게)
-            let tw: CGFloat = L.land ? 104 : 72
-            let th: CGFloat = L.land ? 86 : 66
             ForEach(0..<4, id: \.self) { i in
-                let left = i % 2 == 0
                 TireLabel(psi: store.psi[i], tint: store.tireTint(i), big: L.land)
-                    .frame(width: tw, height: th)
-                    .background(GlassSurface(shape: RoundedRectangle(cornerRadius: 20, style: .continuous)))
-                    .position(x: left ? b.minX - 14 - tw / 2 : b.maxX + 14 + tw / 2, y: L.wheelY[i / 2] + L.wheelH / 2)
+                    .frame(width: L.tireSize.width, height: L.tireSize.height)
+                    .background(GlassSurface(shape: RoundedRectangle(cornerRadius: L.land ? 20 : 16, style: .continuous)))
+                    .position(L.tireCenter(i))
             }
 
             // 문 4개
@@ -376,7 +396,7 @@ struct CarView: View {
             }
 
             // 프렁크(앞) · 트렁크(뒤)
-            FrunkTrunk(L: L, frunkY: b.minY + 1, trunkY: b.maxY - 1, width: L.pillW)
+            FrunkTrunk(L: L, frunkY: b.minY, trunkY: b.maxY, width: L.pillW)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -528,7 +548,8 @@ struct TireLabel: View {
     var body: some View {
         VStack(spacing: -2) {
             Text(psi.map { String($0) } ?? "--")
-                .font(.system(size: big ? 46 : 34, weight: .bold, design: .rounded))
+                .font(.system(size: big ? 46 : 32, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.7).lineLimit(1)
                 .monospacedDigit()
                 .foregroundStyle(tint)
             Text("psi").font(.system(size: big ? 14 : 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.6))
