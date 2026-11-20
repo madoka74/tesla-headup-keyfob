@@ -58,9 +58,11 @@ public struct GuideOutput: Equatable {
 public final class SpeedGuide {
     // 조정값
     static let maxAngle = 30.0
-    static let maxLeft = 15.0, maxRight = 40.0
+    // 공공데이터 카메라 좌표는 주소 기준으로 찍힌 것이 많아 도로 반대편·길가 건물 쪽으로 수십 m 어긋나 있음
+    // → 놓치지 않는 쪽으로 넓게 받음 (반대 방향 카메라가 가끔 잠깐 뜨는 건 감수)
+    static let maxLeft = 40.0, maxRight = 60.0
     static let behind = -15.0
-    static let goodAccuracy = 50.0
+    static let goodAccuracy = 75.0      // 도심에서 30~65m 정확도가 흔함 — 이보다 나쁠 때만 위치 대신 추정
     static let minSearchSpeed = 8.0     // km/h 이하에서는 진행 방향을 믿지 않음
 
     private let source: GuideCameraSource
@@ -132,11 +134,11 @@ public final class SpeedGuide {
             if let a = lat, let b = lon, let c = course {
                 let g = Self.geo(a, b, c, tg.lat, tg.lon)
                 targetDist = g.along
-                let off = g.along > 30 && (g.angle > Self.maxAngle + 15 || g.lateral < -Self.maxLeft - 10 || g.lateral > Self.maxRight + 15)
+                let off = g.along > 40 && (g.angle > 60 || g.lateral < -Self.maxLeft - 30 || g.lateral > Self.maxRight + 30)
                 misses = (fix && off) ? misses + 1 : 0
                 if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
                 let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
-                if trackLat.n >= 4 && (meanLat < -Self.maxLeft - 2 || meanLat > Self.maxRight + 4) { misses = 2 }
+                if trackLat.n >= 6 && (meanLat < -Self.maxLeft - 10 || meanLat > Self.maxRight + 10) { misses = 2 }
                 if g.along < Self.behind { pass(tg, t: t, speed: v) }
                 else if g.dist > tg.lead + 250 { log?("놓음: 멀어짐"); target = nil }        // 다른 길로 감
                 else if misses >= 2 { log?("놓음: 방향 벗어남 lat=\(Int(g.lateral)) ang=\(Int(g.angle))"); target = nil; misses = 0 }
@@ -186,13 +188,13 @@ public final class SpeedGuide {
             votes = next
             // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
             let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
-            // 옆 거리 평균이 범위 안이되, 왼쪽 경계는 오차(위치 정확도 + 먼 거리일수록 커지는 방향 오차)만큼 여유가 있어야 함
+            // 옆 거리는 여러 번 본 평균으로 판단
             let acc = fix ? min(accuracy ?? 10, 30) : 10
             let ready = ok.filter { x in
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
                 let m = v.lat / Double(v.n)
-                let sigma = (acc * acc + pow(x.1 * 0.03, 2)).squareRoot() / Double(v.n).squareRoot()
-                return m >= -Self.maxLeft + sigma && m <= Self.maxRight   // 왼쪽(반대 차로)만 여유를 둠 — 오른쪽 굽은 길 대비
+                _ = acc
+                return m >= -Self.maxLeft && m <= Self.maxRight
             }.sorted { $0.1 < $1.1 }
             if target == nil, var best = ready.first {
                 // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
