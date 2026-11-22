@@ -51,6 +51,8 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var vin = ""
     private var localName = ""
     private var wanted = false
+    private var known: CBPeripheral?      // 한 번 찾은 차 — 끊기면 다시 찾지 않고 바로 연결
+    private var _fastUntil = Date.distantPast   // 명령 직후 잠깐 상태를 더 자주 읽음
 
     override init() {
         super.init()
@@ -80,6 +82,24 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private func kick() {
         guard wanted, vin.count == 17, cm.state == .poweredOn, peripheral == nil else {
             if cm.state != .poweredOn && cm.state != .unknown && cm.state != .resetting { setState(.off) }
+            return
+        }
+        // 이미 아는 차면 찾기(스캔) 없이 바로 연결 요청 — 범위 안에 있으면 곧바로 붙음
+        if let k = known {
+            peripheral = k
+            k.delegate = self
+            setState(.connecting)
+            cm.connect(k, options: nil)
+            // 6초 안에 안 붙으면 찾기부터 다시
+            let p = k
+            q.asyncAfter(deadline: .now() + 6) {
+                if self.peripheral === p, self.toCar == nil, p.state != .connected {
+                    DriveLog.shared.log("블루투스: 바로 연결 6초 실패 → 다시 찾기")
+                    self.cm.cancelPeripheralConnection(p)
+                    self.peripheral = nil; self.known = nil
+                    self.kick()
+                }
+            }
             return
         }
         setState(.searching)
@@ -122,6 +142,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         guard !localName.isEmpty, name == localName, peripheral == nil else { return }
         central.stopScan()
         peripheral = p
+        known = p
         p.delegate = self
         setState(.connecting)
         central.connect(p, options: nil)
@@ -132,35 +153,40 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
-        retryLater()
+        retryLater("연결 실패: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "-"))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        retryLater()
+        retryLater("끊김: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "앱에서 끊음"))
     }
 
-    private func retryLater() {
+    /// 끊기면 바로 다시 (아는 차는 스캔 없이 연결 요청)
+    private func retryLater(_ why: String = "") {
+        DriveLog.shared.log("블루투스 " + why)
         teardown()
         guard wanted else { return }
-        setState(.searching)
-        q.asyncAfter(deadline: .now() + 2) { self.kick() }
+        setState(.connecting)
+        q.asyncAfter(deadline: .now() + 0.3) { self.kick() }
     }
 
+    /// 명령 직후: 상태를 12초 동안 더 자주 읽어 화면이 빨리 따라오게
+    func boostPolling() { lock.lock(); _fastUntil = Date().addingTimeInterval(12); _refresh = true; lock.unlock() }
+
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else { retryLater(); return }
+        guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else { retryLater("서비스 없음"); return }
         p.discoverCharacteristics([Self.toCarUUID, Self.fromCarUUID], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         guard let cs = s.characteristics,
               let tx = cs.first(where: { $0.uuid == Self.toCarUUID }),
-              let rx = cs.first(where: { $0.uuid == Self.fromCarUUID }) else { retryLater(); return }
+              let rx = cs.first(where: { $0.uuid == Self.fromCarUUID }) else { retryLater("특성 없음"); return }
         toCar = tx
         p.setNotifyValue(true, for: rx)
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
-        guard c.uuid == Self.fromCarUUID, c.isNotifying, error == nil else { retryLater(); return }
+        guard c.uuid == Self.fromCarUUID, c.isNotifying, error == nil else { retryLater("알림 켜기 실패"); return }
         let t = BLETransport()
         t.link = self
         transport = t
@@ -169,7 +195,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         pollQ.async {
             var err: NSError?
             guard let c = TeslableNewClient(v, KeyStore.privateScalar(), t, &err) else {
-                self.q.async { self.retryLater() }
+                self.q.async { self.retryLater("세션 만들기 실패") }
                 return
             }
             self.lock.lock()
@@ -232,9 +258,9 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         var tCabin = Date.distantPast
         while isCurrent(g) {
             let now = Date()
-            lock.lock(); let refresh = _refresh; _refresh = false; lock.unlock()
-            if refresh { tMedia = .distantPast; tCabin = now.addingTimeInterval(-3) }   // 명령 뒤: 음악 바로, 실내는 1초 뒤
-            if refresh || now.timeIntervalSince(tBody) >= 1.5 {
+            lock.lock(); let refresh = _refresh; _refresh = false; let fast = now < _fastUntil; lock.unlock()
+            if refresh { tMedia = .distantPast; tCabin = .distantPast }
+            if refresh || now.timeIntervalSince(tBody) >= (fast ? 0.5 : 1.5) {
                 tBody = now
                 if let j = Self.json(c.bodyStatus()), j["err"] == nil {
                     asleep = (j["asleep"] as? Bool) ?? false
@@ -255,6 +281,10 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                         let sh = (j["shift"] as? String) ?? ""
                         DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
                     } else { infoFails += 1 }
+                    // 차 위치: 차가 GPS·바퀴·관성으로 보정한 값 (휴대폰 GPS보다 도심에서 정확) — 과속 안내에 우선 사용
+                    if let j = Self.json(c.location()), j["err"] == nil {
+                        DispatchQueue.main.async { self.store?.applyCarLocation(j) }
+                    }
                 }
                 if now.timeIntervalSince(tMedia) >= 3 {
                     tMedia = now
@@ -262,7 +292,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                         DispatchQueue.main.async { self.store?.applyMedia(j) }
                     }
                 }
-                if now.timeIntervalSince(tCabin) >= 4 {   // 실내 온도·창문·캠핑 모드
+                if now.timeIntervalSince(tCabin) >= (fast ? 1 : 4) {   // 실내 온도·창문·공조 등 (명령 직후엔 1초마다)
                     tCabin = now
                     if let j = Self.json(c.cabin()), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyCabin(j) }
@@ -289,7 +319,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     /// 명령: 연결·세션이 준비될 때까지 최대 12초 기다렸다 보냄. 실패하면 0.8초 뒤 한 번 더. 그래도 안 되면 실패 알림.
     /// (예전엔 준비 전에 누르면 아무 말 없이 버려져 '될 때도 있고 안 될 때도 있는' 원인이 됐음)
-    private func command(_ name: String, _ body: @escaping (TeslableClient) throws -> Void) {
+    private func command(_ name: String, done: ((Bool) -> Void)? = nil, _ body: @escaping (TeslableClient) throws -> Void) {
         cmdQ.async {
             let deadline = Date().addingTimeInterval(12)
             var c: TeslableClient?
@@ -299,7 +329,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 Thread.sleep(forTimeInterval: 0.2)
             }
             guard let c else {
-                DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨") }
+                DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨"); done?(false) }
                 return
             }
             var err: Error?
@@ -310,9 +340,9 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                     Thread.sleep(forTimeInterval: 0.8)
                 }
             }
-            if let err { DispatchQueue.main.async { self.store?.commandFailed("\(name): \(err.localizedDescription)") } }
-            else { DriveLog.shared.log("명령 \(name) 보냄") }
-            self.lock.lock(); self._refresh = true; self.lock.unlock()
+            if let err { DispatchQueue.main.async { self.store?.commandFailed("\(name): \(err.localizedDescription)"); done?(false) } }
+            else { DriveLog.shared.log("명령 \(name) 보냄"); DispatchQueue.main.async { done?(true) } }
+            self.boostPolling()
         }
     }
 
@@ -320,17 +350,17 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func openDoor(_ i: Int) { command("문\(i)") { try $0.openDoor(i) } }
     func openFrunk() { command("프렁크") { try $0.openFrunk() } }
     func toggleTrunk() { command("트렁크") { try $0.toggleTrunk() } }
-    func toggleMedia() { command("음악") { try $0.toggleMedia() } }
-    func ventWindows() { command("창문 환기") { try $0.ventWindows() } }
-    func closeWindows() { command("창문 닫기") { try $0.closeWindows() } }
-    func setKeeper(_ m: Int) { command("공조 유지 모드") { try $0.setKeeper(m) } }
-    func setLocked(_ l: Bool) { command(l ? "잠금" : "잠금 해제") { try $0.setLocked(l) } }
-    func setChargePort(_ o: Bool) { command("충전 포트") { try $0.setChargePort(o) } }
-    func setClimate(_ on: Bool) { command("공조") { try $0.setClimate(on) } }
-    func setBioweapon(_ on: Bool) { command("생화학 방어") { try $0.setBioweapon(on) } }
-    func setSentry(_ on: Bool) { command("센트리") { try $0.setSentry(on) } }
-    func mediaNext() { command("다음 곡") { try $0.mediaNext() } }
-    func mediaPrev() { command("이전 곡") { try $0.mediaPrev() } }
+    func toggleMedia(done: ((Bool) -> Void)? = nil) { command("음악", done: done) { try $0.toggleMedia() } }
+    func ventWindows(done: ((Bool) -> Void)? = nil) { command("창문 환기", done: done) { try $0.ventWindows() } }
+    func closeWindows(done: ((Bool) -> Void)? = nil) { command("창문 닫기", done: done) { try $0.closeWindows() } }
+    func setKeeper(_ m: Int, done: ((Bool) -> Void)? = nil) { command("공조 유지 모드", done: done) { try $0.setKeeper(m) } }
+    func setLocked(_ l: Bool, done: ((Bool) -> Void)? = nil) { command(l ? "잠금" : "잠금 해제", done: done) { try $0.setLocked(l) } }
+    func setChargePort(_ o: Bool, done: ((Bool) -> Void)? = nil) { command("충전 포트", done: done) { try $0.setChargePort(o) } }
+    func setClimate(_ on: Bool, done: ((Bool) -> Void)? = nil) { command("공조", done: done) { try $0.setClimate(on) } }
+    func setBioweapon(_ on: Bool, done: ((Bool) -> Void)? = nil) { command("생화학 방어", done: done) { try $0.setBioweapon(on) } }
+    func setSentry(_ on: Bool, done: ((Bool) -> Void)? = nil) { command("센트리", done: done) { try $0.setSentry(on) } }
+    func mediaNext(done: ((Bool) -> Void)? = nil) { command("다음 곡", done: done) { try $0.mediaNext() } }
+    func mediaPrev(done: ((Bool) -> Void)? = nil) { command("이전 곡", done: done) { try $0.mediaPrev() } }
 
     func requestKey(done: @escaping (Bool) -> Void) {
         cmdQ.async {

@@ -212,6 +212,10 @@ struct MainView: View {
                 }
 
                 if store.speeding { SpeedingGlow().allowsHitTesting(false) }
+                if let n = store.missedToast {
+                    MissedToast(n: n).position(x: W / 2, y: H / 2).allowsHitTesting(false)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                }
             }
             .frame(width: W, height: H)
             .offset(x: -ins.leading, y: -ins.top)
@@ -220,6 +224,7 @@ struct MainView: View {
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
             .animation(.easeInOut(duration: 0.35), value: store.theme)
             .animation(.easeInOut(duration: 0.4), value: store.mediaPlaying)
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: store.missedToast)
             // 좌우로 밀면 테마가 돌아가며 바뀜 (글래스 → 링 → 네온 → 글래스…, 끝 없음). 설정이 열려 있을 땐 안 함
             .simultaneousGesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
@@ -641,28 +646,35 @@ struct LinkIcon: View {
 /// 시험용: 과속 카메라를 지났는데 알림이 없었으면 누름 → 그 순간 판단 자료를 주행 기록에 남김 (누른 횟수 표시)
 struct MissedButton: View {
     @EnvironmentObject var store: CarStore
-    @State private var pop = false
     var body: some View {
-        Button {
-            store.markMissed()
-            pop = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { pop = false }
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "flag.fill").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.2))
-                    .frame(width: 44, height: 44)
+        Button { store.markMissed() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "flag.fill").font(.system(size: 17, weight: .semibold))
                 if store.missedCount > 0 {
-                    Text("\(store.missedCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.black)
-                        .padding(.horizontal, 4).background(Capsule().fill(Color(red: 1.0, green: 0.72, blue: 0.2)))
-                        .offset(x: -2, y: 4)
+                    Text("\(store.missedCount)").font(.system(size: 15, weight: .heavy, design: .rounded)).monospacedDigit()
                 }
             }
-            .scaleEffect(pop ? 1.25 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.5), value: pop)
+            .foregroundStyle(Palette.amber)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())          // 깃발 그림만이 아니라 44pt 칸 전체가 눌리게 (예전엔 그림만 눌려 대부분 빗나감)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("과속 카메라 놓침 표시")
+        .accessibilityLabel("과속 카메라 놓침 표시, \(store.missedCount)번")
+    }
+}
+
+/// 놓침 표시를 누르면 화면 가운데 위에 잠깐 크게 뜸 — 운전 중 눌렸는지 바로 알 수 있게
+struct MissedToast: View {
+    let n: Int
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "flag.fill").font(.system(size: 26, weight: .bold))
+            Text("놓침 기록 \(n)").font(.system(size: 26, weight: .heavy, design: .rounded))
+        }
+        .foregroundStyle(.black)
+        .padding(.horizontal, 22).padding(.vertical, 14)
+        .background(Capsule().fill(Palette.amber))
+        .shadow(color: .black.opacity(0.5), radius: 16)
     }
 }
 

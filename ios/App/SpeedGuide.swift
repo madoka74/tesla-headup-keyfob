@@ -60,10 +60,12 @@ public final class SpeedGuide {
     static let maxAngle = 30.0
     // 공공데이터 카메라 좌표는 주소 기준으로 찍힌 것이 많아 도로 반대편·길가 건물 쪽으로 수십 m 어긋나 있음
     // → 놓치지 않는 쪽으로 넓게 받음 (반대 방향 카메라가 가끔 잠깐 뜨는 건 감수)
-    static let maxLeft = 45.0, maxRight = 60.0
+    // 실제 주행 기록(2026-11-23 강남)에서 지나간 카메라 10곳은 모두 경로에서 35m 안, 옆길 스쿨존 카메라는 64m 오른쪽 → 그 사이로
+    static let maxLeft = 30.0, maxRight = 45.0
     static let behind = -15.0
     static let goodAccuracy = 75.0      // 도심에서 30~65m 정확도가 흔함 — 이보다 나쁠 때만 위치 대신 추정
-    static let minSearchSpeed = 8.0     // km/h 이하에서는 진행 방향을 믿지 않음
+    static let minSearchSpeed = 12.0    // km/h 이하(주차장·골목 서행)에서는 새 카메라를 잡지 않음 — 방향이 흔들림
+    static let searchAccuracy = 30.0    // 위치 정확도가 이보다 나쁘면 새 카메라를 잡지 않음
 
     private let source: GuideCameraSource
 
@@ -72,6 +74,7 @@ public final class SpeedGuide {
     private var course: Double?
     private var lastT: Double?
     private var lastFixT = -1e9
+    private var lastGoodFixT = -1e9      // 정확도 30m 이하 위치를 마지막으로 받은 때
 
     // 다가가는 카메라
     private var target: GuideCamera?
@@ -114,7 +117,7 @@ public final class SpeedGuide {
     }
 
     public func reset() {
-        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
+        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; lastGoodFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
         votes = [:]; misses = 0; trackLat = (0, 0)
     }
 
@@ -130,6 +133,7 @@ public final class SpeedGuide {
         var fix = false
         if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
             lat = a; lon = b; fix = true; lastFixT = t
+            if acc <= Self.searchAccuracy { lastGoodFixT = t }
             if let c = fixCourse, v >= Self.minSearchSpeed {
                 // 방향은 흔들림이 커서(멀리 있는 카메라의 옆 거리 오차가 커짐) 부드럽게 따라감
                 if let old = course, v > 15 {
@@ -150,7 +154,8 @@ public final class SpeedGuide {
             if let a = lat, let b = lon, let c = course {
                 let g = Self.geo(a, b, c, tg.lat, tg.lon)
                 targetDist = g.along
-                let off = g.along > 40 && (g.angle > 60 || g.lateral < -Self.maxLeft - 30 || g.lateral > Self.maxRight + 30)
+                // 카메라와 다른 쪽으로 가고 있으면(각도 60° 넘음, 옆으로 크게 벗어남) 놓음 — 주차장에서 돌거나 다른 길로 빠질 때
+                let off = g.along > 10 && v >= 5 && (g.angle > 60 || g.lateral < -Self.maxLeft - 25 || g.lateral > Self.maxRight + 25)
                 misses = (fix && off) ? misses + 1 : 0
                 if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
                 let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
@@ -186,7 +191,8 @@ public final class SpeedGuide {
 
         // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 3번(정확도 나쁘면 4번) 연속 조건을 만족해야 잡음
         // 잡은 카메라가 있어도 다음 카메라는 미리 세어 둠 (연속 카메라에서 바로 이어지게)
-        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed || !fix {
+        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed,
+           fix ? (accuracy ?? 99) <= Self.searchAccuracy : t - lastGoodFixT < 8 {   // 위치 없이 추정 중엔 좋은 위치를 8초 안에 받았을 때만 (주차장·지하에서 엉뚱하게 잡지 않게)
             recent.removeAll { t - $0.t > 120 }
             var ok: [(GuideCamera, Double, Double)] = []
             for cam in source.cameras(lat: a, lon: b, radius: 620) {

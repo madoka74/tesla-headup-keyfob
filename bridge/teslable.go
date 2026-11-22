@@ -543,6 +543,52 @@ func (cl *Client) MediaPrev() error {
 	return cl.v.MediaPreviousTrack(ctx)
 }
 
+type locJSON struct {
+	Lat     float64  `json:"lat"`
+	Lon     float64  `json:"lon"`
+	Heading *float64 `json:"heading"`
+	Acc     *float64 `json:"acc"`  // 원래 GPS 정확도(m)
+	Est     bool     `json:"est"`  // 차가 바퀴·관성으로 보정한 위치
+	AsOf    int64    `json:"asOf"` // GPS 시각(유닉스 초)
+}
+
+// Location은 차의 위치(차가 GPS·바퀴 회전·관성으로 보정한 값)와 방향을 JSON으로 돌려줍니다(인포테인먼트 필요).
+func (cl *Client) Location() string {
+	ctx, cancel := ctxSec(4)
+	defer cancel()
+	d, err := cl.v.GetState(ctx, vehicle.StateCategoryLocation)
+	if err != nil {
+		return errJSON(err)
+	}
+	ls := d.GetLocationState()
+	if ls == nil {
+		return errJSON(errors.New("위치 없음"))
+	}
+	var j locJSON
+	la, ok1 := ls.GetOptionalLatitude().(*carserver.LocationState_Latitude)
+	lo, ok2 := ls.GetOptionalLongitude().(*carserver.LocationState_Longitude)
+	if !ok1 || !ok2 || (la.Latitude == 0 && lo.Longitude == 0) {
+		return errJSON(errors.New("위치 없음"))
+	}
+	j.Lat, j.Lon = float64(la.Latitude), float64(lo.Longitude)
+	if h, ok := ls.GetOptionalHeading().(*carserver.LocationState_Heading); ok {
+		v := float64(h.Heading)
+		j.Heading = &v
+	}
+	if a, ok := ls.GetOptionalGeoAccuracy().(*carserver.LocationState_GeoAccuracy); ok {
+		v := float64(a.GeoAccuracy)
+		j.Acc = &v
+	}
+	if e, ok := ls.GetOptionalEstimatedGpsValid().(*carserver.LocationState_EstimatedGpsValid); ok {
+		j.Est = e.EstimatedGpsValid
+	}
+	if t, ok := ls.GetOptionalGpsAsOf().(*carserver.LocationState_GpsAsOf); ok {
+		j.AsOf = int64(t.GpsAsOf)
+	}
+	out, _ := json.Marshal(j)
+	return string(out)
+}
+
 func errJSON(err error) string {
 	out, _ := json.Marshal(map[string]string{"err": err.Error()})
 	return string(out)

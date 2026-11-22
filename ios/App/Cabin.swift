@@ -68,6 +68,13 @@ enum CabinAction: String, CaseIterable, Identifiable, Hashable {
 extension CarStore {
     /// 지금 '켜짐/열림'인지 (모르면 nil). 잠금은 '풀림'이 켜짐(파랑).
     func isActive(_ a: CabinAction) -> Bool? {
+        // 명령이 차에 들어간 직후엔 기대 상태를 먼저 보여 줌 (차 값이 따라오면 그 값으로, 15초 안에 안 따라오면 원래대로)
+        if let o = cabinOverride[a], o.until > Date() { return o.on }
+        return realActive(a)
+    }
+
+    /// 차가 알려 준 실제 상태
+    func realActive(_ a: CabinAction) -> Bool? {
         switch a {
         case .none, .prevTrack, .nextTrack: return false
         case .lock: return locked.map { !$0 }
@@ -99,37 +106,48 @@ extension CarStore {
         guard st == .enabled || st == .open else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let turnOn = st == .enabled                 // 꺼짐→켜기, 켜짐→끄기
+        let token = UUID()
+        cabinToken[a] = token
         pendingCabin.insert(a)
+        cabinOverride[a] = nil
         if !a.momentary { cabinTarget[a] = turnOn }
         DriveLog.shared.log("명령 \(a.title) → " + (a.momentary ? "누름" : (turnOn ? "켜기" : "끄기")))
+        // 차가 명령을 받으면 바로 새 상태로 표시 (순정 앱처럼), 실패하면 원래대로
+        let done: (Bool) -> Void = { [weak self] ok in
+            guard let self, self.cabinToken[a] == token else { return }
+            self.pendingCabin.remove(a)
+            if ok, !a.momentary {
+                self.cabinOverride[a] = (turnOn, Date().addingTimeInterval(15))
+                self.settleCabin()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15.2) { [weak self] in
+                    guard let self, self.cabinToken[a] == token, self.cabinOverride[a] != nil else { return }
+                    self.cabinOverride[a] = nil; self.cabinTarget[a] = nil
+                    DriveLog.shared.log("명령 \(a.title): 15초 안에 차 상태가 안 바뀜 → 실제 상태로 표시")
+                    self.objectWillChange.send()
+                }
+            } else { self.cabinTarget[a] = nil }
+        }
         switch a {
         case .none: break
-        case .lock: tesla.setLocked(!turnOn)        // 켜짐 = 풀림
-        case .chargePort: tesla.setChargePort(turnOn)
-        case .climate: tesla.setClimate(turnOn)
-        case .bioweapon: tesla.setBioweapon(turnOn)
-        case .camp: tesla.setKeeper(turnOn ? 2 : 0)
-        case .dog: tesla.setKeeper(turnOn ? 1 : 0)
-        case .windows: if turnOn { tesla.ventWindows() } else { tesla.closeWindows() }
-        case .sentry: tesla.setSentry(turnOn)
-        case .playPause: tesla.toggleMedia()
-        case .prevTrack: tesla.mediaPrev()
-        case .nextTrack: tesla.mediaNext()
-        }
-        // 차 값이 바뀌면 바로 풀림, 안 바뀌면 이 시간 뒤 원래대로 (명령은 연결 대기 12초 포함)
-        let wait: Double = a.momentary ? 1.5 : 18
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self, self.pendingCabin.contains(a) else { return }
-            self.pendingCabin.remove(a); self.cabinTarget[a] = nil
-            if !a.momentary { DriveLog.shared.log("명령 \(a.title): \(Int(wait))초 안에 상태 안 바뀜") }
+        case .lock: tesla.setLocked(!turnOn, done: done)        // 켜짐 = 풀림
+        case .chargePort: tesla.setChargePort(turnOn, done: done)
+        case .climate: tesla.setClimate(turnOn, done: done)
+        case .bioweapon: tesla.setBioweapon(turnOn, done: done)
+        case .camp: tesla.setKeeper(turnOn ? 2 : 0, done: done)
+        case .dog: tesla.setKeeper(turnOn ? 1 : 0, done: done)
+        case .windows: if turnOn { tesla.ventWindows(done: done) } else { tesla.closeWindows(done: done) }
+        case .sentry: tesla.setSentry(turnOn, done: done)
+        case .playPause: tesla.toggleMedia(done: done)
+        case .prevTrack: tesla.mediaPrev(done: done)
+        case .nextTrack: tesla.mediaNext(done: done)
         }
     }
 
-    /// 새 차 값이 오면 기다리던 명령이 끝났는지 확인
+    /// 새 차 값이 오면: 기대 상태와 같아졌으면 미리 보여 주던 값을 치움
     func settleCabin() {
-        for a in pendingCabin where !a.momentary {
-            if let t = cabinTarget[a], isActive(a) == t {
-                pendingCabin.remove(a); cabinTarget[a] = nil
+        for a in Array(cabinOverride.keys) {
+            if let o = cabinOverride[a], realActive(a) == o.on {
+                cabinOverride[a] = nil; cabinTarget[a] = nil
             }
         }
     }

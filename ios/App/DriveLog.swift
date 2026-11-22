@@ -31,19 +31,24 @@ final class DriveLog {
                 self.handle?.closeFile(); self.handle = nil
                 for f in Self.files() { try? FileManager.default.removeItem(at: f) }
                 UserDefaults.standard.set(version, forKey: key)
+                UserDefaults.standard.set(0, forKey: "missedCount")   // 놓침 표시 횟수도 새로
             }
             self.handle?.closeFile()
-            let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
-            let url = Self.folder.appendingPathComponent("drive-\(f.string(from: Date())).txt")
-            FileManager.default.createFile(atPath: url.path, contents: nil)
+            // 버전마다 파일 하나에 이어 씀 (앱을 열 때마다 새 파일을 만들지 않음)
+            let url = Self.folder.appendingPathComponent("drive-v\(version).txt")
+            if !FileManager.default.fileExists(atPath: url.path) {
+                FileManager.default.createFile(atPath: url.path, contents: nil)
+            }
+            self.handle?.closeFile()
             self.handle = try? FileHandle(forWritingTo: url)
+            self.handle?.seekToEndOfFile()
             self.current = url
-            for old in Self.files().dropFirst(15) { try? FileManager.default.removeItem(at: old) }
-            self.raw("# 헤드업 키 v\(version) 주행 기록 시작")
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; f.locale = Locale(identifier: "en_US_POSIX")
+            self.raw("\n======== 앱 열림 \(f.string(from: Date())) · v\(version) ========")
         }
     }
 
-    func end() { q.async { self.raw("# 끝"); self.handle?.closeFile(); self.handle = nil } }
+    func end() { q.async { self.raw("-------- 앱 닫힘 --------"); self.handle?.synchronizeFile(); self.handle?.closeFile(); self.handle = nil } }
 
     func log(_ s: String) { let t = Date(); q.async { self.raw(self.fmt.string(from: t) + " " + s) } }
 
