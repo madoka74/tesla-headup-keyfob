@@ -37,6 +37,9 @@ final class CarStore: ObservableObject {
     }
     @Published var pendingCabin: Set<CabinAction> = []
     var cabinTarget: [CabinAction: Bool] = [:]       // 보낸 명령이 끝났을 때 기대하는 '켜짐/열림' 값
+    @Published var cabinOverride: [CabinAction: (on: Bool, until: Date)] = [:]   // 명령 직후 먼저 보여 주는 상태
+    var cabinToken: [CabinAction: UUID] = [:]        // 마지막으로 누른 명령 (예전 명령의 시간 초과가 새 명령을 건드리지 않게)
+    private var disconnectedAt: Date?
     var mediaAt = Date.distantPast, cabinAt = Date.distantPast, bodyAt = Date.distantPast
     // 속도·카메라
     @Published var speedKmh: Double?          // 지금 속도 (차 값 우선, 없으면 GPS)
@@ -111,6 +114,7 @@ final class CarStore: ObservableObject {
 
     func linkChanged(_ s: LinkState) {
         if s != link { DriveLog.shared.log("연결 \(s)") }
+        if s == .connected { disconnectedAt = nil } else if link == .connected { disconnectedAt = Date() }
         link = s; refreshOperable()
     }
 
@@ -118,7 +122,9 @@ final class CarStore: ObservableObject {
     private func refreshOperable() {
         let (want, why) = canOperate
         var o = operable
+        let freshP = Date().timeIntervalSince(shiftAt) < 5 && shift == "P"
         if !want { o = false; enableSince = nil }
+        else if freshP { o = true }                  // 차가 P라고 알려 오면 바로 켬
         else if !operable {
             if enableSince == nil { enableSince = Date() }
             if Date().timeIntervalSince(enableSince!) >= 1.5 { o = true }
@@ -153,6 +159,8 @@ final class CarStore: ObservableObject {
     /// 차 값이 오래되면(차가 잠듦·연결 끊김) 모름으로 — 틀린 상태를 보여 주지 않게
     private func expireStale() {
         let now = Date()
+        // 블루투스가 잠깐 끊겼다 다시 붙는 동안(60초)은 마지막 값을 그대로 둠 — 자켓·버튼이 깜빡이지 않게
+        if link != .connected, let d = disconnectedAt, now.timeIntervalSince(d) < 60 { return }
         if now.timeIntervalSince(mediaAt) > 12, mediaPlaying { mediaPlaying = false }
         if now.timeIntervalSince(cabinAt) > 20 {
             if insideC != nil { insideC = nil }
@@ -213,6 +221,7 @@ final class CarStore: ObservableObject {
             if s != lastShift { DriveLog.shared.log("기어 \(s)") }
             lastShift = s; lastShiftAt = Date()
         }
+        refreshOperable()
         evaluateSpeed()
     }
 
@@ -314,12 +323,26 @@ final class CarStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in self?.pendingTrunk = false }
     }
 
-    /// 시험용: 카메라를 지났는데 알림이 없었을 때 누름
-    @Published var missedCount = 0
+    func applyCarLocation(_ j: [String: Any]) {
+        guard let la = j["lat"] as? Double, let lo = j["lon"] as? Double else { return }
+        cameras.carFix(lat: la, lon: lo, heading: j["heading"] as? Double, acc: j["acc"] as? Double, est: (j["est"] as? Bool) ?? false)
+    }
+
+    /// 시험용: 카메라를 지났는데 알림이 없었을 때 누름 (누른 횟수는 이 버전 동안 유지)
+    @Published var missedCount: Int = {
+        // 버전이 바뀌었으면 0부터 (기록도 이때 지워짐)
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        return UserDefaults.standard.string(forKey: "driveLogVersion") == v ? UserDefaults.standard.integer(forKey: "missedCount") : 0
+    }()
+    @Published var missedToast: Int?
     func markMissed() {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         missedCount += 1
-        cameras.markMissed()
+        UserDefaults.standard.set(missedCount, forKey: "missedCount")
+        cameras.markMissed(index: missedCount)
+        missedToast = missedCount
+        let n = missedCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in if self?.missedToast == n { self?.missedToast = nil } }
     }
 
     func requestKey(done: @escaping (Bool) -> Void) { tesla.requestKey(done: done) }

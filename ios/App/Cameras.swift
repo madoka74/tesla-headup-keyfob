@@ -66,6 +66,11 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     private var timer: Timer?
     private var fix: CLLocation?           // 아직 엔진에 안 넘긴 최신 위치
     private var lastLoc: CLLocation?        // 가장 최근 위치 (놓침 표시용)
+    // 차 위치 (블루투스로 1초마다): 차가 GPS·바퀴·관성으로 보정한 값이라 도심에서 휴대폰보다 정확 → 있으면 우선
+    private var car: (lat: Double, lon: Double, heading: Double?, acc: Double, at: Date)?
+    private var carUsedAt = Date.distantPast
+    private var lastLogLine = Date.distantPast
+    private var lastSource = ""
     private var trail: [(Double, Double, Double, Double)] = []   // 최근 위치 자취: 위도, 경도, 정확도, 방향
     private let t0 = Date()
 
@@ -119,8 +124,9 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     }
 
     /// 주행 중 '카메라를 지났는데 알림이 없었다' 표시 — 그 순간 판단에 필요한 것을 기록에 남김
-    func markMissed() {
-        var lines = ["★ 놓침 표시"]
+    func markMissed(index n: Int) {
+        var lines = ["★★★ 놓침 표시 \(n)번째"]
+        if let c = car { lines.append(String(format: "  차 위치 %.6f,%.6f 방향 %@ %.0f초 전", c.lat, c.lon, c.heading.map { String(Int($0)) } ?? "-", Date().timeIntervalSince(c.at))) }
         if let f = lastLoc {
             lines.append(String(format: "  위치 %.6f,%.6f ±%.0fm 방향 %.0f(±%.0f) GPS속도 %.0f %.0f초 전",
                                 f.coordinate.latitude, f.coordinate.longitude, f.horizontalAccuracy,
@@ -143,6 +149,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         }
         // 지난 90초 위치 자취
         lines.append("  지난 90초 위치: " + trail.map { String(format: "%.6f,%.6f/%.0f/%.0f", $0.0, $0.1, $0.2, $0.3) }.joined(separator: " "))
+        lines.append("★★★ 끝")
         for l in lines { DriveLog.shared.log(l) }
     }
 
@@ -155,19 +162,34 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 && loc.speed >= 0 { onGPS?(loc.speed * 3.6) }
     }
 
+    func carFix(lat: Double, lon: Double, heading: Double?, acc: Double?, est: Bool) {
+        // 보정된 위치면 정확도는 좋게(8m), 아니면 차가 준 GPS 정확도
+        car = (lat, lon, heading, est ? 8 : max(5, acc ?? 15), Date())
+    }
+
     private func step() {
         guard let guide else { return }
         var la: Double?, lo: Double?, acc: Double?, course: Double?
-        if let f = fix, f.horizontalAccuracy >= 0, -f.timestamp.timeIntervalSinceNow < 2 {
+        var source = "없음"
+        if let c = car, Date().timeIntervalSince(c.at) < 2.5, c.at > carUsedAt {
+            // 1순위: 차 위치 (새 값일 때만 — 같은 값을 두 번 쓰지 않음)
+            la = c.lat; lo = c.lon; acc = c.acc; course = c.heading
+            carUsedAt = c.at; source = "차"
+        } else if let f = fix, f.horizontalAccuracy >= 0, -f.timestamp.timeIntervalSinceNow < 2 {
+            // 2순위: 휴대폰 GPS (방향은 오차 25° 이하일 때만)
             la = f.coordinate.latitude; lo = f.coordinate.longitude; acc = f.horizontalAccuracy
-            course = f.course >= 0 ? f.course : nil
+            course = (f.course >= 0 && f.courseAccuracy >= 0 && f.courseAccuracy <= 25) ? f.course : nil
+            source = "폰"
         }
         fix = nil
         let v = speed()
         let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: v)
         onGuide?(out)
         // 기록: 위치·방향·속도·카드 + 반경 600m 카메라의 (앞 거리/옆 거리/각도)
-        var line = "위치 " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
+        let moving = (v ?? 0) > 1 || out.card != .none
+        if !moving && Date().timeIntervalSince(lastLogLine) < 15 && source == lastSource { return }
+        lastLogLine = Date(); lastSource = source
+        var line = "위치(\(source)) " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
             + " 방향 " + (course.map { String(format: "%.0f", $0) } ?? "-")
             + " 속도 " + (v.map { String(format: "%.0f", $0) } ?? "-")
             + " 카드 " + Self.describe(out.card) + (out.speeding ? " 과속" : "") + (out.deadReckoning ? " 추정" : "")

@@ -129,6 +129,8 @@ func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
     return out
 }
 
+func hms(_ t: Double) -> String { let i = Int(t); return String(format: "%02d:%02d:%02d", i / 3600 % 24, i / 60 % 60, i % 60) }
+
 // MARK: 검사 도우미
 func cardSpan(_ r: [Sample], _ pred: (GuideCard) -> Bool) -> (first: Sample, last: Sample)? {
     let xs = r.filter { pred($0.out.card) }
@@ -209,7 +211,7 @@ for cs in [1.5, 3.0] {   // 4 반대 차로 카메라 (왼쪽 22m) 20회
     check("04 멀리 떨어진 반대편 도로 카메라(왼쪽 60m) 20회, 방향 흔들림 \(cs)°", cs > 2 || hits <= 1,
           "잘못 뜬 횟수 \(hits)/20, 떴을 때 평균 \(secs / max(hits, 1))초 뒤 사라짐" + (cs > 2 ? " (참고용)" : ""))
 }
-for (lat, name) in [(-35.0, "왼쪽 35m"), (45.0, "오른쪽 45m")] {   // 4b 좌표가 길 건너·길가 건물 쪽으로 어긋난 카메라 (주소 기준 좌표)
+for (lat, name) in [(-22.0, "왼쪽 22m"), (35.0, "오른쪽 35m")] {   // 4b 좌표가 길 건너·길가 건물 쪽으로 어긋난 카메라 (주소 기준 좌표)
     let c = cam(straight.offset(1500, lat), limit: 60)
     var ok = 0, minD = 9999
     for seed in 1...20 {
@@ -217,6 +219,15 @@ for (lat, name) in [(-35.0, "왼쪽 35m"), (45.0, "오른쪽 45m")] {   // 4b �
         if let sp = cardSpan(r, isSpot) { ok += 1; minD = min(minD, Int(1500 - sp.first.s)) }
     }
     check("04b 좌표가 \(name) 어긋난 카메라 20회 (GPS σ8m)", ok == 20 && minD >= 220, "감지 \(ok)/20, 가장 늦게 뜬 거리 \(minD)m 전")
+}
+do {   // 4c 옆길 스쿨존 카메라 (실제 기록: 오른쪽 64m에 있던 30 카메라가 떠서 과속 깜빡임)
+    let c = cam(straight.offset(1500, 64), limit: 30)
+    var hits = 0
+    for seed in 1...20 {
+        let r = run(Drive(road: straight, speed: constant(50), startS: 1000, endS: 1700, seed: UInt64(seed)), ListSource([c]))
+        if cardSpan(r, isSpot) != nil { hits += 1 }
+    }
+    check("04c 옆길 카메라(오른쪽 64m) 20회", hits == 0, "잘못 뜬 횟수 \(hits)/20")
 }
 do {   // 5 옆 평행 도로(오른쪽 60m) 카메라
     let c = cam(straight.offset(1500, 100), limit: 50)
@@ -461,6 +472,54 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
     check("실제 자료: 짝지어진 구간 \(total)곳 직선 주행", total > 0 && Double(entered) / Double(total) > 0.97 && Double(exited) / Double(total) > 0.9,
           "구간 시작 \(entered)/\(total), 종점에서 끝 \(exited)/\(total), 남은 거리 정상 \(remOK)/\(total)")
     for f in failures { print("   · " + f) }
+
+    // ───────── 실제 주행 기록 다시 돌리기 (sim/replays/*.csv) ─────────
+    // 기록의 위치·방향·속도를 1초마다 엔진에 그대로 넣고, 카드가 바뀌는 순간과 경로 가까이 지나간 카메라마다 카드가 떴는지 봄
+    let rdir = "sim/replays"
+    for name in ((try? FileManager.default.contentsOfDirectory(atPath: rdir)) ?? []).sorted() where name.hasSuffix(".csv") {
+        let text = (try? String(contentsOfFile: rdir + "/" + name, encoding: .utf8)) ?? ""
+        let g = SpeedGuide(source: grid)
+        var lg: [String] = []
+        g.log = { lg.append($0) }
+        var lastCard = "-"
+        var fixes: [(t: Double, lat: Double, lon: Double, card: String)] = []
+        print("\n[다시 돌리기] \(name)")
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            let f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 6, let t = Double(f[0]) else { continue }
+            let la = Double(f[1]), lo = Double(f[2]), acc = Double(f[3]), c = Double(f[4]), v = Double(f[5])
+            lg.removeAll()
+            let o = g.update(t: t, lat: la, lon: lo, accuracy: acc, course: c, speed: v)
+            var card = "-"
+            switch o.card {
+            case .spot(let l, let m, _): card = "일반\(l)"; if card != lastCard { print(String(format: "  %@ 카드 %@ %.0fm 앞 (속도 %@)%@", hms(t), card, m, v.map { String(Int($0)) } ?? "-", o.speeding ? " 과속" : "")) }
+            case .section(let l, _, _): card = "구간\(l)"; if card != lastCard { print("  \(hms(t)) 카드 \(card)") }
+            case .none: if lastCard != "-" { print("  \(hms(t)) 카드 사라짐") }
+            }
+            for e in lg { print("      · " + e) }
+            lastCard = card
+            if let la, let lo { fixes.append((t, la, lo, card)) }
+        }
+        // 경로에서 35m 안으로 지나간 카메라 → 그 전 40초 안에 같은 제한속도 카드가 떴는지
+        var passed: [String: (d: Double, k: Int, cam: GuideCamera)] = [:]
+        for (k, p) in fixes.enumerated() {
+            for cam in grid.cameras(lat: p.lat, lon: p.lon, radius: 35) {
+                let key = SpeedGuide.key(cam)
+                let d = SpeedGuide.dist(p.lat, p.lon, cam.lat, cam.lon)
+                if passed[key] == nil || d < passed[key]!.d { passed[key] = (d, k, cam) }
+            }
+        }
+        var hit = 0
+        for (_, p) in passed.sorted(by: { $0.value.k < $1.value.k }) {
+            let k = p.k
+            let window = fixes[max(0, k - 40)...min(fixes.count - 1, k + 2)]
+            let ok = window.contains { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }
+            if ok { hit += 1 }
+            print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
+        }
+        check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count, "\(hit)/\(passed.count)")
+    }
+
 }
 
 print("\n결과: \(results.filter { $0.1 }.count)/\(results.count) 통과")
