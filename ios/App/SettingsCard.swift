@@ -101,26 +101,9 @@ struct SettingsCard: View {
                     HStack {
                         Text("버튼 \(i + 1)").font(.system(size: 14, weight: .medium))
                         Spacer()
-                        Menu {
-                            ForEach(CabinAction.allCases) { a in
-                                let usedElsewhere = a != .none && store.cabinSlots.enumerated().contains { $0.offset != i && $0.element == a }
-                                Button {
-                                    store.assign(a, to: i)
-                                } label: {
-                                    if store.cabinSlots[i] == a { Label(a.title, systemImage: "checkmark") }
-                                    else { Text(a.title) }
-                                }
-                                .disabled(usedElsewhere)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(store.cabinSlots[i].title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundStyle(store.cabinSlots[i] == .none ? Color.white.opacity(0.6) : Color.white)
-                            .padding(.horizontal, 10).frame(minHeight: 34)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(store.cabinSlots[i] == .none ? 0.06 : 0.12)))
-                        }
+                        // 메뉴는 할당 값만 받는 별도 뷰 — 속도·카메라 등 다른 값이 1초마다 바뀌어도 열린 메뉴가 다시 그려지지 않게
+                        SlotMenu(index: i, slots: store.cabinSlots) { a in store.assign(a, to: i) }
+                            .equatable()
                     }
                 }
             }
@@ -152,6 +135,37 @@ struct SettingsCard: View {
             Text(title).font(.system(size: 13)).foregroundStyle(.secondary)
             Spacer()
             value()
+        }
+    }
+}
+
+/// 버튼 할당 메뉴. 할당 값(slots)이 같으면 다시 그리지 않음 (EquatableView)
+/// 예전엔 설정 화면 전체가 차 상태(1초마다 바뀌는 속도 등)를 따라 다시 그려지면서 열린 메뉴가 새로 만들어져 스크롤이 맨 위로 돌아갔음
+struct SlotMenu: View, Equatable {
+    let index: Int
+    let slots: [CabinAction]
+    let pick: (CabinAction) -> Void
+
+    static func == (a: SlotMenu, b: SlotMenu) -> Bool { a.index == b.index && a.slots == b.slots }
+
+    var body: some View {
+        let cur = slots[index]
+        Menu {
+            ForEach(CabinAction.allCases) { a in
+                let usedElsewhere = a != .none && slots.enumerated().contains { $0.offset != index && $0.element == a }
+                Button { pick(a) } label: {
+                    if cur == a { Label(a.title, systemImage: "checkmark") } else { Text(a.title) }
+                }
+                .disabled(usedElsewhere)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(cur.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(cur == .none ? Color.white.opacity(0.6) : Color.white)
+            .padding(.horizontal, 10).frame(minHeight: 34)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(cur == .none ? 0.06 : 0.12)))
         }
     }
 }
