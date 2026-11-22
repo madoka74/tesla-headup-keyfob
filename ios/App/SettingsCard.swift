@@ -5,6 +5,7 @@ struct SettingsCard: View {
     @EnvironmentObject var store: CarStore
     @State private var vinInput = ""
     @State private var keyMsg = ""
+    @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
     @FocusState private var vinFocus: Bool
 
     private var version: String {
@@ -97,13 +98,56 @@ struct SettingsCard: View {
             // 차 안 버튼 1~3: 누르면 기능 목록, 다른 버튼에 이미 할당된 기능은 고를 수 없음
             VStack(alignment: .leading, spacing: 6) {
                 Text("버튼 설정").font(.system(size: 13)).foregroundStyle(.secondary)
+                // 시스템 메뉴(Menu)는 차 상태가 1초마다 바뀔 때 다시 만들어지며 스크롤이 맨 위로 돌아가서,
+                // 설정 카드 안에 목록을 직접 펼침 (설정 카드의 스크롤을 그대로 씀)
                 ForEach(0..<3, id: \.self) { i in
-                    HStack {
-                        Text("버튼 \(i + 1)").font(.system(size: 14, weight: .medium))
-                        Spacer()
-                        // 메뉴는 할당 값만 받는 별도 뷰 — 속도·카메라 등 다른 값이 1초마다 바뀌어도 열린 메뉴가 다시 그려지지 않게
-                        SlotMenu(index: i, slots: store.cabinSlots) { a in store.assign(a, to: i) }
-                            .equatable()
+                    let cur = store.cabinSlots[i]
+                    let open = openSlot == i
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("버튼 \(i + 1)").font(.system(size: 14, weight: .medium))
+                            Spacer()
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) { openSlot = open ? nil : i }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(cur.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                                        .rotationEffect(.degrees(open ? 180 : 0))
+                                }
+                                .foregroundStyle(cur == .none ? Color.white.opacity(0.6) : Color.white)
+                                .padding(.horizontal, 10).frame(minHeight: 34)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(open ? 0.18 : (cur == .none ? 0.06 : 0.12))))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if open {
+                            VStack(spacing: 0) {
+                                ForEach(CabinAction.allCases) { a in
+                                    let used = a != .none && store.cabinSlots.enumerated().contains { $0.offset != i && $0.element == a }
+                                    Button {
+                                        store.assign(a, to: i)
+                                        withAnimation(.easeInOut(duration: 0.2)) { openSlot = nil }
+                                    } label: {
+                                        HStack {
+                                            Text(a.title).font(.system(size: 14))
+                                            Spacer()
+                                            if a == cur { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.blue) }
+                                            else if used { Text("다른 버튼").font(.system(size: 11)) }
+                                        }
+                                        .foregroundStyle(used ? Color.white.opacity(0.3) : Color.white)
+                                        .padding(.horizontal, 12).frame(minHeight: 40)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(used)
+                                    if a != CabinAction.allCases.last { Divider().overlay(Color.white.opacity(0.06)) }
+                                }
+                            }
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                            .padding(.top, 6)
+                            .transition(.opacity)
+                        }
                     }
                 }
             }
@@ -135,37 +179,6 @@ struct SettingsCard: View {
             Text(title).font(.system(size: 13)).foregroundStyle(.secondary)
             Spacer()
             value()
-        }
-    }
-}
-
-/// 버튼 할당 메뉴. 할당 값(slots)이 같으면 다시 그리지 않음 (EquatableView)
-/// 예전엔 설정 화면 전체가 차 상태(1초마다 바뀌는 속도 등)를 따라 다시 그려지면서 열린 메뉴가 새로 만들어져 스크롤이 맨 위로 돌아갔음
-struct SlotMenu: View, Equatable {
-    let index: Int
-    let slots: [CabinAction]
-    let pick: (CabinAction) -> Void
-
-    static func == (a: SlotMenu, b: SlotMenu) -> Bool { a.index == b.index && a.slots == b.slots }
-
-    var body: some View {
-        let cur = slots[index]
-        Menu {
-            ForEach(CabinAction.allCases) { a in
-                let usedElsewhere = a != .none && slots.enumerated().contains { $0.offset != index && $0.element == a }
-                Button { pick(a) } label: {
-                    if cur == a { Label(a.title, systemImage: "checkmark") } else { Text(a.title) }
-                }
-                .disabled(usedElsewhere)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(cur.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(cur == .none ? Color.white.opacity(0.6) : Color.white)
-            .padding(.horizontal, 10).frame(minHeight: 34)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(cur == .none ? 0.06 : 0.12)))
         }
     }
 }
