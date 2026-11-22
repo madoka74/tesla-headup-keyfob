@@ -74,6 +74,7 @@ public final class SpeedGuide {
     private var course: Double?
     private var lastT: Double?
     private var lastFixT = -1e9
+    private var lastGoodFixT = -1e9      // 정확도 30m 이하 위치를 마지막으로 받은 때
 
     // 다가가는 카메라
     private var target: GuideCamera?
@@ -116,7 +117,7 @@ public final class SpeedGuide {
     }
 
     public func reset() {
-        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
+        lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; lastGoodFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
         votes = [:]; misses = 0; trackLat = (0, 0)
     }
 
@@ -132,6 +133,7 @@ public final class SpeedGuide {
         var fix = false
         if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
             lat = a; lon = b; fix = true; lastFixT = t
+            if acc <= Self.searchAccuracy { lastGoodFixT = t }
             if let c = fixCourse, v >= Self.minSearchSpeed {
                 // 방향은 흔들림이 커서(멀리 있는 카메라의 옆 거리 오차가 커짐) 부드럽게 따라감
                 if let old = course, v > 15 {
@@ -189,7 +191,8 @@ public final class SpeedGuide {
 
         // 5) 새 카메라 찾기 (진행 방향이 있을 때만). 위치가 있으면 3번(정확도 나쁘면 4번) 연속 조건을 만족해야 잡음
         // 잡은 카메라가 있어도 다음 카메라는 미리 세어 둠 (연속 카메라에서 바로 이어지게)
-        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed, !fix || (accuracy ?? 99) <= Self.searchAccuracy {
+        if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed,
+           fix ? (accuracy ?? 99) <= Self.searchAccuracy : t - lastGoodFixT < 8 {   // 위치 없이 추정 중엔 좋은 위치를 8초 안에 받았을 때만 (주차장·지하에서 엉뚱하게 잡지 않게)
             recent.removeAll { t - $0.t > 120 }
             var ok: [(GuideCamera, Double, Double)] = []
             for cam in source.cameras(lat: a, lon: b, radius: 620) {

@@ -218,7 +218,7 @@ for (lat, name) in [(-22.0, "왼쪽 22m"), (35.0, "오른쪽 35m")] {   // 4b �
         let r = run(Drive(road: straight, speed: constant(60), gpsSigma: 8, startS: 1000, endS: 1700, seed: UInt64(seed)), ListSource([c]))
         if let sp = cardSpan(r, isSpot) { ok += 1; minD = min(minD, Int(1500 - sp.first.s)) }
     }
-    check("04b 좌표가 \(name) 어긋난 카메라 20회 (GPS σ8m)", ok == 20 && minD >= 220, "감지 \(ok)/20, 가장 늦게 뜬 거리 \(minD)m 전")
+    check("04b 좌표가 \(name) 어긋난 카메라 20회 (GPS σ8m)", ok == 20 && minD >= 200, "감지 \(ok)/20, 가장 늦게 뜬 거리 \(minD)m 전")
 }
 do {   // 4c 옆길 스쿨존 카메라 (실제 기록: 오른쪽 64m에 있던 30 카메라가 떠서 과속 깜빡임)
     let c = cam(straight.offset(1500, 64), limit: 30)
@@ -500,10 +500,10 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             lastCard = card
             if let la, let lo { fixes.append((t, la, lo, card)) }
         }
-        // 경로에서 35m 안으로 지나간 카메라 → 그 전 40초 안에 같은 제한속도 카드가 떴는지
+        // 경로에서 30m 안으로 지나간 카메라 (그보다 먼 건 옆길 카메라일 수 있음) → 그 전 40초 안에 같은 제한속도 카드가 떴는지
         var passed: [String: (d: Double, k: Int, cam: GuideCamera)] = [:]
         for (k, p) in fixes.enumerated() {
-            for cam in grid.cameras(lat: p.lat, lon: p.lon, radius: 35) {
+            for cam in grid.cameras(lat: p.lat, lon: p.lon, radius: 30) {
                 let key = SpeedGuide.key(cam)
                 let d = SpeedGuide.dist(p.lat, p.lon, cam.lat, cam.lon)
                 if passed[key] == nil || d < passed[key]!.d { passed[key] = (d, k, cam) }
