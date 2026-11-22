@@ -65,6 +65,8 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     private var guide: SpeedGuide?
     private var timer: Timer?
     private var fix: CLLocation?           // 아직 엔진에 안 넘긴 최신 위치
+    private var lastLoc: CLLocation?        // 가장 최근 위치 (놓침 표시용)
+    private var trail: [(Double, Double, Double, Double)] = []   // 최근 위치 자취: 위도, 경도, 정확도, 방향
     private let t0 = Date()
 
     /// 지금 속도(차 값 우선) — CarStore가 채움
@@ -116,9 +118,40 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// 주행 중 '카메라를 지났는데 알림이 없었다' 표시 — 그 순간 판단에 필요한 것을 기록에 남김
+    func markMissed() {
+        var lines = ["★ 놓침 표시"]
+        if let f = lastLoc {
+            lines.append(String(format: "  위치 %.6f,%.6f ±%.0fm 방향 %.0f(±%.0f) GPS속도 %.0f %.0f초 전",
+                                f.coordinate.latitude, f.coordinate.longitude, f.horizontalAccuracy,
+                                f.course, f.courseAccuracy, max(0, f.speed) * 3.6, -f.timestamp.timeIntervalSinceNow))
+        } else { lines.append("  위치 없음") }
+        lines.append("  속도(앱) " + (speed().map { String(format: "%.0f", $0) } ?? "-"))
+        if let guide { lines.append("  " + guide.debugState(t: Date().timeIntervalSince(t0))) }
+        // 반경 1.5km 카메라 전부: 진행 방향 기준 앞/옆 거리·각도 (지나온 것은 앞 거리가 음수)
+        if let f = lastLoc, let index {
+            let a = f.coordinate.latitude, b = f.coordinate.longitude, c = f.course >= 0 ? f.course : 0
+            let cams = index.cameras(lat: a, lon: b, radius: 1500)
+                .map { ($0, SpeedGuide.geo(a, b, c, $0.lat, $0.lon)) }
+                .sorted { $0.1.dist < $1.1.dist }
+            lines.append("  반경 1.5km 카메라 \(cams.count)곳" + (cams.isEmpty ? " — 자료에 없음" : ""))
+            for (cam, g) in cams.prefix(25) {
+                lines.append(String(format: "   %.6f,%.6f 제한%d%@%@%@ 거리%.0f 앞%.0f 옆%.0f 각%.0f°", cam.lat, cam.lon, cam.limit,
+                                    cam.highway ? " 고속" : "", cam.sectionStart ? " 시점" : "", cam.sectionEnd ? " 종점" : "",
+                                    g.dist, g.along, g.lateral, g.angle))
+            }
+        }
+        // 지난 90초 위치 자취
+        lines.append("  지난 90초 위치: " + trail.map { String(format: "%.6f,%.6f/%.0f/%.0f", $0.0, $0.1, $0.2, $0.3) }.joined(separator: " "))
+        for l in lines { DriveLog.shared.log(l) }
+    }
+
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let loc = locs.last else { return }
         fix = loc
+        lastLoc = loc
+        trail.append((loc.coordinate.latitude, loc.coordinate.longitude, loc.horizontalAccuracy, loc.course))
+        if trail.count > 90 { trail.removeFirst(trail.count - 90) }
         if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 && loc.speed >= 0 { onGPS?(loc.speed * 3.6) }
     }
 

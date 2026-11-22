@@ -314,5 +314,13 @@ final class CarStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in self?.pendingTrunk = false }
     }
 
+    /// 시험용: 카메라를 지났는데 알림이 없었을 때 누름
+    @Published var missedCount = 0
+    func markMissed() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        missedCount += 1
+        cameras.markMissed()
+    }
+
     func requestKey(done: @escaping (Bool) -> Void) { tesla.requestKey(done: done) }
 }

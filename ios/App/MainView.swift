@@ -13,6 +13,7 @@ struct ClusterLayout {
     let album: CGRect
     let bt: CGPoint
     let gear: CGPoint
+    let flag: CGPoint       // 시험용: 과속 카메라 놓침 표시 버튼 (블루투스 왼쪽)
     let temp: CGRect        // 실내·실외 온도: 아이콘 줄 반대편 (블루투스·설정과 좌우 대칭)
     let leftClosed: CGRect
     private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
@@ -41,6 +42,7 @@ struct ClusterLayout {
             let iconY = top + Self.iconRow / 2
             gear = CGPoint(x: W - 34, y: iconY)
             bt = CGPoint(x: W - 76, y: iconY)
+            flag = CGPoint(x: W - 118, y: iconY)
             temp = CGRect(x: 12, y: iconY - 22, width: 96, height: 44)
             // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
             let cardTop = top + 8
@@ -58,8 +60,9 @@ struct ClusterLayout {
             let bw = min(a + 230, bwMax)
             body = CGRect(x: (W - bw) / 2, y: m + Self.pillH / 2, width: bw, height: bh)
             album = CGRect(x: (W - a) / 2, y: body.minY + 30, width: a, height: a)
-            gear = CGPoint(x: W - ins.trailing - 24, y: 22)
-            bt = CGPoint(x: W - ins.trailing - 66, y: 22)
+            gear = CGPoint(x: W - ins.trailing - 22, y: 22)
+            bt = CGPoint(x: W - ins.trailing - 56, y: 22)
+            flag = CGPoint(x: W - ins.trailing - 90, y: 22)
             temp = CGRect(x: ins.leading + 2, y: 0, width: 96, height: 44)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
@@ -191,6 +194,7 @@ struct MainView: View {
                 }
 
                 CabinTemp().frame(width: L.temp.width, height: L.temp.height).position(x: L.temp.midX, y: L.temp.midY)
+                MissedButton().position(L.flag)
                 LinkIcon(state: store.link).position(L.bt)
                 Button { store.showSettings.toggle() } label: {
                     Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
@@ -633,6 +637,34 @@ struct LinkIcon: View {
 }
 
 // MARK: 앨범 자켓 + 곡 정보(자켓 안)
+
+/// 시험용: 과속 카메라를 지났는데 알림이 없었으면 누름 → 그 순간 판단 자료를 주행 기록에 남김 (누른 횟수 표시)
+struct MissedButton: View {
+    @EnvironmentObject var store: CarStore
+    @State private var pop = false
+    var body: some View {
+        Button {
+            store.markMissed()
+            pop = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { pop = false }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "flag.fill").font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.2))
+                    .frame(width: 44, height: 44)
+                if store.missedCount > 0 {
+                    Text("\(store.missedCount)").font(.system(size: 10, weight: .bold)).foregroundStyle(.black)
+                        .padding(.horizontal, 4).background(Capsule().fill(Color(red: 1.0, green: 0.72, blue: 0.2)))
+                        .offset(x: -2, y: 4)
+                }
+            }
+            .scaleEffect(pop ? 1.25 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.5), value: pop)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("과속 카메라 놓침 표시")
+    }
+}
 
 /// 실내·실외 온도 (아이콘 + 숫자°, 설정 아이콘 크기를 넘지 않게)
 struct CabinTemp: View {

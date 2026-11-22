@@ -25,6 +25,13 @@ final class DriveLog {
     /// 앱이 화면에 나올 때마다 새 파일 (최근 15개만 남김)
     func begin(version: String) {
         q.async {
+            // 버전이 바뀌면 이전 버전 기록은 모두 지움 (판단 규칙이 달라 섞이면 분석에 방해)
+            let key = "driveLogVersion"
+            if UserDefaults.standard.string(forKey: key) != version {
+                self.handle?.closeFile(); self.handle = nil
+                for f in Self.files() { try? FileManager.default.removeItem(at: f) }
+                UserDefaults.standard.set(version, forKey: key)
+            }
             self.handle?.closeFile()
             let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
             let url = Self.folder.appendingPathComponent("drive-\(f.string(from: Date())).txt")

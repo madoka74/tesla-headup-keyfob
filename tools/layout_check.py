@@ -16,7 +16,7 @@ def layout(W,H,ins,land):
         if bh<230: size-=230-bh; bh=230
         side=round(W*0.23); bt=top+ICON+gap+PILLH/2
         body=(side,bt,W-2*side,bh); album=((W-size)/2,bt+bh+PILLH/2+gap,size,size)
-        iy=top+ICON/2; icons=[(W-34,iy),(W-76,iy)]
+        iy=top+ICON/2; icons=[(W-34,iy),(W-76,iy),(W-118,iy)]
         temp=(12,iy-22,96,44)
         peeks=[(0,top+8,PEEK,140),(W-PEEK,top+8,PEEK,140)]
         L['region']=(0,top,W,bottom-top)
@@ -25,7 +25,7 @@ def layout(W,H,ins,land):
         sideIn=max(ins['l'],ins['r'],EDGE-8)+8; bwMax=W-2*(sideIn+17+104)
         a=min(bh-60,bwMax-120); bw=min(a+230,bwMax)
         body=((W-bw)/2,m+PILLH/2,bw,bh); album=((W-a)/2,body[1]+30,a,a)
-        icons=[(W-ins['r']-24,22),(W-ins['r']-66,22)]
+        icons=[(W-ins['r']-22,22),(W-ins['r']-56,22),(W-ins['r']-90,22)]
         temp=(ins['l']+2,0,96,44)
         peeks=[(0,H/2-70,PEEK,140),(W-PEEK,H/2-70,PEEK,140)]
         L['region']=(ins['l'],0,W-ins['l']-ins['r'],H)

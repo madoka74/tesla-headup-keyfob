@@ -97,6 +97,22 @@ public final class SpeedGuide {
 
     public init(source: GuideCameraSource) { self.source = source }
 
+    /// 놓침 표시용: 지금 엔진이 알고 있는 것 전부 (한 줄 문자열)
+    public func debugState(t: Double) -> String {
+        func cam(_ c: GuideCamera) -> String {
+            String(format: "%.6f,%.6f 제한%d%@%@%@ 길이%.0f", c.lat, c.lon, c.limit, c.highway ? " 고속" : "",
+                   c.sectionStart ? " 시점" : "", c.sectionEnd ? " 종점" : "", c.length)
+        }
+        var out = "엔진: 위치 " + (lat.map { String(format: "%.6f,%.6f", $0, lon ?? 0) } ?? "없음")
+        out += " 방향 " + (course.map { String(format: "%.0f", $0) } ?? "없음")
+        out += String(format: " 마지막GPS %.0f초 전", t - lastFixT)
+        out += " | 대상 " + (target.map { cam($0) + String(format: " 남은%.0f", targetDist) } ?? "없음")
+        if let s = section { out += String(format: " | 구간 달린%.0f 종점최소%.0f ", s.traveled, s.minEnd) + cam(s.cam) }
+        out += " | 최근 지난 " + recent.map { String(format: "%@(%.0f초 전)", cam($0.cam), t - $0.t) }.joined(separator: ", ")
+        out += " | 세는 중 " + votes.map { "\($0.key) \($0.value.n)회 옆평균\(Int($0.value.lat / Double(max($0.value.n, 1))))" }.joined(separator: ", ")
+        return out
+    }
+
     public func reset() {
         lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; target = nil; section = nil; speeding = false; recent = []
         votes = [:]; misses = 0; trackLat = (0, 0)
