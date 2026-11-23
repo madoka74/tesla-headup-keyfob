@@ -5,7 +5,8 @@
 
 파일 형식(리틀 엔디언): 'CAM3' | u32 개수 | 기록[개수] (위도 오름차순)
  기록 24바이트: i32 위도*1e6, i32 경도*1e6 (도로에 맞춘 위치), u8 제한속도,
-               u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝, 8 OSM에서 보탠 카메라, 16 일방통행 도로 — 방향이 진행 방향),
+               u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝, 8 OSM에서 보탠 카메라, 16 일방통행 도로 — 방향이 진행 방향,
+                  32 지하차도·고가·층이 다른 도로 위 — 바로 옆 땅 위 도로와 헷갈리지 않게 옆 거리를 좁게),
                u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0),
                u16 도로 방향(일방통행 0~359°, 양방향 0~179°, 모르면 0xFFFF), u8 원래 좌표에서 옮긴 거리(m), u8 0
  도로 맞추기: OSM_PBF 환경 변수에 OpenStreetMap 한국 파일(.osm.pbf)이 있으면 tools/osm_match.py 로 (없으면 방향 모름)
@@ -123,6 +124,11 @@ def main(paths):
         osm_added = len(extra)
         matched = osm_match.match(cams, pbf)
         print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}')
+        # 실제 주행에서 문제됐던 자리 확인용
+        for la, lo in [(37.46387, 127.0406), (37.460863, 127.036653), (37.48442, 127.02827), (37.465677, 127.042589)]:
+            for c in cams:
+                if dist(c['p'], (la, lo)) < 15:
+                    print('  확인', c['p'], c['lim'], c.get('road'), '→', c.get('way'), c.get('cls'), round(c.get('brg') or -1), '일방' if c.get('oneway') else '', '층다름' if c.get('grade') else '', round(c['off']))
     for c in cams:
         c.setdefault('snap', c['p']); c.setdefault('brg', None); c.setdefault('off', 0.0)
     # 시점 ↔ 종점 짝짓기
@@ -144,7 +150,7 @@ def main(paths):
             paired += 1
     recs = []
     for c in cams:
-        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0)
+        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0) | (32 if c.get('grade') else 0)
         el, eo = (round(c['end'][0] * 1e6), round(c['end'][1] * 1e6)) if c['end'] else (0, 0)
         brg = 0xFFFF if c['brg'] is None else int(round(c['brg'])) % 360
         recs.append((round(c['snap'][0] * 1e6), round(c['snap'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo,

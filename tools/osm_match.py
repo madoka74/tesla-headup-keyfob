@@ -67,6 +67,9 @@ class _H(osmium.SimpleHandler):
         ref = w.tags.get('ref', '')
         ow = w.tags.get('oneway', '')
         one = 1 if (ow in ('yes', 'true', '1') or (cls == 'motorway' and ow != 'no')) else (-1 if ow == '-1' else 0)
+        t = w.tags
+        grade = 1 if (t.get('tunnel') not in (None, 'no') or t.get('bridge') not in (None, 'no')
+                      or t.get('layer', '0') not in ('0', '')) else 0
         prev = None
         for nd in w.nodes:
             if not nd.location.valid():
@@ -77,7 +80,7 @@ class _H(osmium.SimpleHandler):
                 cs = {_cell(*prev), _cell(*cur)}
                 hit = [c for c in cs if c in self.cells]
                 if hit:
-                    seg = (prev[0], prev[1], cur[0], cur[1], cls, name, ref, one)
+                    seg = (prev[0], prev[1], cur[0], cur[1], cls, name, ref, one, grade)
                     for c in hit:
                         self.segs.setdefault(c, []).append(seg)
             prev = cur
@@ -146,9 +149,10 @@ def match(cams, pbf):
                     if want and (want == _norm(s[5]) or (s[5] and (_norm(s[5]) in want or want in _norm(s[5])))):
                         score -= 60
                     if best is None or score < best[0]:
-                        best = (score, q, d, brg, s[4], one)
+                        best = (score, q, d, brg, s[4], one, s[8], s[5])
         if best:
             c['snap'], c['off'], c['brg'], c['cls'], c['oneway'] = best[1], best[2], best[3], best[4], best[5]
+            c['grade'], c['way'] = best[6], best[7]
             matched += 1
         else:
             c['snap'], c['off'], c['brg'], c['cls'] = c['p'], 0.0, None, ''
