@@ -114,20 +114,21 @@ private struct NeonTire: View {
     let i: Int
     let big: Bool
     var body: some View {
+        let alert = store.tireAlert(i)
         let tint = store.tireTint(i)
-        let edge = tint == Color(white: 0.92) ? Palette.neon : tint
+        let edge = alert ? tint : Palette.neon.opacity(0.35)
         VStack(spacing: -2) {
             Text(store.psi[i].map { String($0) } ?? "--").font(.system(size: big ? 46 : 32, weight: .bold, design: .rounded)).monospacedDigit()
                 .minimumScaleFactor(0.7).lineLimit(1)
-                .foregroundStyle(tint == Color(white: 0.92) ? Palette.neonText : tint)
-                .shadow(color: edge.opacity(0.8), radius: 6)
+                .foregroundStyle(alert ? tint : Palette.neonText.opacity(0.5))
+                .shadow(color: alert ? tint.opacity(0.9) : .clear, radius: 6)
             Text("psi").font(.system(size: big ? 13 : 11, weight: .medium)).foregroundStyle(edge.opacity(0.8))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bg))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(edge, lineWidth: 2))
-        .shadow(color: edge.opacity(0.7), radius: 6)
-        .shadow(color: edge.opacity(0.35), radius: 16)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(edge, lineWidth: alert ? 2.5 : 1.5))
+        .shadow(color: alert ? tint.opacity(0.8) : .clear, radius: 6)
+        .shadow(color: alert ? tint.opacity(0.45) : .clear, radius: 18)
     }
 }
 
@@ -295,7 +296,10 @@ struct SegmentGauge: View {
     var body: some View {
         let v = store.psi[i]
         let filled = v.map { min(10, max(0, $0 - 35)) } ?? 0
-        let tint = store.tireTint(i)
+        let alert = store.tireAlert(i)
+        // 평소: 흐리게(채운 칸은 빈 칸과 구분되는 정도), 경고: 그 타이어만 선명한 노랑·빨강 + 빛
+        let tint = alert ? store.tireTint(i) : Color.white.opacity(0.32)
+        let empty = alert ? Color(red: 0.16, green: 0.175, blue: 0.2) : Color.white.opacity(0.07)
         let span = 270.0, gap = 4.0
         let seg = (span - gap * 9) / 10
         let c = CGPoint(x: radius + radius * 0.12, y: radius + radius * 0.12)
@@ -303,15 +307,17 @@ struct SegmentGauge: View {
             ForEach(0..<10, id: \.self) { k in
                 let a0 = -135 + Double(k) * (seg + gap)
                 ArcShape(center: c, radius: radius, start: a0, end: a0 + seg)
-                    .stroke(k < filled ? tint : Color(red: 0.16, green: 0.175, blue: 0.2), style: StrokeStyle(lineWidth: radius * 0.2, lineCap: .butt))
+                    .stroke(k < filled ? tint : empty, style: StrokeStyle(lineWidth: radius * 0.2, lineCap: .butt))
             }
             VStack(spacing: 0) {
                 Text(v.map { String($0) } ?? "--").font(.system(size: radius * 0.78, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(tint)
-                Text("psi").font(.system(size: radius * 0.28, weight: .medium)).foregroundStyle(Palette.sub)
+                    .foregroundStyle(alert ? tint : Color.white.opacity(0.45))
+                Text("psi").font(.system(size: radius * 0.28, weight: .medium)).foregroundStyle(Color.white.opacity(alert ? 0.7 : 0.3))
             }
         }
+        .shadow(color: alert ? store.tireTint(i).opacity(0.7) : .clear, radius: 10)
         .frame(width: radius * 2.24, height: radius * 2.24)
         .animation(.easeInOut(duration: 0.4), value: filled)
+        .animation(.easeInOut(duration: 0.4), value: alert)
     }
 }

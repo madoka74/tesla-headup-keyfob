@@ -1,5 +1,5 @@
 # 과속 카메라 자료 만들기 → ios/Resources/cameras.bin 을 저장소에 올리고 앱 빌드 시작
-# GitHub 릴리스 'data' 에 '전국무인교통단속카메라표준데이터' CSV 를 첨부해 게시하면 자동으로 돔 (Actions 탭 'Run workflow'로도 실행 가능)
+# 공공데이터('전국무인교통단속카메라표준데이터' CSV, 릴리스 'data')를 OpenStreetMap 한국 도로에 맞춤 (+ OSM에만 있는 과속 카메라 보탬)
 name: Camera data
 on:
   workflow_dispatch:
@@ -10,25 +10,31 @@ concurrency: { group: cameras, cancel-in-progress: true }
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with: { ref: main }
       - name: 릴리스에서 CSV 받기
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           mkdir -p /tmp/d
           for tag in data nodelink; do gh release download "$tag" --pattern '*.csv' --pattern '*.CSV' -D /tmp/d --clobber || true; done
           ls -la /tmp/d
+      - name: OpenStreetMap 한국 지도 받기
+        run: |
+          pip install --quiet osmium
+          curl -fsSL --retry 3 -o /tmp/kr.osm.pbf https://download.geofabrik.de/asia/south-korea-latest.osm.pbf
+          ls -la /tmp/kr.osm.pbf
       - name: 자료 만들기
+        env: { OSM_PBF: /tmp/kr.osm.pbf }
         run: python3 tools/build_cameras.py /tmp/d/*
       - name: 저장소에 올리기
         run: |
           git config user.name "camera-bot"
           git config user.email "camera-bot@users.noreply.github.com"
           git add ios/Resources/cameras.bin ios/Resources/cameras.json
-          git commit -m "과속 카메라 자료 갱신" || { echo "바뀐 것 없음"; exit 0; }
+          git commit -m "과속 카메라 자료 갱신 (도로 맞춤)" || { echo "바뀐 것 없음"; exit 0; }
           git push
-      - name: 새 자료로 앱 빌드 시작
+      - name: 새 자료로 앱 빌드 시작 (main일 때만)
+        if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh workflow run ios.yml --ref main

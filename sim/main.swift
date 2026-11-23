@@ -406,8 +406,10 @@ do {   // 23 차 연결 없이 시작 + 속도 모름 표시
 if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPath: CommandLine.arguments[1]), data.count > 8 {
     let n = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) })
     var all: [GuideCamera] = []
+    let rec = data.prefix(4) == Data("CAM3".utf8) ? 24 : 20
+    print("카메라 자료 \(String(data: data.prefix(4), encoding: .ascii) ?? "?") \(n)곳")
     for i in 0..<n {
-        let o = 8 + i * 20
+        let o = 8 + i * rec
         all.append(data.withUnsafeBytes { p in
             let fl = p.loadUnaligned(fromByteOffset: o + 9, as: UInt8.self)
             return GuideCamera(lat: Double(p.loadUnaligned(fromByteOffset: o, as: Int32.self)) / 1e6,
@@ -416,7 +418,9 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
                                sectionStart: fl & 2 != 0, sectionEnd: fl & 4 != 0,
                                length: Double(p.loadUnaligned(fromByteOffset: o + 10, as: UInt16.self)),
                                endLat: Double(p.loadUnaligned(fromByteOffset: o + 12, as: Int32.self)) / 1e6,
-                               endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6)
+                               endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6,
+                               bearing: rec == 24 ? { let b = p.loadUnaligned(fromByteOffset: o + 20, as: UInt16.self); return b == 0xFFFF ? nil : Double(b) }() : nil,
+                               oneway: fl & 16 != 0)
         })
     }
     let src = ListSource(all)

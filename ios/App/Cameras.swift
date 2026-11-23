@@ -6,15 +6,16 @@ import CoreLocation
 final class CameraIndex: GuideCameraSource {
     private let data: Data
     let count: Int
-    private static let rec = 20
+    private let rec: Int          // CAM2 20바이트, CAM3 24바이트(도로 방향 포함)
 
     init?() {
         guard let url = Bundle.main.url(forResource: "cameras", withExtension: "bin"),
-              let d = try? Data(contentsOf: url, options: .alwaysMapped),
-              d.count >= 8, d.prefix(4) == Data("CAM2".utf8) else { return nil }
+              let d = try? Data(contentsOf: url, options: .alwaysMapped), d.count >= 8 else { return nil }
+        let magic = d.prefix(4)
+        if magic == Data("CAM3".utf8) { rec = 24 } else if magic == Data("CAM2".utf8) { rec = 20 } else { return nil }
         data = d
         count = Int(d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) })
-        guard d.count >= 8 + count * Self.rec else { return nil }
+        guard d.count >= 8 + count * rec else { return nil }
     }
 
     static var info: [String: Any] {
@@ -24,10 +25,10 @@ final class CameraIndex: GuideCameraSource {
         return j
     }
 
-    private func latE6(_ i: Int) -> Int32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8 + i * Self.rec, as: Int32.self) } }
+    private func latE6(_ i: Int) -> Int32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8 + i * rec, as: Int32.self) } }
 
     private func camera(_ i: Int) -> GuideCamera {
-        let o = 8 + i * Self.rec
+        let o = 8 + i * rec
         return data.withUnsafeBytes { p in
             let fl = p.loadUnaligned(fromByteOffset: o + 9, as: UInt8.self)
             return GuideCamera(lat: Double(p.loadUnaligned(fromByteOffset: o, as: Int32.self)) / 1e6,
@@ -36,9 +37,13 @@ final class CameraIndex: GuideCameraSource {
                                highway: fl & 1 != 0, sectionStart: fl & 2 != 0, sectionEnd: fl & 4 != 0,
                                length: Double(p.loadUnaligned(fromByteOffset: o + 10, as: UInt16.self)),
                                endLat: Double(p.loadUnaligned(fromByteOffset: o + 12, as: Int32.self)) / 1e6,
-                               endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6)
+                               endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6,
+                               bearing: rec >= 24 ? Self.bearing(p.loadUnaligned(fromByteOffset: o + 20, as: UInt16.self)) : nil,
+                               oneway: fl & 16 != 0)
         }
     }
+
+    static func bearing(_ v: UInt16) -> Double? { v == 0xFFFF ? nil : Double(v) }
 
     /// 반경 안의 카메라 (위도로 정렬돼 있어 이분 탐색)
     func cameras(lat: Double, lon: Double, radius: Double) -> [GuideCamera] {

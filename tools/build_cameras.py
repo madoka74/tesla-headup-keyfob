@@ -3,9 +3,12 @@
 자료: 공공데이터포털 '전국무인교통단속카메라표준데이터' CSV (https://www.data.go.kr/data/15028200/standard.do)
      GitHub 릴리스 'data'(또는 'nodelink')에 첨부한 .csv 를 씀.
 
-파일 형식(리틀 엔디언): 'CAM2' | u32 개수 | 기록[개수] (위도 오름차순)
- 기록 20바이트: i32 위도*1e6, i32 경도*1e6, u8 제한속도, u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝),
-               u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0)
+파일 형식(리틀 엔디언): 'CAM3' | u32 개수 | 기록[개수] (위도 오름차순)
+ 기록 24바이트: i32 위도*1e6, i32 경도*1e6 (도로에 맞춘 위치), u8 제한속도,
+               u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝, 8 OSM에서 보탠 카메라, 16 일방통행 도로 — 방향이 진행 방향),
+               u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0),
+               u16 도로 방향(일방통행 0~359°, 양방향 0~179°, 모르면 0xFFFF), u8 원래 좌표에서 옮긴 거리(m), u8 0
+ 도로 맞추기: OSM_PBF 환경 변수에 OpenStreetMap 한국 파일(.osm.pbf)이 있으면 tools/osm_match.py 로 (없으면 방향 모름)
 
 정리 규칙
  - 시점·종점은 설치장소 글자('시점'·'종점')가 코드보다 우선 (코드가 반대로 적힌 자료가 있음)
@@ -110,6 +113,18 @@ def main(paths):
         else:
             merged.append(c)
     cams = merged
+    # OpenStreetMap: 공공데이터에 없는 카메라 보태기 + 모든 카메라를 실제 도로에 맞추기
+    pbf = os.environ.get('OSM_PBF', '')
+    osm_added = osm_total = matched = 0
+    if pbf and os.path.exists(pbf):
+        import osm_match
+        extra, osm_total = osm_match.osm_cameras(pbf, cams)
+        cams += extra
+        osm_added = len(extra)
+        matched = osm_match.match(cams, pbf)
+        print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}')
+    for c in cams:
+        c.setdefault('snap', c['p']); c.setdefault('brg', None); c.setdefault('off', 0.0)
     # 시점 ↔ 종점 짝짓기
     ends = [c for c in cams if c['sec'] == 4]
     paired = 0
@@ -124,24 +139,27 @@ def main(paths):
         if cand:
             target = L * 0.95 if L > 0 else 0
             e = min(cand, key=lambda e: abs(dist(s['p'], e['p']) - target))
-            s['end'] = e['p']
+            s['end'] = e['snap']
             s['L'] = max(L, dist(s['p'], e['p']))
             paired += 1
     recs = []
     for c in cams:
-        flags = (1 if c['hw'] else 0) | c['sec']
+        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0)
         el, eo = (round(c['end'][0] * 1e6), round(c['end'][1] * 1e6)) if c['end'] else (0, 0)
-        recs.append((round(c['p'][0] * 1e6), round(c['p'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo))
+        brg = 0xFFFF if c['brg'] is None else int(round(c['brg'])) % 360
+        recs.append((round(c['snap'][0] * 1e6), round(c['snap'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo,
+                     brg, int(min(255, round(c['off']))), 0))
     recs.sort()
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, 'cameras.bin'), 'wb') as f:
-        f.write(b'CAM2' + struct.pack('<I', len(recs)))
+        f.write(b'CAM3' + struct.pack('<I', len(recs)))
         for r in recs:
-            f.write(struct.pack('<iiBBHii', *r))
+            f.write(struct.pack('<iiBBHiiHBB', *r))
     starts = sum(1 for r in recs if r[3] & 2)
     meta = {'source': '전국무인교통단속카메라표준데이터', 'cameras': len(recs), 'skipped': skipped,
             'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
             'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired,
+            'osmAdded': osm_added, 'roadMatched': matched,
             'built': datetime.date.today().isoformat()}
     json.dump(meta, open(os.path.join(OUT, 'cameras.json'), 'w'), ensure_ascii=False)
     print(meta)

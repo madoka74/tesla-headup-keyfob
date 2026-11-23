@@ -52,6 +52,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var localName = ""
     private var wanted = false
     private var known: CBPeripheral?      // 한 번 찾은 차 — 끊기면 다시 찾지 않고 바로 연결
+    private var cancelling = Set<ObjectIdentifier>()   // 앱이 일부러 끊은 연결 — 그 끊김 알림은 '끊김'으로 보지 않음
     private var _fastUntil = Date.distantPast   // 명령 직후 잠깐 상태를 더 자주 읽음
 
     override init() {
@@ -95,6 +96,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             q.asyncAfter(deadline: .now() + 6) {
                 if self.peripheral === p, self.toCar == nil, p.state != .connected {
                     DriveLog.shared.log("블루투스: 바로 연결 6초 실패 → 다시 찾기")
+                    self.cancelling.insert(ObjectIdentifier(p))
                     self.cm.cancelPeripheralConnection(p)
                     self.peripheral = nil; self.known = nil
                     self.kick()
@@ -106,11 +108,15 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         cm.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
-    private func teardown() {
+    /// cancel: 아직 붙어 있는 연결을 앱이 끊을 때 true (이미 끊긴 뒤 정리만 할 땐 false)
+    private func teardown(cancel: Bool = true) {
         if cm.isScanning { cm.stopScan() }
         lock.lock(); _gen += 1; let c = _client; _client = nil; _ready = false; lock.unlock()
         if let c { pollQ.async { c.disconnect() } }
-        if let p = peripheral { cm.cancelPeripheralConnection(p) }
+        if cancel, let p = peripheral, p.state != .disconnected {
+            cancelling.insert(ObjectIdentifier(p))
+            cm.cancelPeripheralConnection(p)
+        }
         peripheral = nil
         toCar = nil
         pending.removeAll()
@@ -153,40 +159,54 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        if cancelling.remove(ObjectIdentifier(p)) != nil { return }
+        guard p === peripheral else { return }
         retryLater("연결 실패: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "-"))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
-        retryLater("끊김: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "앱에서 끊음"))
+        // 앱이 일부러 끊은 것의 알림이면 무시 (예전엔 이걸 새 끊김으로 보고 방금 다시 붙인 연결까지 끊어 40초 넘게 못 붙은 적이 있음)
+        if cancelling.remove(ObjectIdentifier(p)) != nil { return }
+        guard p === peripheral else { return }      // 지금 쓰는 연결이 아니면 무시
+        retryLater("끊김: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "이유 없음"))
     }
 
     /// 끊기면 바로 다시 (아는 차는 스캔 없이 연결 요청)
     private func retryLater(_ why: String = "") {
         DriveLog.shared.log("블루투스 " + why)
-        teardown()
+        teardown(cancel: false)
         guard wanted else { return }
         setState(.connecting)
         q.asyncAfter(deadline: .now() + 0.3) { self.kick() }
+    }
+
+    /// 붙어 있지만 쓸 수 없는 연결: 앱이 끊고 다시
+    private func reconnect(_ why: String) {
+        DriveLog.shared.log("블루투스 다시 연결: " + why)
+        teardown(cancel: true)
+        guard wanted else { return }
+        setState(.connecting)
+        q.asyncAfter(deadline: .now() + 0.5) { self.kick() }
     }
 
     /// 명령 직후: 상태를 12초 동안 더 자주 읽어 화면이 빨리 따라오게
     func boostPolling() { lock.lock(); _fastUntil = Date().addingTimeInterval(12); _refresh = true; lock.unlock() }
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else { retryLater("서비스 없음"); return }
+        guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else { reconnect("서비스 없음"); return }
         p.discoverCharacteristics([Self.toCarUUID, Self.fromCarUUID], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         guard let cs = s.characteristics,
               let tx = cs.first(where: { $0.uuid == Self.toCarUUID }),
-              let rx = cs.first(where: { $0.uuid == Self.fromCarUUID }) else { retryLater("특성 없음"); return }
+              let rx = cs.first(where: { $0.uuid == Self.fromCarUUID }) else { reconnect("특성 없음"); return }
         toCar = tx
         p.setNotifyValue(true, for: rx)
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
-        guard c.uuid == Self.fromCarUUID, c.isNotifying, error == nil else { retryLater("알림 켜기 실패"); return }
+        guard c.uuid == Self.fromCarUUID, c.isNotifying, error == nil else { reconnect("알림 켜기 실패"); return }
         let t = BLETransport()
         t.link = self
         transport = t
@@ -195,7 +215,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         pollQ.async {
             var err: NSError?
             guard let c = TeslableNewClient(v, KeyStore.privateScalar(), t, &err) else {
-                self.q.async { self.retryLater("세션 만들기 실패") }
+                self.q.async { self.reconnect("세션 만들기 실패") }
                 return
             }
             self.lock.lock()

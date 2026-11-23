@@ -27,12 +27,28 @@ public struct GuideCamera: Equatable {
     public let length: Double        // 구간 길이(m), 모르면 0
     public let endLat: Double        // 짝지은 종점, 모르면 0
     public let endLon: Double
+    /// 실제 도로(OSM)에 맞춘 카메라의 도로 방향 — 일방통행이면 진행 방향(0~359), 아니면 0~179. 모르면 nil
+    public let bearing: Double?
+    public let oneway: Bool
 
     public init(lat: Double, lon: Double, limit: Int, highway: Bool, sectionStart: Bool = false, sectionEnd: Bool = false,
-                length: Double = 0, endLat: Double = 0, endLon: Double = 0) {
+                length: Double = 0, endLat: Double = 0, endLon: Double = 0, bearing: Double? = nil, oneway: Bool = false) {
         self.lat = lat; self.lon = lon; self.limit = limit; self.highway = highway
         self.sectionStart = sectionStart; self.sectionEnd = sectionEnd
         self.length = length; self.endLat = endLat; self.endLon = endLon
+        self.bearing = bearing; self.oneway = oneway
+    }
+
+    /// 옆 거리 허용(왼쪽, 오른쪽 m): 도로에 맞춘 카메라는 도로 가운데 선 위 점이라 좁게, 아니면 원래 자료 기준으로
+    var lateralLimits: (left: Double, right: Double) { bearing != nil ? (30, 20) : (SpeedGuide.maxLeft, SpeedGuide.maxRight) }
+
+    /// 진행 방향이 카메라 도로 방향과 맞는지 (도로에 맞춘 카메라만 확인 — 옆길·교차 도로·반대편 일방통행 제외)
+    func headingFits(_ course: Double) -> Bool {
+        guard let b = bearing else { return true }
+        var d = abs(course - b).truncatingRemainder(dividingBy: 360)
+        if d > 180 { d = 360 - d }
+        if !oneway { d = min(d, 180 - d) }
+        return d <= 35
     }
     public var lead: Double { highway ? 500 : 300 }
     var hasEnd: Bool { endLat != 0 && endLon != 0 }
@@ -155,11 +171,13 @@ public final class SpeedGuide {
                 let g = Self.geo(a, b, c, tg.lat, tg.lon)
                 targetDist = g.along
                 // 카메라와 다른 쪽으로 가고 있으면(각도 60° 넘음, 옆으로 크게 벗어남) 놓음 — 주차장에서 돌거나 다른 길로 빠질 때
-                let off = g.along > 10 && v >= 5 && (g.angle > 60 || g.lateral < -Self.maxLeft - 25 || g.lateral > Self.maxRight + 25)
+                let lim = tg.lateralLimits
+                let off = g.along > 10 && v >= 5 && (g.angle > 60 || g.lateral < -lim.left - 25 || g.lateral > lim.right + 25
+                                                       || (fixCourse != nil && !tg.headingFits(c)))
                 misses = (fix && off) ? misses + 1 : 0
                 if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
                 let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
-                if trackLat.n >= 6 && (meanLat < -Self.maxLeft - 10 || meanLat > Self.maxRight + 10) { misses = 2 }
+                if trackLat.n >= 6 && (meanLat < -lim.left - 10 || meanLat > lim.right + 10) { misses = 2 }
                 if g.along < Self.behind { pass(tg, t: t, speed: v) }
                 else if g.dist > tg.lead + 250 { log?("놓음: 멀어짐"); target = nil }        // 다른 길로 감
                 else if misses >= 2 { log?("놓음: 방향 벗어남 lat=\(Int(g.lateral)) ang=\(Int(g.angle))"); target = nil; misses = 0 }
@@ -201,8 +219,9 @@ public final class SpeedGuide {
                 if let s = section, cam.sectionStart, Self.same(cam, s.cam) || Self.sameEnd(cam, s.cam) { continue }
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
                 // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
-                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle,
-                      g.lateral >= -Self.maxLeft - 8, g.lateral <= Self.maxRight + 8 else { continue }
+                let lim = cam.lateralLimits
+                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle, cam.headingFits(c),
+                      g.lateral >= -lim.left - 8, g.lateral <= lim.right + 8 else { continue }
                 ok.append((cam, g.along, max(-60, min(60, g.lateral))))
             }
             var next: [String: (n: Int, lat: Double)] = [:]
@@ -216,7 +235,8 @@ public final class SpeedGuide {
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
                 let m = v.lat / Double(v.n)
                 _ = acc
-                return m >= -Self.maxLeft && m <= Self.maxRight
+                let lim = x.0.lateralLimits
+                return m >= -lim.left && m <= lim.right
             }.sorted { $0.1 < $1.1 }
             if target == nil, var best = ready.first {
                 // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음

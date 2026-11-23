@@ -442,7 +442,7 @@ struct CarView: View {
 
             // 공기압: 바퀴 옆 유리 알약 (크게)
             ForEach(0..<4, id: \.self) { i in
-                TireLabel(psi: store.psi[i], tint: store.tireTint(i), big: L.land)
+                TireLabel(psi: store.psi[i], tint: store.tireTint(i), alert: store.tireAlert(i), big: L.land)
                     .frame(width: L.tireSize.width, height: L.tireSize.height)
                     .background(GlassSurface(shape: RoundedRectangle(cornerRadius: L.land ? 20 : 16, style: .continuous)))
                     .position(L.tireCenter(i))
@@ -601,6 +601,7 @@ struct PillButton: View {
 struct TireLabel: View {
     let psi: Int?
     let tint: Color
+    let alert: Bool        // 경고일 때만 선명하게
     let big: Bool
 
     var body: some View {
@@ -609,10 +610,12 @@ struct TireLabel: View {
                 .font(.system(size: big ? 46 : 32, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.7).lineLimit(1)
                 .monospacedDigit()
-                .foregroundStyle(tint)
-            Text("psi").font(.system(size: big ? 14 : 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.6))
+                .foregroundStyle(alert ? tint : Color.white.opacity(0.45))
+                .shadow(color: alert ? tint.opacity(0.8) : .clear, radius: 8)
+            Text("psi").font(.system(size: big ? 14 : 12, weight: .medium)).foregroundStyle(Color.white.opacity(alert ? 0.7 : 0.3))
         }
         .animation(.easeInOut(duration: 0.3), value: psi)
+        .animation(.easeInOut(duration: 0.3), value: alert)
     }
 }
 

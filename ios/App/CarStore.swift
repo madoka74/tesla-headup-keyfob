@@ -61,6 +61,8 @@ final class CarStore: ObservableObject {
     private var shift = ""
     private var shiftAt = Date.distantPast
     private var lastShift = ""                 // 마지막으로 알게 된 기어 (P/R/N/D)
+    private var appStartAt = Date()
+    private var notPlayingSince: Date?
     private var lastShiftAt = Date.distantPast
     private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
     private var gpsKmh: Double?, gpsAt = Date.distantPast
@@ -90,6 +92,7 @@ final class CarStore: ObservableObject {
         active = on
         UIApplication.shared.isIdleTimerDisabled = on   // 계기판처럼 화면이 꺼지지 않게
         if on {
+            appStartAt = Date()
             DriveLog.shared.begin(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             tesla.start(vin: vin)
             cameras.start()
@@ -135,7 +138,9 @@ final class CarStore: ObservableObject {
         }
     }
 
+    private var carAsleep: Bool?
     func applyBody(_ j: [String: Any]) {
+        if let a = j["asleep"] as? Bool, a != carAsleep { carAsleep = a; DriveLog.shared.log("차 " + (a ? "잠듦" : "깨어 있음")) }
         if let d = j["doors"] as? [Int], d.count == 4, d != doors { doors = d }
         if let t = j["trunk"] as? Int, t != trunk { trunk = t }
         if let f = j["frunk"] as? Int, f != frunk { frunk = f }
@@ -161,7 +166,7 @@ final class CarStore: ObservableObject {
         let now = Date()
         // 블루투스가 잠깐 끊겼다 다시 붙는 동안(60초)은 마지막 값을 그대로 둠 — 자켓·버튼이 깜빡이지 않게
         if link != .connected, let d = disconnectedAt, now.timeIntervalSince(d) < 60 { return }
-        if now.timeIntervalSince(mediaAt) > 12, mediaPlaying { mediaPlaying = false }
+        if now.timeIntervalSince(mediaAt) > 20, mediaPlaying { mediaPlaying = false; DriveLog.shared.log("음악 정보 20초 없음 → 멈춤으로") }
         if now.timeIntervalSince(cabinAt) > 20 {
             if insideC != nil { insideC = nil }
             if outsideC != nil { outsideC = nil }
@@ -198,7 +203,13 @@ final class CarStore: ObservableObject {
     func applyMedia(_ j: [String: Any]) {
         mediaAt = Date()
         let playing = (j["playing"] as? Bool) ?? false
-        if playing != mediaPlaying { mediaPlaying = playing }
+        if playing {
+            notPlayingSince = nil
+            if !mediaPlaying { mediaPlaying = true; DriveLog.shared.log("음악 재생") }
+        } else if mediaPlaying {
+            if notPlayingSince == nil { notPlayingSince = Date() }
+            if Date().timeIntervalSince(notPlayingSince!) >= 6 { mediaPlaying = false; DriveLog.shared.log("음악 멈춤") }
+        }
         settleCabin()
         let t = (j["title"] as? String) ?? ""
         var a = (j["artist"] as? String) ?? ""
@@ -261,10 +272,13 @@ final class CarStore: ObservableObject {
         let now = Date()
         if now.timeIntervalSince(carAt) < 3, let k = carKmh, k > 3 { return (false, "차 속도 \(Int(k))") }
         if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh, g > 6 { return (false, "GPS 속도 \(Int(g))") }
-        if now.timeIntervalSince(shiftAt) < 5 { return (shift == "P", "기어 \(shift)") }
+        if now.timeIntervalSince(shiftAt) < 5 { return (lastShift == "P", "기어 \(lastShift)") }   // 빈 값(차가 기어를 안 줌)은 마지막 기어로
         if !lastShift.isEmpty && lastShift != "P" && now.timeIntervalSince(lastShiftAt) < 180 {
             return (false, "마지막 기어 \(lastShift) \(Int(now.timeIntervalSince(lastShiftAt)))초 전")
         }
+        // 기어를 모를 때: 차가 잠들었으면 주차 → 켬. 깨어 있으면 기어가 올 때까지 끔 (앱을 연 직후 D인데 켜져 보이던 문제)
+        if carAsleep == true { return (true, "차 잠듦(주차)") }
+        if carAsleep == false && now.timeIntervalSince(appStartAt) < 25 && lastShift.isEmpty { return (false, "기어 기다리는 중") }
         return (true, "기어 모름(주차로 봄) 마지막 \(lastShift.isEmpty ? "-" : lastShift)")
     }
 
@@ -288,6 +302,12 @@ final class CarStore: ObservableObject {
     }
     /// 공기압 정수(psi)와 색 (38 이하 빨강, 가장 높은 타이어보다 2 이상 낮으면 노랑)
     var psi: [Int?] { tires.map { $0.map { Int($0.rounded()) } } }
+    /// 노랑·빨강 경고인지 (경고가 아니면 공기압은 흐리게 — 평소엔 눈에 띄지 않게)
+    func tireAlert(_ i: Int) -> Bool {
+        guard let v = psi[i] else { return false }
+        return v <= 38 || (psi.compactMap { $0 }.max() ?? v) - v >= 2
+    }
+
     func tireTint(_ i: Int) -> Color {
         let all = psi
         guard let v = all[i] else { return Color(white: 0.92) }
