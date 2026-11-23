@@ -373,6 +373,16 @@ do {   // 20 길이 자료가 실제보다 짧음 (6km로 적힘, 실제 7.5km)
     check("20 길이 자료 짧음 → 종점까지 유지", abs((sec.last?.s ?? 0) - 9500) < 60 && zeroEarly == 0,
           "끝 \(Int((sec.last?.s ?? 0) - 9500))m, 남은 거리 0 미리 표시 \(zeroEarly)초")
 }
+do {   // 21b 곧은 구간(1.8km) 시점 300m 뒤 옆길로 꺾음 — 실제 양재대로 주행에서 꺾은 뒤 2분 남았던 경우
+    let straight = Road(parts: [(6000, 0)])
+    let pS = straight.offset(2000, 6), pE = straight.offset(3800, 6)
+    let cs = [cam(pS, limit: 60, hw: false, start: true, length: 1760, endAt: pE), cam(pE, limit: 60, hw: false, end: true, length: 1760)]
+    let turnRoad = Road(parts: [(2300, 0), (25, -90), (2000, 0)])
+    let r = run(Drive(road: turnRoad, speed: constant(40), startS: 1400, endS: 3600), ListSource(cs))
+    let sec = r.filter { isSection($0.out.card) }
+    check("21b 곧은 구간 중간에 옆길로 꺾음 → 250m 안에 종료", !sec.isEmpty && (sec.last?.s ?? 1e9) < 2325 + 250,
+          "구간 카드 끝 s=\(Int(sec.last?.s ?? 0)) (꺾은 곳 2300)")
+}
 do {   // 21 구간 중간에 나감 (4km 지점에서 다른 길)
     let exitRoad = Road(parts: [(1500, 0), (3000, 25), (1000, 0), (400, 70), (3000, 0)])
     let cs = sectionCams(2000, 9500, limit: 100)
@@ -458,8 +468,15 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
         var prevM: Double? = nil
         while pos < d + 300 {
             t += 1; pos += v / 3.6
-            let la = s.lat + uy * pos / 110_540, lo = s.lon + ux * pos / mxs
-            let o = g.update(t: t, lat: la, lon: lo, accuracy: 6, course: course, speed: v)
+            // 시점까지는 카메라가 놓인 도로 방향으로 다가가고, 시점부터 종점까지는 직선
+            var ax = ux, ay = uy, crs = course
+            if pos < 0, let b0 = s.bearing {
+                var b = b0
+                if !s.oneway { var dd = abs(b - course).truncatingRemainder(dividingBy: 360); if dd > 180 { dd = 360 - dd }; if dd > 90 { b = (b + 180).truncatingRemainder(dividingBy: 360) } }
+                ax = sin(b * .pi / 180); ay = cos(b * .pi / 180); crs = b
+            }
+            let la = s.lat + ay * pos / 110_540, lo = s.lon + ax * pos / mxs
+            let o = g.update(t: t, lat: la, lon: lo, accuracy: 6, course: crs, speed: v)
             let now = isSection(o.card)
             if now { sawSec = true; if let m = meters(o.card), pos > 0, abs(m - (s.length - pos)) > max(150, 0.06 * s.length) && abs(m - (d - pos)) > 150 { remGood = false } }
             if inSec && !now { endedNear = abs(pos - d) < 250 }
@@ -513,15 +530,25 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
                 if passed[key] == nil || d < passed[key]!.d { passed[key] = (d, k, cam) }
             }
         }
-        var hit = 0
+        var hit = 0, opposite = 0
         for (_, p) in passed.sorted(by: { $0.value.k < $1.value.k }) {
             let k = p.k
+            // 지날 때 진행 방향(앞뒤 위치로 계산)이 카메라가 찍는 방향과 다르면 반대편 차로 카메라 → 안 뜨는 게 맞음
+            let f0 = fixes[max(0, k - 4)], f1 = fixes[min(fixes.count - 1, k + 4)]
+            if SpeedGuide.dist(f0.lat, f0.lon, f1.lat, f1.lon) > 15 {
+                let h = SpeedGuide.bearing(f0.lat, f0.lon, f1.lat, f1.lon)
+                if !p.cam.headingFits(h) {
+                    opposite += 1
+                    print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 반대 방향 카메라 (카메라 %.0f°, 차 %.0f°) 안 뜨는 게 맞음", hms(fixes[k].t), p.cam.limit, p.d, p.cam.bearing ?? -1, h))
+                    continue
+                }
+            }
             let window = fixes[max(0, k - 40)...min(fixes.count - 1, k + 2)]
             let ok = window.contains { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
         }
-        check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count, "\(hit)/\(passed.count)")
+        check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count - opposite, "\(hit)/\(passed.count - opposite) (반대 방향 \(opposite)곳 제외)")
     }
 
 }

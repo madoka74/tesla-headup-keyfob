@@ -107,6 +107,7 @@ public final class SpeedGuide {
         let startT: Double
         var traveled: Double
         var minEnd: Double
+        var offLine = 0                   // 곧은 구간에서 시점–종점 선 밖으로 크게 벗어난 연속 횟수
     }
     private var section: Section?
 
@@ -204,6 +205,14 @@ public final class SpeedGuide {
                 let allow = s.cam.length > 0 ? max(400, 0.12 * ref) : max(800, 0.35 * ref)
                 if excess > allow { end = "길 벗어남" }
                 if s.minEnd < 80 && d > s.minEnd + 60 && target == nil { end = "종점 지나 멀어짐" }
+                // 시점–종점이 거의 곧은 구간이면 그 선에서 옆으로 크게 벗어났을 때 바로 끝냄
+                // (구간 중간에 옆길로 꺾어 나간 경우 — 실제 주행에서 꺾은 뒤 2분 가까이 카드가 남았음)
+                if d0 >= 0.85 * ref, fix {
+                    let g = Self.geo(s.cam.lat, s.cam.lon, Self.bearing(s.cam.lat, s.cam.lon, s.cam.endLat, s.cam.endLon), a, b)
+                    let side = abs(g.lateral)
+                    s.offLine = (side > max(100, 0.06 * ref) && g.along > -50) ? s.offLine + 1 : 0
+                    if s.offLine >= 3 { end = "길 벗어남(옆으로 \(Int(side))m)" }
+                }
             }
             let cap = s.cam.hasEnd ? ref * 1.3 : (s.cam.length > 0 ? s.cam.length : 20_000)
             if s.traveled > cap * 1.15 + 500 { end = "길이 초과" }
@@ -344,6 +353,13 @@ public final class SpeedGuide {
         let d = hypot(x, y)
         let ang = d > 0 ? abs(atan2(lateral, along)) * 180 / .pi : 0
         return (d, along, lateral, ang)
+    }
+
+    /// 한 점에서 다른 점으로 가는 방향(도, 0=북)
+    static func bearing(_ a1: Double, _ o1: Double, _ a2: Double, _ o2: Double) -> Double {
+        let mx = 111_320 * cos(a1 * .pi / 180)
+        let b = atan2((o2 - o1) * mx, (a2 - a1) * 110_540) * 180 / .pi
+        return (b + 360).truncatingRemainder(dividingBy: 360)
     }
 
     static func move(_ a: Double, _ o: Double, _ course: Double, _ m: Double) -> (Double, Double) {
