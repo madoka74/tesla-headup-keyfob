@@ -251,6 +251,15 @@ public final class SpeedGuide {
                 let lim = x.0.lateralLimits
                 return m >= -lim.left && m <= lim.right
             }.sorted { $0.1 < $1.1 }
+            // 잡은 카메라 바로 뒤(50m 안)에 더 낮은 제한 카메라가 확인되면 그쪽으로 바꿈 (50 바로 뒤 어린이 보호 30 등)
+            if let tg = target, !tg.sectionStart, !tg.sectionEnd,
+               let low = ready.filter({ !$0.0.sectionStart && !$0.0.sectionEnd && $0.0.limit < tg.limit && abs($0.1 - targetDist) < 50 })
+                   .min(by: { $0.0.limit < $1.0.limit }) {
+                recent.append((tg, t))
+                let v = votes[Self.key(low.0)]!
+                target = low.0; targetDist = low.1; misses = 0; trackLat = (v.n, v.lat)
+                log?("바꿈: 바로 뒤 더 낮은 제한 \(low.0.limit) \(Int(low.1))m 앞")
+            }
             if target == nil, var best = ready.first {
                 // 같은 자리(50m 안)에 구간 시점·종점 카메라가 있으면 그쪽을 잡음
                 let near = ready.filter { $0.1 - best.1 < 50 }
