@@ -274,6 +274,14 @@ do {   // 10 연속 카메라 200m 간격
     let gap = r.filter { $0.s > 1505 && $0.s < 1700 && !isSpot($0.out.card) }.count
     check("10 연속 카메라 200m 간격", second != nil && gap <= 1, "두 번째 카드 \(second.map { Int(1700 - $0.s) } ?? -1)m 전부터, 사이 빈 시간 \(gap)초")
 }
+do {   // 10b 일반 50 바로 25m 뒤 30 (실제 서운로 앞) → 처음부터 30 카드
+    let c1 = cam(straight.offset(1500, 6), limit: 50), c2 = cam(straight.offset(1525, 6), limit: 30)
+    let r = run(Drive(road: straight, speed: constant(45), startS: 1000, endS: 1600), ListSource([c1, c2]))
+    let first30 = r.first { if case .spot(let l, _, _) = $0.out.card { return l == 30 }; return false }
+    let any50 = r.contains { if case .spot(let l, _, _) = $0.out.card { return l == 50 }; return false }
+    check("10b 50 바로 뒤 30 → 30을 먼저", first30.map { 1525 - $0.s > 150 } ?? false && !any50,
+          "30 카드 \(first30.map { Int(1525 - $0.s) } ?? -1)m 전부터, 50 카드 \(any50 ? "보임" : "안 보임")")
+}
 do {   // 11 접근 중 다른 길로 빠짐 (카메라 250m 전에서 30° 갈라짐)
     let road = Road(parts: [(1250, 0), (150, 35), (800, 0)])
     let c = cam(straight.offset(1500, 6), limit: 60)

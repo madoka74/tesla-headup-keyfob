@@ -256,6 +256,9 @@ public final class SpeedGuide {
                 let near = ready.filter { $0.1 - best.1 < 50 }
                 if section != nil, let e = near.first(where: { $0.0.sectionEnd && self.isOurEnd($0.0) }) { best = e }
                 else if let st = near.first(where: { $0.0.sectionStart && self.endAhead($0.0, a, b, c) }) { best = st }
+                // 50m 안에 카메라가 여럿이면(일반 50 바로 뒤 어린이 보호 30 등) 더 낮은 제한을 먼저 보여줌 — 늦게 바뀌지 않게
+                else if let low = near.filter({ !$0.0.sectionStart && !$0.0.sectionEnd }).min(by: { $0.0.limit < $1.0.limit }),
+                        low.0.limit < best.0.limit { best = low }
                 let v = votes[Self.key(best.0)]!
                 target = best.0; targetDist = best.1; misses = 0; trackLat = (v.n, v.lat)
                 log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
