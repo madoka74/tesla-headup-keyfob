@@ -47,12 +47,21 @@ public struct GuideCamera: Equatable {
     }
 
     /// 진행 방향이 카메라 도로 방향과 맞는지 (도로에 맞춘 카메라만 확인 — 옆길·교차 도로·반대편 일방통행 제외)
-    func headingFits(_ course: Double) -> Bool {
-        guard let b = bearing else { return true }
+    func headingDiff(_ course: Double) -> Double {
+        guard let b = bearing else { return 0 }
         var d = abs(course - b).truncatingRemainder(dividingBy: 360)
         if d > 180 { d = 360 - d }
         if !oneway { d = min(d, 180 - d) }
-        return d <= 35
+        return d
+    }
+    /// 진행 방향이 카메라가 찍는 도로 방향과 맞는지.
+    /// toward: 차에서 카메라로 가는 방향 — 굽은 길로 다가갈 땐 지금 진행 방향보다 이게 도로 방향에 가까움
+    /// (v0.9.1 실차: 굽은 길에서 35°를 넘어 카드가 늦게 뜬 곳이 있었음)
+    func headingFits(_ course: Double, toward: Double? = nil) -> Bool {
+        let d = headingDiff(course)
+        if d <= 35 { return true }
+        if let tw = toward, headingDiff(tw) <= 30, d <= 65 { return true }
+        return false
     }
     public var lead: Double { highway ? 500 : 300 }
     var hasEnd: Bool { endLat != 0 && endLon != 0 }
@@ -179,7 +188,7 @@ public final class SpeedGuide {
                 // 카메라와 다른 쪽으로 가고 있으면(각도 60° 넘음, 옆으로 크게 벗어남) 놓음 — 주차장에서 돌거나 다른 길로 빠질 때
                 let lim = tg.lateralLimits
                 let off = g.along > 10 && v >= 5 && (g.angle > 60 || g.lateral < -lim.left - 25 || g.lateral > lim.right + 25
-                                                       || (fixCourse != nil && !tg.headingFits(c)))
+                                                       || (fixCourse != nil && !tg.headingFits(c, toward: Self.bearing(a, b, tg.lat, tg.lon))))
                 misses = (fix && off) ? misses + 1 : 0
                 if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
                 let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
@@ -241,7 +250,7 @@ public final class SpeedGuide {
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
                 // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
                 let lim = cam.lateralLimits
-                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle, cam.headingFits(c),
+                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
                       g.lateral >= -lim.left - 8, g.lateral <= lim.right + 8 else { continue }
                 ok.append((cam, g.along, max(-60, min(60, g.lateral))))
             }

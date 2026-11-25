@@ -256,6 +256,19 @@ do {   // 8 곡선 도로(반경 약 400m)로 접근
     let first = sp.map { 1300 - $0.first.s } ?? -1
     check("08 곡선 도로(반경 400m) 접근 (늦어도 120m 전)", first >= 120, "카드 시작 \(Int(first))m 전 (도로 거리)")
 }
+do {   // 8b 같은 곡선 + 도로 방향을 아는 일방 카메라 (v0.9.1 실차: 굽은 길에서 방향 35° 넘어 늦게 뜸)
+    let curve = Road(parts: [(800, 0), (700, 100), (800, 0)])
+    let p0 = curve.offset(1300, 6), (la, lo) = toLL(p0.0, p0.1)
+    let c = GuideCamera(lat: la, lon: lo, limit: 60, highway: false, bearing: curve.at(1300).h, oneway: true)
+    let r = run(Drive(road: curve, speed: constant(55), startS: 600, endS: 1600), ListSource([c]))
+    let sp = cardSpan(r, isSpot)
+    let first = sp.map { 1300 - $0.first.s } ?? -1
+    check("08b 곡선 도로 + 도로 방향 아는 카메라 (늦어도 200m 전)", first >= 200, "카드 시작 \(Int(first))m 전 (도로 거리)")
+    // 반대 방향 일방 카메라는 곡선에서도 안 뜸
+    let c2 = GuideCamera(lat: la, lon: lo, limit: 60, highway: false, bearing: (curve.at(1300).h + 180).truncatingRemainder(dividingBy: 360), oneway: true)
+    let r2 = run(Drive(road: curve, speed: constant(55), startS: 600, endS: 1600), ListSource([c2]))
+    check("08c 곡선 도로 반대 방향 일방 카메라 → 안 뜸", cardSpan(r2, isSpot) == nil, "카드 \(cardSpan(r2, isSpot) == nil ? "없음" : "뜸")")
+}
 do {   // 9 터널 안 카메라 (GPS 없음 700m, 카메라 터널 중간)
     let c = cam(straight.offset(1600, 4), limit: 80)
     let r = run(Drive(road: straight, speed: constant(85), tunnels: [(1300, 2000)], startS: 800, endS: 2200), ListSource([c]))
