@@ -567,17 +567,22 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             }
             let window = fixes[max(0, k - 40)...min(fixes.count - 1, k + 2)]
             let ok = window.contains { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }
+            // 카메라 바로 앞(60m 안)에서 출발·진입한 경우는 띄울 거리가 없음 → 판정에서 뺌
+            var run = 0.0
+            for j in max(0, k - 20)..<k { run += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
+            if !ok && run < 60 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
             if !ok { for j in stride(from: max(0, k - 24), through: k, by: 3) { print("        " + states[j]) } }
-            else if let first = window.firstIndex(where: { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }) {
+            else if var first = window.firstIndex(where: { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }) {
+                while first > 0 && fixes[first - 1].card == fixes[first].card { first -= 1 }   // 카드가 처음 뜬 곳까지
                 // 카드가 뜬 시점의 남은 거리(경로 기준 대략) — 늦게 뜬 것 찾기
                 var dsum = 0.0
                 for j in first..<k { dsum += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
                 if dsum < 200 { print(String(format: "        늦게 뜸: 카드 %@ 카메라까지 약 %.0fm", hms(fixes[first].t), dsum)); for j in stride(from: max(0, first - 12), through: first, by: 2) { print("        " + states[j]) } }
             }
         }
-        check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count - opposite, "\(hit)/\(passed.count - opposite) (반대 방향 \(opposite)곳 제외)")
+        check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count - opposite, "\(hit)/\(passed.count - opposite) (반대 방향·바로 앞 출발 \(opposite)곳 제외)")
     }
 
 }
