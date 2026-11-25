@@ -124,7 +124,7 @@ public final class SpeedGuide {
     private var speeding = false
     // 후보가 연속으로 조건을 만족한 횟수 (GPS 흔들림으로 한 번 들어온 것은 무시)
     private var votes: [String: (n: Int, lat: Double)] = [:]   // 횟수, 옆 거리 합
-    private var trackLat = (n: 0, sum: 0.0)                      // 잡은 카메라의 옆 거리 누적
+    private var trackLat = (n: 0, sum: 0.0)                      // 잡은 카메라의 옆 거리 (sum = 최근 값 위주 평균)
     private var misses = 0
     /// 시뮬레이션용 기록
     public var log: ((String) -> Void)?
@@ -143,7 +143,7 @@ public final class SpeedGuide {
         out += " | 대상 " + (target.map { cam($0) + String(format: " 남은%.0f", targetDist) } ?? "없음")
         if let s = section { out += String(format: " | 구간 달린%.0f 종점최소%.0f ", s.traveled, s.minEnd) + cam(s.cam) }
         out += " | 최근 지난 " + recent.map { String(format: "%@(%.0f초 전)", cam($0.cam), t - $0.t) }.joined(separator: ", ")
-        out += " | 세는 중 " + votes.map { "\($0.key) \($0.value.n)회 옆평균\(Int($0.value.lat / Double(max($0.value.n, 1))))" }.joined(separator: ", ")
+        out += " | 세는 중 " + votes.map { "\($0.key) \($0.value.n)회 옆평균\(Int($0.value.lat))" }.joined(separator: ", ")
         return out
     }
 
@@ -187,11 +187,12 @@ public final class SpeedGuide {
                 targetDist = g.along
                 // 카메라와 다른 쪽으로 가고 있으면(각도 60° 넘음, 옆으로 크게 벗어남) 놓음 — 주차장에서 돌거나 다른 길로 빠질 때
                 let lim = tg.lateralLimits
-                let off = g.along > 10 && v >= 5 && (g.angle > 60 || g.lateral < -lim.left - 25 || g.lateral > lim.right + 25
+                let arc = Self.onArc(tg, a, b, c, g)
+                let off = g.along > 10 && v >= 5 && (g.angle > 60 || (!arc && (g.lateral < -lim.left - 25 || g.lateral > lim.right + 25))
                                                        || (fixCourse != nil && !tg.headingFits(c, toward: Self.bearing(a, b, tg.lat, tg.lon))))
                 misses = (fix && off) ? misses + 1 : 0
-                if fix && g.along > 30 { trackLat.n += 1; trackLat.sum += max(-60, min(60, g.lateral)) }
-                let meanLat = trackLat.sum / Double(max(trackLat.n, 1))
+                if fix && g.along > 30 { trackLat.sum = Self.ema(trackLat.sum, arc ? 0 : max(-60, min(60, g.lateral)), n: trackLat.n); trackLat.n += 1 }
+                let meanLat = trackLat.sum
                 if trackLat.n >= 6 && (meanLat < -lim.left - 10 || meanLat > lim.right + 10) { misses = 2 }
                 if g.along < Self.behind { pass(tg, t: t, speed: v) }
                 else if g.dist > tg.lead + 250 { log?("놓음: 멀어짐"); target = nil }        // 다른 길로 감
@@ -250,12 +251,13 @@ public final class SpeedGuide {
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
                 // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
                 let lim = cam.lateralLimits
-                guard g.along > 5, g.along <= cam.lead + 90, g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
-                      g.lateral >= -lim.left - 8, g.lateral <= lim.right + 8 else { continue }
-                ok.append((cam, g.along, max(-60, min(60, g.lateral))))
+                let arc = Self.onArc(cam, a, b, c, g)
+                guard g.along > 5, g.along <= cam.lead + 90, arc || g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
+                      arc || (g.lateral >= -lim.left - 8 && g.lateral <= lim.right + 8) else { continue }
+                ok.append((cam, g.along, arc ? 0 : max(-60, min(60, g.lateral))))
             }
             var next: [String: (n: Int, lat: Double)] = [:]
-            for (cam, _, l) in ok { let k = Self.key(cam); let o = votes[k] ?? (0, 0); next[k] = (o.n + 1, o.lat + l) }
+            for (cam, _, l) in ok { let k = Self.key(cam); let o = votes[k] ?? (0, 0); next[k] = (o.n + 1, Self.ema(o.lat, l, n: o.n)) }
             votes = next
             // 정확도가 나쁘면 더 여러 번 보고, 옆 거리는 평균으로 판단
             let need = !fix ? 1 : ((accuracy ?? 99) > 10 ? 4 : 3)
@@ -263,7 +265,7 @@ public final class SpeedGuide {
             let acc = fix ? min(accuracy ?? 10, 30) : 10
             let ready = ok.filter { x in
                 guard let v = votes[Self.key(x.0)], v.n >= need else { return false }
-                let m = v.lat / Double(v.n)
+                let m = v.lat
                 _ = acc
                 let lim = x.0.lateralLimits
                 return m >= -lim.left && m <= lim.right
@@ -310,6 +312,10 @@ public final class SpeedGuide {
             }
             if let tg = target, tg.sectionEnd, isOurEnd(tg) { remain = max(0, targetDist) }   // 이 구간의 종점일 때만
             card = .section(limit: s.cam.limit, avg: avg, meters: remain)
+            // 구간 안에서 더 낮은 제한의 일반 카메라(어린이 보호구역 등)가 다가오면 그 카드를 보여줌
+            if let tg = target, !tg.sectionStart, !tg.sectionEnd, targetDist <= tg.lead, tg.limit < s.cam.limit {
+                card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: false)
+            }
             let nearEnd = (remain ?? .infinity) <= s.cam.lead
             over = exceeds(avg, s.cam.limit) || (nearEnd && exceeds(speed, s.cam.limit))
             if let tg = target, !tg.sectionEnd, targetDist <= tg.lead { over = over || exceeds(speed, tg.limit) }
@@ -355,6 +361,24 @@ public final class SpeedGuide {
     }
     static func sameEnd(_ a: GuideCamera, _ b: GuideCamera) -> Bool {
         a.hasEnd && b.hasEnd && dist(a.endLat, a.endLon, b.endLat, b.endLon) < 150 && dist(a.lat, a.lon, b.lat, b.lon) < 150
+    }
+
+    /// 옆 거리 평균: 처음부터의 평균이 아니라 최근 값 위주 — 멀리서는 방향 오차로 옆 거리가 부풀어
+    /// 가까이 와서 제대로 맞아도 평균이 한도를 못 내려와 끝까지 안 뜨던 문제 (v0.9.1 실차 서초 30 카메라)
+    static func ema(_ old: Double, _ x: Double, n: Int) -> Double { n == 0 ? x : old * 0.6 + x * 0.4 }
+
+    /// 굽은 길: 지금 진행 방향에서 카메라 도로 방향으로 부드럽게 도는 길 위에 카메라가 있는지.
+    /// 원호라면 차→카메라 방향은 두 방향의 가운데가 됨. 이때는 직선 기준 '옆 거리'가 커도 같은 길로 봄.
+    /// (옆길 카메라는 도로 방향이 90° 꺾여 가운데 방향과 안 맞고, 평행한 옆 도로는 방향이 같아 가운데=진행 방향이라 안 맞음)
+    static func onArc(_ cam: GuideCamera, _ a: Double, _ b: Double, _ c: Double,
+                      _ g: (dist: Double, along: Double, lateral: Double, angle: Double)) -> Bool {
+        guard var h1 = cam.bearing, g.along > 40, g.along < 600 else { return false }
+        func sd(_ x: Double) -> Double { var d = (x + 540).truncatingRemainder(dividingBy: 360) - 180; if d < -180 { d += 360 }; return d }
+        if !cam.oneway && abs(sd(h1 - c)) > 90 { h1 = (h1 + 180).truncatingRemainder(dividingBy: 360) }
+        let turn = sd(h1 - c)
+        guard abs(turn) >= 10, abs(turn) <= 100 else { return false }
+        let chord = bearing(a, b, cam.lat, cam.lon)
+        return abs(sd(chord - (c + turn / 2))) <= 7 && abs(g.lateral) <= 0.5 * g.along
     }
 
     static func key(_ c: GuideCamera) -> String { "\(Int(c.lat * 1e6)),\(Int(c.lon * 1e6)),\(c.limit)" }
