@@ -63,6 +63,7 @@ final class CarStore: ObservableObject {
     private var lastShift = ""                 // 마지막으로 알게 된 기어 (P/R/N/D)
     private var appStartAt = Date()
     private var notPlayingSince: Date?
+    private var emptyTitleSince: Date?
     private var lastShiftAt = Date.distantPast
     private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
     private var gpsKmh: Double?, gpsAt = Date.distantPast
@@ -166,7 +167,9 @@ final class CarStore: ObservableObject {
         let now = Date()
         // 블루투스가 잠깐 끊겼다 다시 붙는 동안(60초)은 마지막 값을 그대로 둠 — 자켓·버튼이 깜빡이지 않게
         if link != .connected, let d = disconnectedAt, now.timeIntervalSince(d) < 60 { return }
-        if now.timeIntervalSince(mediaAt) > 20, mediaPlaying { mediaPlaying = false; DriveLog.shared.log("음악 정보 20초 없음 → 멈춤으로") }
+        // 음악은 '정보가 안 온다'는 이유로 지우지 않음 — 블루투스가 끊기거나 응답이 늦어도 차에서 음악은 계속 나오고 있음.
+        // 차가 '멈춤'이라고 알려 올 때만(6초 이어질 때) 내림. 10분 넘게 소식이 없으면(차를 떠남) 그때 내림.
+        if now.timeIntervalSince(mediaAt) > 600, mediaPlaying { mediaPlaying = false; DriveLog.shared.log("음악 정보 10분 없음 → 멈춤으로") }
         if now.timeIntervalSince(cabinAt) > 20 {
             if insideC != nil { insideC = nil }
             if outsideC != nil { outsideC = nil }
@@ -216,11 +219,26 @@ final class CarStore: ObservableObject {
         let al = (j["album"] as? String) ?? ""
         let st = (j["station"] as? String) ?? ""
         if a.isEmpty && !st.isEmpty { a = st }
+        // 곡이 바뀌는 순간 차가 잠깐 빈 제목을 보냄 → 바로 지우지 않고 8초 이어질 때만 비움
+        if t.isEmpty && !title.isEmpty {
+            if emptyTitleSince == nil { emptyTitleSince = Date() }
+            if Date().timeIntervalSince(emptyTitleSince!) < 8 { return }
+        } else { emptyTitleSince = nil }
         guard t != title || a != artist || al != album else { return }
+        let sameAlbum = !al.isEmpty && al == album && a == artist
         title = t; artist = a; album = al
-        Artwork.fetch(title: t, artist: a, album: al) { [weak self] img in
+        DriveLog.shared.log("곡: \(t) — \(a)\(al.isEmpty ? "" : " [\(al)]")")
+        // 새 자켓을 찾는 동안엔 앞 자켓을 그대로 둠(같은 앨범이면 찾지 못해도 그대로). 찾으면 바꿈.
+        let t0 = Date()
+        Artwork.fetch(title: t, artist: a, album: al) { [weak self] img, why in
             guard let self, self.title == t, self.artist == a else { return }
-            withAnimation(.easeInOut(duration: 0.4)) { self.artwork = img }
+            if let img {
+                DriveLog.shared.log(String(format: "자켓 찾음 %.1f초", Date().timeIntervalSince(t0)))
+                withAnimation(.easeInOut(duration: 0.4)) { self.artwork = img }
+            } else {
+                DriveLog.shared.log("자켓 못 찾음: \(why)")
+                if !sameAlbum { withAnimation(.easeInOut(duration: 0.4)) { self.artwork = nil } }
+            }
         }
     }
 

@@ -14,13 +14,15 @@ enum LinkState: Equatable {
 /// Go 쪽(Teslable)이 차로 보낼 묶음을 넘겨주는 통로
 final class BLETransport: NSObject, TeslableTransportProtocol {
     weak var link: TeslaLink?
+    /// 이 통로가 만들어진 블루투스 연결 — 끊긴 뒤 남은 예전 세션이 새 연결에 쓰거나 새 연결을 끊지 않게
+    weak var peripheral: CBPeripheral?
     func write(_ frame: Data?) throws {
-        guard let f = frame, let l = link else {
+        guard let f = frame, let l = link, l.isCurrent(self) else {
             throw NSError(domain: "ble", code: 1, userInfo: [NSLocalizedDescriptionKey: "연결 없음"])
         }
-        l.enqueueWrite(f)
+        l.enqueueWrite(f, from: self)
     }
-    func close() { link?.dropConnection() }
+    func close() { link?.transportClosed(self) }
 }
 
 /// 차와의 블루투스 연결 + 상태 읽기 반복 + 명령
@@ -112,7 +114,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private func teardown(cancel: Bool = true) {
         if cm.isScanning { cm.stopScan() }
         lock.lock(); _gen += 1; let c = _client; _client = nil; _ready = false; lock.unlock()
-        if let c { pollQ.async { c.disconnect() } }
+        if let c { DispatchQueue.global(qos: .utility).async { c.disconnect() } }   // 예전 세션 정리는 따로 (새 세션을 막지 않게)
         if cancel, let p = peripheral, p.state != .disconnected {
             cancelling.insert(ObjectIdentifier(p))
             cm.cancelPeripheralConnection(p)
@@ -122,11 +124,22 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         pending.removeAll()
         writing = false
         transport = nil
+        tlock.lock(); _transport = nil; tlock.unlock()
+        lastRx = nil
     }
 
-    /// Go 쪽이 연결을 닫을 때
-    func dropConnection() {
-        q.async { if let p = self.peripheral { self.cm.cancelPeripheralConnection(p) } }
+    /// 지금 쓰는 통로인지 (예전 세션의 통로면 거짓)
+    private let tlock = NSLock()
+    private weak var _transport: BLETransport?
+    func isCurrent(_ t: BLETransport) -> Bool { tlock.lock(); defer { tlock.unlock() }; return _transport === t }
+
+    /// Go 쪽이 통로를 닫을 때 — 지금 쓰는 통로일 때만 연결을 다시 맺음.
+    /// (예전엔 끊긴 뒤 늦게 정리되는 예전 세션이 '지금 연결'을 끊어, 다시 붙자마자 또 끊기는 일이 반복됐음)
+    func transportClosed(_ t: BLETransport) {
+        q.async {
+            guard self.isCurrent(t), t.peripheral === self.peripheral, self.peripheral != nil else { return }
+            self.reconnect("세션이 연결을 닫음")
+        }
     }
 
     private func setState(_ s: LinkState) {
@@ -168,7 +181,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         // 앱이 일부러 끊은 것의 알림이면 무시 (예전엔 이걸 새 끊김으로 보고 방금 다시 붙인 연결까지 끊어 40초 넘게 못 붙은 적이 있음)
         if cancelling.remove(ObjectIdentifier(p)) != nil { return }
         guard p === peripheral else { return }      // 지금 쓰는 연결이 아니면 무시
-        retryLater("끊김: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "이유 없음"))
+        retryLater("끊김: " + (error.map { "\(($0 as NSError).code) \($0.localizedDescription)" } ?? "이유 없음") + (rssi.map { " (마지막 신호 \($0)dBm)" } ?? ""))
     }
 
     /// 끊기면 바로 다시 (아는 차는 스캔 없이 연결 요청)
@@ -187,6 +200,31 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         guard wanted else { return }
         setState(.connecting)
         q.asyncAfter(deadline: .now() + 0.5) { self.kick() }
+    }
+
+    /// 차에서 받은 마지막 시각 (q에서만)
+    private var lastRx: Date?
+    private var rssiAt = Date.distantPast
+    /// 붙어 있는데 차가 8초 넘게 아무것도 안 보내면(1초에 몇 번씩 묻고 있으므로 정상이면 계속 옴) 바로 다시 연결.
+    /// iOS가 끊김을 알아차릴 때까지(20~30초) 기다리지 않음 — 그동안 음악·위치가 멈춰 있었음
+    private func watch(gen g: Int) {
+        q.asyncAfter(deadline: .now() + 1) {
+            self.lock.lock(); let cur = g == self._gen; self.lock.unlock()
+            guard cur, let p = self.peripheral else { return }
+            if Date().timeIntervalSince(self.rssiAt) > 20 { self.rssiAt = Date(); p.readRSSI() }
+            if let r = self.lastRx, Date().timeIntervalSince(r) > 8 {
+                self.reconnect(String(format: "차 응답 %.0f초 없음 (신호 %@)", Date().timeIntervalSince(r), self.rssi.map { "\($0)dBm" } ?? "-"))
+                return
+            }
+            self.watch(gen: g)
+        }
+    }
+    private var rssi: Int?
+    func peripheral(_ p: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard error == nil else { return }
+        let v = RSSI.intValue
+        if rssi.map({ abs($0 - v) >= 8 }) ?? true || v < -85 { DriveLog.shared.log("블루투스 신호 \(v)dBm") }
+        rssi = v
     }
 
     /// 명령 직후: 상태를 12초 동안 더 자주 읽어 화면이 빨리 따라오게
@@ -209,10 +247,13 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         guard c.uuid == Self.fromCarUUID, c.isNotifying, error == nil else { reconnect("알림 켜기 실패"); return }
         let t = BLETransport()
         t.link = self
+        t.peripheral = p
         transport = t
+        tlock.lock(); _transport = t; tlock.unlock()
         let v = vin
         lock.lock(); _gen += 1; let g = _gen; lock.unlock()
-        pollQ.async {
+        // 세션마다 따로 돌림 — 예전 세션이 응답을 기다리며 막혀 있어도 새 세션이 바로 시작되게
+        Thread.detachNewThread {
             var err: NSError?
             guard let c = TeslableNewClient(v, KeyStore.privateScalar(), t, &err) else {
                 self.q.async { self.reconnect("세션 만들기 실패") }
@@ -227,7 +268,8 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard c.uuid == Self.fromCarUUID, let d = c.value else { return }
+        guard c.uuid == Self.fromCarUUID, p === peripheral, let d = c.value else { return }
+        lastRx = Date()
         client()?.feed(d)
     }
 
@@ -238,9 +280,9 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     /// 길이 머리가 붙은 묶음을 연결 MTU 크기로 잘라 순서대로 씀
-    func enqueueWrite(_ frame: Data) {
+    func enqueueWrite(_ frame: Data, from t: BLETransport) {
         q.async {
-            guard let p = self.peripheral else { return }
+            guard let p = self.peripheral, self.isCurrent(t), t.peripheral === p else { return }
             let mtu = max(20, p.maximumWriteValueLength(for: .withoutResponse))
             var i = frame.startIndex
             while i < frame.endIndex {
@@ -274,6 +316,13 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         setState(.connected)
 
         var info = false, infoFails = 0, asleep = false
+        q.async { self.lastRx = Date(); self.watch(gen: g) }
+        // 오래 걸린 읽기는 기록 (블루투스가 끊기기 전에 응답이 느려지는지 보기 위해)
+        func timed<T>(_ name: String, _ f: () -> T) -> T {
+            let t0 = Date(); let r = f(); let dt = Date().timeIntervalSince(t0)
+            if dt > 2 { DriveLog.shared.log(String(format: "블루투스 느림: %@ %.1f초", name, dt)) }
+            return r
+        }
         var tBody = Date.distantPast, tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
         var tCabin = Date.distantPast
         while isCurrent(g) {
@@ -282,45 +331,46 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             if refresh { tMedia = .distantPast; tCabin = .distantPast }
             if refresh || now.timeIntervalSince(tBody) >= (fast ? 0.5 : 1.5) {
                 tBody = now
-                if let j = Self.json(c.bodyStatus()), j["err"] == nil {
+                if let j = Self.json(timed("문 상태") { c.bodyStatus() }), j["err"] == nil {
                     asleep = (j["asleep"] as? Bool) ?? false
                     DispatchQueue.main.async { self.store?.applyBody(j) }
                 }
             }
             if !info && !asleep && now.timeIntervalSince(tInfo) >= 8 {
                 tInfo = now
-                info = (try? c.startInfotainment()) != nil
+                info = timed("인포테인먼트 세션") { (try? c.startInfotainment()) != nil }
+                if !info { DriveLog.shared.log("인포테인먼트 세션 실패") }
                 if info { tTire = .distantPast; tMedia = .distantPast }
             }
             if info {
                 if now.timeIntervalSince(tDrive) >= 1 {
                     tDrive = now
-                    if let j = Self.json(c.drive()), j["err"] == nil {
+                    if let j = Self.json(timed("기어·속도") { c.drive() }), j["err"] == nil {
                         infoFails = 0
                         let k = (j["kmh"] as? Double) ?? -1
                         let sh = (j["shift"] as? String) ?? ""
                         DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
                     } else { infoFails += 1 }
                     // 차 위치: 차가 GPS·바퀴·관성으로 보정한 값 (휴대폰 GPS보다 도심에서 정확) — 과속 안내에 우선 사용
-                    if let j = Self.json(c.location()), j["err"] == nil {
+                    if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyCarLocation(j) }
                     }
                 }
                 if now.timeIntervalSince(tMedia) >= 3 {
                     tMedia = now
-                    if let j = Self.json(c.media()), j["err"] == nil {
+                    if let j = Self.json(timed("음악") { c.media() }), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyMedia(j) }
                     }
                 }
                 if now.timeIntervalSince(tCabin) >= (fast ? 1 : 4) {   // 실내 온도·창문·공조 등 (명령 직후엔 1초마다)
                     tCabin = now
-                    if let j = Self.json(c.cabin()), j["err"] == nil {
+                    if let j = Self.json(timed("실내") { c.cabin() }), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyCabin(j) }
                     }
                 }
                 if now.timeIntervalSince(tTire) >= 60 {   // 공기압은 1분에 한 번
                     tTire = now
-                    if let j = Self.json(c.tirePressure()), j["err"] == nil {
+                    if let j = Self.json(timed("공기압") { c.tirePressure() }), j["err"] == nil {
                         DispatchQueue.main.async { self.store?.applyTires(j) }
                     }
                 }

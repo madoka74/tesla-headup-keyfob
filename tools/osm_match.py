@@ -154,6 +154,27 @@ def match(cams, pbf):
             c['snap'], c['off'], c['brg'], c['cls'], c['oneway'] = best[1], best[2], best[3], best[4], best[5]
             c['grade'], c['way'] = best[6], best[7]
             matched += 1
+            # 중앙분리대로 나뉜 도로(일방 두 줄)는 카메라 좌표(주소 기준)로는 어느 쪽 차로인지 알 수 없음
+            # → 반대 방향 일방 도로가 원래 좌표 45m 안에 있으면 방향을 모르는 것으로(양방향처럼) 둠.
+            #   (v0.9.1 실차: 실제로 지나간 카메라를 반대편으로 잘못 붙여 안 띄운 곳이 여러 곳)
+            if best[5]:
+                for da in (-1, 0, 1):
+                    for db in (-1, 0, 1):
+                        for s in h.segs.get((a + da, b + db), ()):
+                            if not s[7]:
+                                continue
+                            q, d, brg, one = _project(c['p'], s)
+                            if d > 45:
+                                continue
+                            diff = abs((brg - best[3] + 180) % 360 - 180)
+                            if diff > 135:
+                                c['oneway'] = 0
+                                c['ambiguous'] = True
+                                break
+                        if c.get('ambiguous'):
+                            break
+                    if c.get('ambiguous'):
+                        break
         else:
             c['snap'], c['off'], c['brg'], c['cls'] = c['p'], 0.0, None, ''
     return matched

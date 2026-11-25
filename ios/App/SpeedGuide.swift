@@ -108,6 +108,7 @@ public final class SpeedGuide {
         var traveled: Double
         var minEnd: Double
         var offLine = 0                   // 곧은 구간에서 시점–종점 선 밖으로 크게 벗어난 연속 횟수
+        var turnedAway = 0                // 선에서 떨어져 다른 방향으로 달린 연속 횟수
     }
     private var section: Section?
 
@@ -212,6 +213,13 @@ public final class SpeedGuide {
                     let side = abs(g.lateral)
                     s.offLine = (side > max(100, 0.06 * ref) && g.along > -50) ? s.offLine + 1 : 0
                     if s.offLine >= 3 { end = "길 벗어남(옆으로 \(Int(side))m)" }
+                    // 선에서 60m 넘게 떨어진 채 선 방향과 70° 넘게 꺾여 달리면(옆길로 빠짐) 더 일찍 끝냄
+                    let lineBrg = Self.bearing(s.cam.lat, s.cam.lon, s.cam.endLat, s.cam.endLon)
+                    if let c = course, v >= 20 {
+                        var dh = abs(c - lineBrg).truncatingRemainder(dividingBy: 360); if dh > 180 { dh = 360 - dh }
+                        s.turnedAway = (dh > 70 && side > 60) ? s.turnedAway + 1 : 0
+                        if s.turnedAway >= 4 { end = "길 벗어남(꺾음 \(Int(dh))°, 옆 \(Int(side))m)" }
+                    }
                 }
             }
             let cap = s.cam.hasEnd ? ref * 1.3 : (s.cam.length > 0 ? s.cam.length : 20_000)

@@ -512,6 +512,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
         g.log = { lg.append($0) }
         var lastCard = "-"
         var fixes: [(t: Double, lat: Double, lon: Double, card: String)] = []
+        var states: [String] = []     // fixes와 같은 순서: 그때 엔진 상태 (안 뜬 카메라 원인 보기)
         print("\n[다시 돌리기] \(name)")
         for line in text.split(separator: "\n") where !line.hasPrefix("#") {
             let f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -527,7 +528,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             }
             for e in lg { print("      · " + e) }
             lastCard = card
-            if let la, let lo { fixes.append((t, la, lo, card)) }
+            if let la, let lo { fixes.append((t, la, lo, card)); states.append(hms(t) + " " + g.debugState(t: t)) }
         }
         // 경로에서 30m 안으로 지나간 카메라 (그보다 먼 건 옆길 카메라일 수 있음) → 그 전 40초 안에 같은 제한속도 카드가 떴는지
         var passed: [String: (d: Double, k: Int, cam: GuideCamera)] = [:]
@@ -555,6 +556,13 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             let ok = window.contains { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
+            if !ok { for j in stride(from: max(0, k - 24), through: k, by: 3) { print("        " + states[j]) } }
+            else if let first = window.firstIndex(where: { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }) {
+                // 카드가 뜬 시점의 남은 거리(경로 기준 대략) — 늦게 뜬 것 찾기
+                var dsum = 0.0
+                for j in first..<k { dsum += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
+                if dsum < 200 { print(String(format: "        늦게 뜸: 카드 %@ 카메라까지 약 %.0fm", hms(fixes[first].t), dsum)); for j in stride(from: max(0, first - 12), through: first, by: 2) { print("        " + states[j]) } }
+            }
         }
         check("다시 돌리기 \(name): 지나간 카메라 카드", hit == passed.count - opposite, "\(hit)/\(passed.count - opposite) (반대 방향 \(opposite)곳 제외)")
     }

@@ -123,12 +123,14 @@ def main(paths):
         cams += extra
         osm_added = len(extra)
         matched = osm_match.match(cams, pbf)
-        print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}')
+        print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}, '
+              f'분리 도로라 방향 모름 {sum(1 for c in cams if c.get("ambiguous"))}')
         # 실제 주행에서 문제됐던 자리 확인용
-        for la, lo in [(37.46387, 127.0406), (37.460863, 127.036653), (37.48442, 127.02827), (37.465677, 127.042589)]:
+        for la, lo in [(37.46387, 127.0406), (37.496912, 127.024410), (37.507828, 126.999646), (37.519222, 126.994236),
+                       (37.523205, 127.016745), (37.516332, 127.019588), (37.495871, 127.020953), (37.506675, 127.000436)]:
             for c in cams:
                 if dist(c['p'], (la, lo)) < 15:
-                    print('  확인', c['p'], c['lim'], c.get('road'), '→', c.get('way'), c.get('cls'), round(c.get('brg') or -1), '일방' if c.get('oneway') else '', '층다름' if c.get('grade') else '', round(c['off']))
+                    print('  확인', c['p'], c['lim'], c.get('road'), '→', c.get('way'), c.get('cls'), round(c.get('brg') or -1), '일방' if c.get('oneway') else '', '층다름' if c.get('grade') else '', '방향모름' if c.get('ambiguous') else '', round(c['off']))
     for c in cams:
         c.setdefault('snap', c['p']); c.setdefault('brg', None); c.setdefault('off', 0.0)
     # 시점 ↔ 종점 짝짓기

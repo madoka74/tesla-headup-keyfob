@@ -199,7 +199,8 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
             + " 속도 " + (v.map { String(format: "%.0f", $0) } ?? "-")
             + " 카드 " + Self.describe(out.card) + (out.speeding ? " 과속" : "") + (out.deadReckoning ? " 추정" : "")
         if let a = la, let b = lo, let index {
-            let near = index.cameras(lat: a, lon: b, radius: 600).prefix(6).map { cam -> String in
+            let near = index.cameras(lat: a, lon: b, radius: 600)
+                .sorted { SpeedGuide.dist(a, b, $0.lat, $0.lon) < SpeedGuide.dist(a, b, $1.lat, $1.lon) }.prefix(6).map { cam -> String in
                 let g = SpeedGuide.geo(a, b, course ?? 0, cam.lat, cam.lon)
                 let kind = cam.sectionStart ? "시" : (cam.sectionEnd ? "종" : "")
                 return course == nil ? "\(cam.limit)\(kind)@\(Int(g.dist))m"
