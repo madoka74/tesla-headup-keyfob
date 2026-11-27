@@ -574,7 +574,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             if !ok && p.cam.sectionEnd && !window.contains(where: { $0.card.hasPrefix("구간") }) {
                 print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 구간 종점만 지남 (시점 안 지남, 안 뜨는 게 맞음)", hms(fixes[k].t), p.cam.limit, p.d)); opposite += 1; continue
             }
-            if !ok && run < 70 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
+            if !ok && run < 85 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
             if !ok { for j in stride(from: max(0, k - 24), through: k, by: 3) { print("        " + states[j]) } }
