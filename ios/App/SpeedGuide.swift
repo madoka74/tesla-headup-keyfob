@@ -395,7 +395,12 @@ public final class SpeedGuide {
         let turn = sd(h1 - c)
         guard abs(turn) >= 10, abs(turn) <= 100 else { return false }
         let chord = bearing(a, b, cam.lat, cam.lon)
-        return abs(sd(chord - (c + turn / 2))) <= 7 && abs(g.lateral) <= 0.5 * g.along
+        guard abs(sd(chord - (c + turn / 2))) <= 7, abs(g.lateral) <= 0.5 * g.along else { return false }
+        // 원호라면 차가 카메라 도로 직선에서 떨어진 거리 = 직선거리 × sin(회전각/2). 미터로 맞는지 한 번 더 봄
+        // (v0.9.2 실차 사평대로: 각도만 보면 원호처럼 보이는 옆 도로 카메라가 통과했음 — 실제 106m vs 원호면 79m)
+        guard let off = roadOffset(cam, a, b) else { return false }
+        let want = g.dist * sin(abs(turn) / 2 * .pi / 180)
+        return abs(off - want) <= 10 + 0.03 * g.dist
     }
 
     static func key(_ c: GuideCamera) -> String { "\(Int(c.lat * 1e6)),\(Int(c.lon * 1e6)),\(c.limit)" }

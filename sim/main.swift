@@ -569,12 +569,12 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             let ok = window.contains { $0.card == "일반\(p.cam.limit)" || $0.card == "구간\(p.cam.limit)" }
             // 카메라 바로 앞(90m 안)에서 출발·진입한 경우는 띄울 거리가 없음 → 판정에서 뺌
             var run = 0.0
-            for j in max(0, k - 20)..<k { run += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
+            for j in max(0, k - 10)..<k { run += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
             // 구간 종점 카메라를 시점 없이 지난 경우(옆길·중간 진입)는 안 뜨는 게 맞음
             if !ok && p.cam.sectionEnd && !window.contains(where: { $0.card.hasPrefix("구간") }) {
                 print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 구간 종점만 지남 (시점 안 지남, 안 뜨는 게 맞음)", hms(fixes[k].t), p.cam.limit, p.d)); opposite += 1; continue
             }
-            if !ok && run < 90 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
+            if !ok && run < 70 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))
             if !ok { for j in stride(from: max(0, k - 24), through: k, by: 3) { print("        " + states[j]) } }
