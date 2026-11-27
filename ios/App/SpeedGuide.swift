@@ -259,7 +259,7 @@ public final class SpeedGuide {
                 let arc = Self.onArc(cam, a, b, c, g)
                 guard g.along > 5, g.along <= cam.lead + 90, arc || g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
                       arc || (g.lateral >= -lim.left - 8 && g.lateral <= lim.right + 8),
-                      arc || Self.roadOffset(cam, a, b).map({ $0 <= max(lim.left, lim.right) + 0.12 * g.along }) ?? true else { continue }
+                      arc || Self.roadOffset(cam, a, b).map({ $0 <= max(lim.left, lim.right) + 0.08 * g.along }) ?? true else { continue }
                 ok.append((cam, g.along, arc ? 0 : max(-60, min(60, g.lateral))))
             }
             var next: [String: (n: Int, lat: Double)] = [:]
