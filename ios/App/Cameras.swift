@@ -39,7 +39,7 @@ final class CameraIndex: GuideCameraSource {
                                endLat: Double(p.loadUnaligned(fromByteOffset: o + 12, as: Int32.self)) / 1e6,
                                endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6,
                                bearing: rec >= 24 ? Self.bearing(p.loadUnaligned(fromByteOffset: o + 20, as: UInt16.self)) : nil,
-                               oneway: fl & 16 != 0, grade: fl & 32 != 0)
+                               oneway: fl & 16 != 0, grade: fl & 32 != 0, zone: fl & 64 != 0)
         }
     }
 

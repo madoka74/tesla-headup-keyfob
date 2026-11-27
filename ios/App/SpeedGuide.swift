@@ -31,18 +31,20 @@ public struct GuideCamera: Equatable {
     public let bearing: Double?
     public let oneway: Bool
     public let grade: Bool           // 지하차도·고가 등 층이 다른 도로 위
+    public let zone: Bool            // 보호구역(어린이·노인) 카메라
 
     public init(lat: Double, lon: Double, limit: Int, highway: Bool, sectionStart: Bool = false, sectionEnd: Bool = false,
-                length: Double = 0, endLat: Double = 0, endLon: Double = 0, bearing: Double? = nil, oneway: Bool = false, grade: Bool = false) {
+                length: Double = 0, endLat: Double = 0, endLon: Double = 0, bearing: Double? = nil, oneway: Bool = false, grade: Bool = false, zone: Bool = false) {
         self.lat = lat; self.lon = lon; self.limit = limit; self.highway = highway
         self.sectionStart = sectionStart; self.sectionEnd = sectionEnd
         self.length = length; self.endLat = endLat; self.endLon = endLon
-        self.bearing = bearing; self.oneway = oneway; self.grade = grade
+        self.bearing = bearing; self.oneway = oneway; self.grade = grade; self.zone = zone
     }
 
     /// 옆 거리 허용(왼쪽, 오른쪽 m): 도로에 맞춘 카메라는 도로 가운데 선 위 점이라 좁게, 아니면 원래 자료 기준으로
     var lateralLimits: (left: Double, right: Double) {
-        if bearing == nil { return (SpeedGuide.maxLeft, SpeedGuide.maxRight) }
+        // 도로에 못 맞춘 보호구역 카메라: 좌표가 학교·골목 쪽을 가리키는 경우가 많아 좁게 (v0.9.2 실차: 큰길에서 골목 30 카드)
+        if bearing == nil { return zone ? (20, 25) : (SpeedGuide.maxLeft, SpeedGuide.maxRight) }
         return grade ? (12, 10) : (30, 20)     // 지하차도·고가 위 카메라는 바로 옆 땅 위 도로와 겹치므로 더 좁게
     }
 

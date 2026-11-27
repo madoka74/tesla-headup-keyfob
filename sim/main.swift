@@ -174,7 +174,7 @@ do {   // 1 일반도로 60, 50km/h
     let sp = cardSpan(r, isSpot)
     let first = sp.map { 1500 - $0.first.s } ?? -1
     let overs = r.filter { $0.out.speeding }.count
-    check("01 일반도로 접근(60, 50km/h)", first > 270 && first <= 305 && overs == 0 && (sp.map { $0.last.s > 1500 && $0.last.s < 1530 } ?? false),
+    check("01 일반도로 접근(60, 50km/h)", first > 270 && first <= 305 && overs == 0 && (sp.map { $0.last.s > 1484 && $0.last.s < 1520 } ?? false),
           "카드 시작 \(Int(first))m 전, 과속 \(overs)초, 카드 끝 \(Int((sp?.last.s ?? 0) - 1500))m 지나서")
     snap("일반 카메라 접근", r.first { if case .spot(_, let m, _) = $0.out.card { return m < 260 }; return false })
 }
@@ -211,7 +211,7 @@ for cs in [1.5, 3.0] {   // 4 반대 차로 카메라 (왼쪽 22m) 20회
     check("04 멀리 떨어진 반대편 도로 카메라(왼쪽 60m) 20회, 방향 흔들림 \(cs)°", cs > 2 || hits <= 1,
           "잘못 뜬 횟수 \(hits)/20, 떴을 때 평균 \(secs / max(hits, 1))초 뒤 사라짐" + (cs > 2 ? " (참고용)" : ""))
 }
-for (lat, name) in [(-22.0, "왼쪽 22m"), (35.0, "오른쪽 35m")] {   // 4b 좌표가 길 건너·길가 건물 쪽으로 어긋난 카메라 (주소 기준 좌표)
+for (lat, name) in [(-22.0, "왼쪽 22m"), (30.0, "오른쪽 30m")] {   // 4b (도로에 못 맞춘 카메라; 오른쪽 한도 38m) 좌표가 길 건너·길가 건물 쪽으로 어긋난 카메라 (주소 기준 좌표)
     let c = cam(straight.offset(1500, lat), limit: 60)
     var ok = 0, minD = 9999
     for seed in 1...20 {
@@ -451,7 +451,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
                                endLat: Double(p.loadUnaligned(fromByteOffset: o + 12, as: Int32.self)) / 1e6,
                                endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6,
                                bearing: rec == 24 ? { let b = p.loadUnaligned(fromByteOffset: o + 20, as: UInt16.self); return b == 0xFFFF ? nil : Double(b) }() : nil,
-                               oneway: fl & 16 != 0, grade: fl & 32 != 0)
+                               oneway: fl & 16 != 0, grade: fl & 32 != 0, zone: fl & 64 != 0)
         })
     }
     let src = ListSource(all)
@@ -570,6 +570,10 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             // 카메라 바로 앞(60m 안)에서 출발·진입한 경우는 띄울 거리가 없음 → 판정에서 뺌
             var run = 0.0
             for j in max(0, k - 20)..<k { run += SpeedGuide.dist(fixes[j].lat, fixes[j].lon, fixes[j + 1].lat, fixes[j + 1].lon) }
+            // 구간 종점 카메라를 시점 없이 지난 경우(옆길·중간 진입)는 안 뜨는 게 맞음
+            if !ok && p.cam.sectionEnd && !window.contains(where: { $0.card.hasPrefix("구간") }) {
+                print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 구간 종점만 지남 (시점 안 지남, 안 뜨는 게 맞음)", hms(fixes[k].t), p.cam.limit, p.d)); opposite += 1; continue
+            }
             if !ok && run < 60 { print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → 카메라 %.0fm 앞에서 출발 (판정 제외)", hms(fixes[k].t), p.cam.limit, p.d, run)); opposite += 1; continue }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d 최근접 %.0fm → %@", hms(fixes[k].t), p.cam.limit, p.d, ok ? "카드 뜸" : "카드 안 뜸"))

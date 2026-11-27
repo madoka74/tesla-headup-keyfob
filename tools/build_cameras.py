@@ -6,7 +6,8 @@
 파일 형식(리틀 엔디언): 'CAM3' | u32 개수 | 기록[개수] (위도 오름차순)
  기록 24바이트: i32 위도*1e6, i32 경도*1e6 (도로에 맞춘 위치), u8 제한속도,
                u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝, 8 OSM에서 보탠 카메라, 16 일방통행 도로 — 방향이 진행 방향,
-                  32 지하차도·고가·층이 다른 도로 위 — 바로 옆 땅 위 도로와 헷갈리지 않게 옆 거리를 좁게),
+                  32 지하차도·고가·층이 다른 도로 위 — 바로 옆 땅 위 도로와 헷갈리지 않게 옆 거리를 좁게,
+                  64 보호구역(어린이·노인) 카메라 — 도로에 못 맞췄으면 옆 거리를 좁게),
                u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0),
                u16 도로 방향(일방통행 0~359°, 양방향 0~179°, 모르면 0xFFFF), u8 원래 좌표에서 옮긴 거리(m), u8 0
  도로 맞추기: OSM_PBF 환경 변수에 OpenStreetMap 한국 파일(.osm.pbf)이 있으면 tools/osm_match.py 로 (없으면 방향 모름)
@@ -158,7 +159,7 @@ def main(paths):
             paired += 1
     recs = []
     for c in cams:
-        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0) | (32 if c.get('grade') else 0)
+        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0) | (32 if c.get('grade') else 0) | (64 if c.get('zone') in ('1', '2', '3') else 0)
         el, eo = (round(c['end'][0] * 1e6), round(c['end'][1] * 1e6)) if c['end'] else (0, 0)
         brg = 0xFFFF if c['brg'] is None else int(round(c['brg'])) % 360
         recs.append((round(c['snap'][0] * 1e6), round(c['snap'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo,
