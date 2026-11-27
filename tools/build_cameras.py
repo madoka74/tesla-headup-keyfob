@@ -80,14 +80,22 @@ def main(paths):
                 skipped += 1
                 continue
             codes = {c.strip().lstrip('0') for c in kind.split('+') if c.strip()}
-            # 단속구분: 1 속도, 2 신호, 3 통행, 4 주정차, 99 기타 — 속도(1)가 들어 있는 것만 씀.
-            # (v0.9.2까지는 신호 전용(2) 1.8만여 곳도 넣어, 교차로·골목 옆 30·40 카메라가 '과속 카메라'로 떴음)
-            # 99(기타)는 구간단속(시점·종점 표시가 있는 것)만 씀.
+            # 단속구분: 1 속도, 2 신호, 3 통행위반, 4 불법주정차, 99 기타 / 보호구역구분: 1 노인, 2 어린이, 99 기타
+            # - 속도(1)가 들어 있는 것: 씀
+            # - 신호(2)만: 제한 50 이상 큰길·보호구역 아님만 씀 — 서울 큰길 교차로 카메라는 실제로 과속도 찍는 다기능이
+            #   많은데 자료엔 '신호'로만 적힌 경우가 많음(v0.9.1 실차에서 형선이 '있는데 안 뜸'으로 표시한 곳들).
+            #   제한 30·40 신호 카메라(골목 옆 교차로·보호구역)는 뺌 (v0.9.2 실차: '없는데 뜸'으로 표시한 곳들)
+            # - 99(기타)는 구간단속(시점·종점 표시가 있는 것)만
             pos0 = col(r, '단속구간위치구분', '구간위치').strip()
+            zone0 = col(r, '보호구역구분').strip().lstrip('0')
             if codes and kind.strip().isdigit() or '+' in kind:
-                if not ('1' in codes or ('99' in codes and pos0)):
+                ok = '1' in codes or ('99' in codes and pos0) or ('2' in codes and spd >= 50 and zone0 not in ('1', '2'))
+                if not ok:
                     skipped += 1
                     continue
+                signal_only = '1' not in codes and '2' in codes
+            else:
+                signal_only = False
             if '주정차' in kind or ('신호' in kind and '과속' not in kind and '속도' not in kind):
                 skipped += 1
                 continue
