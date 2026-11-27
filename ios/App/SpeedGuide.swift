@@ -258,7 +258,8 @@ public final class SpeedGuide {
                 if cam.sectionEnd && !isOurEnd(cam) { continue }
                 let arc = Self.onArc(cam, a, b, c, g)
                 guard g.along > 5, g.along <= cam.lead + 90, arc || g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
-                      arc || (g.lateral >= -lim.left - 8 && g.lateral <= lim.right + 8) else { continue }
+                      arc || (g.lateral >= -lim.left - 8 && g.lateral <= lim.right + 8),
+                      arc || Self.roadOffset(cam, a, b).map({ $0 <= max(lim.left, lim.right) + 0.12 * g.along }) ?? true else { continue }
                 ok.append((cam, g.along, arc ? 0 : max(-60, min(60, g.lateral))))
             }
             var next: [String: (n: Int, lat: Double)] = [:]
@@ -371,6 +372,17 @@ public final class SpeedGuide {
     /// 옆 거리 평균: 처음부터의 평균이 아니라 최근 값 위주 — 멀리서는 방향 오차로 옆 거리가 부풀어
     /// 가까이 와서 제대로 맞아도 평균이 한도를 못 내려와 끝까지 안 뜨던 문제 (v0.9.1 실차 서초 30 카메라)
     static func ema(_ old: Double, _ x: Double, n: Int) -> Double { n == 0 ? x : old * 0.6 + x * 0.4 }
+
+    /// 차가 카메라 도로(카메라를 지나는 도로 방향 직선)에서 옆으로 떨어진 거리.
+    /// 진행 방향 기준 '옆 거리'는 굽은 길로 다가갈 때 옆 도로 카메라가 정면에 있는 것처럼 보임 —
+    /// v0.9.2 실차 사평대로: 40m 옆 평행 도로의 30 카메라가 멀리서 옆 거리 0~7m로 잡혀 카드가 떴다가 가까이서 사라짐.
+    /// 카메라 도로 기준으로 재면 차 방향과 상관없이 87·58·48m로 계속 떨어져 있음이 보임.
+    static func roadOffset(_ cam: GuideCamera, _ a: Double, _ b: Double) -> Double? {
+        guard let h = cam.bearing else { return nil }
+        let x = (cam.lon - b) * 111_320 * cos(a * .pi / 180), y = (cam.lat - a) * 110_540
+        let r = h * .pi / 180
+        return abs(x * cos(r) - y * sin(r))
+    }
 
     /// 굽은 길: 지금 진행 방향에서 카메라 도로 방향으로 부드럽게 도는 길 위에 카메라가 있는지.
     /// 원호라면 차→카메라 방향은 두 방향의 가운데가 됨. 이때는 직선 기준 '옆 거리'가 커도 같은 길로 봄.
