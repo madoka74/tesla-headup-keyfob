@@ -146,7 +146,13 @@ def match(cams, pbf):
                     if d > REACH:
                         continue
                     score = d + DRIVE[s[4]]
-                    if want and (want == _norm(s[5]) or (s[5] and (_norm(s[5]) in want or want in _norm(s[5])))):
+                    named = bool(want and (want == _norm(s[5]) or (s[5] and (_norm(s[5]) in want or want in _norm(s[5])))))
+                    # 옮기는 거리 한도: 이름이 같은 도로 80m, 다른 도로 30m, 보호구역(어린이·노인) 카메라는 25m.
+                    # (v0.9.2 실차: 학교 앞 골목 카메라를 이름이 같은 큰길로 45~74m 옮겨 큰길에서 30 카드가 떴음)
+                    cap = 25 if c.get('zone') in ('1', '2', '3') else (80 if named else 30)
+                    if d > cap:
+                        continue
+                    if named:
                         score -= 60
                     if best is None or score < best[0]:
                         best = (score, q, d, brg, s[4], one, s[8], s[5])

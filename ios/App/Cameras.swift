@@ -172,6 +172,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         car = (lat, lon, heading, est ? 8 : max(5, acc ?? 15), Date())
     }
 
+    private var lastPhoneTS: Date?
     private func step() {
         guard let guide else { return }
         var la: Double?, lo: Double?, acc: Double?, course: Double?
@@ -183,11 +184,23 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         } else if let f = fix, f.horizontalAccuracy >= 0, -f.timestamp.timeIntervalSinceNow < 2 {
             // 2순위: 휴대폰 GPS (방향은 오차 25° 이하일 때만)
             la = f.coordinate.latitude; lo = f.coordinate.longitude; acc = f.horizontalAccuracy
+            lastPhoneTS = f.timestamp
             course = (f.course >= 0 && f.courseAccuracy >= 0 && f.courseAccuracy <= 25) ? f.course : nil
             source = "폰"
         }
         fix = nil
         let v = speed()
+        // 위치 지연 보정: 받은 위치는 실제보다 늦음 (차 위치는 휴대폰 GPS보다 평균 0.7초 더 늦음 — v0.9.2 기록 578곳 비교,
+        // 휴대폰 GPS도 0.5초쯤 늦음) → 받은 뒤 지난 시간 + 그 지연만큼 진행 방향으로 앞당김
+        var ahead = 0.0
+        if let a = la, let b = lo, let c = course, let sp = v, sp > 5 {
+            let age: Double
+            if source == "차", let cf = car { age = Date().timeIntervalSince(cf.at) + 1.2 }
+            else if let f = lastPhoneTS { age = Date().timeIntervalSince(f) + 0.5 }
+            else { age = 0.5 }
+            ahead = sp / 3.6 * min(age, 3)
+            (la, lo) = SpeedGuide.move(a, b, c, ahead)
+        }
         let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: v)
         onGuide?(out)
         // 기록: 위치·방향·속도·카드 + 반경 600m 카메라의 (앞 거리/옆 거리/각도)
@@ -195,6 +208,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         if !moving && Date().timeIntervalSince(lastLogLine) < 15 && source == lastSource { return }
         lastLogLine = Date(); lastSource = source
         var line = "위치(\(source)) " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
+            + (ahead > 0 ? String(format: " 앞당김%.0f", ahead) : "")
             + " 방향 " + (course.map { String(format: "%.0f", $0) } ?? "-")
             + " 속도 " + (v.map { String(format: "%.0f", $0) } ?? "-")
             + " 카드 " + Self.describe(out.card) + (out.speeding ? " 과속" : "") + (out.deadReckoning ? " 추정" : "")

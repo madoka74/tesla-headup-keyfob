@@ -205,14 +205,14 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     /// 차에서 받은 마지막 시각 (q에서만)
     private var lastRx: Date?
     private var rssiAt = Date.distantPast
-    /// 붙어 있는데 차가 8초 넘게 아무것도 안 보내면(1초에 몇 번씩 묻고 있으므로 정상이면 계속 옴) 바로 다시 연결.
+    /// 붙어 있는데 차가 15초 넘게 아무것도 안 보내면 (요청 하나에 답이 없을 수는 있음 — 그걸로 끊지 않게. v0.9.2는 8초라 오히려 끊었음)(1초에 몇 번씩 묻고 있으므로 정상이면 계속 옴) 바로 다시 연결.
     /// iOS가 끊김을 알아차릴 때까지(20~30초) 기다리지 않음 — 그동안 음악·위치가 멈춰 있었음
     private func watch(gen g: Int) {
         q.asyncAfter(deadline: .now() + 1) {
             self.lock.lock(); let cur = g == self._gen; self.lock.unlock()
             guard cur, let p = self.peripheral else { return }
             if Date().timeIntervalSince(self.rssiAt) > 20 { self.rssiAt = Date(); p.readRSSI() }
-            if let r = self.lastRx, Date().timeIntervalSince(r) > 8 {
+            if let r = self.lastRx, Date().timeIntervalSince(r) > 15 {
                 self.reconnect(String(format: "차 응답 %.0f초 없음 (신호 %@)", Date().timeIntervalSince(r), self.rssi.map { "\($0)dBm" } ?? "-"))
                 return
             }
@@ -325,11 +325,12 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
         var tBody = Date.distantPast, tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
         var tCabin = Date.distantPast
+        var combined = true, combinedFails = 0, everCombined = false
         while isCurrent(g) {
             let now = Date()
             lock.lock(); let refresh = _refresh; _refresh = false; let fast = now < _fastUntil; lock.unlock()
             if refresh { tMedia = .distantPast; tCabin = .distantPast }
-            if refresh || now.timeIntervalSince(tBody) >= (fast ? 0.5 : 1.5) {
+            if refresh || now.timeIntervalSince(tBody) >= (fast ? 0.5 : 2) {
                 tBody = now
                 if let j = Self.json(timed("문 상태") { c.bodyStatus() }), j["err"] == nil {
                     asleep = (j["asleep"] as? Bool) ?? false
@@ -345,27 +346,50 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             if info {
                 if now.timeIntervalSince(tDrive) >= 1 {
                     tDrive = now
-                    if let j = Self.json(timed("기어·속도") { c.drive() }), j["err"] == nil {
-                        infoFails = 0
-                        let k = (j["kmh"] as? Double) ?? -1
-                        let sh = (j["shift"] as? String) ?? ""
-                        DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
-                    } else { infoFails += 1 }
-                    // 차 위치: 차가 GPS·바퀴·관성으로 보정한 값 (휴대폰 GPS보다 도심에서 정확) — 과속 안내에 우선 사용
-                    if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
-                        DispatchQueue.main.async { self.store?.applyCarLocation(j) }
-                    }
-                }
-                if now.timeIntervalSince(tMedia) >= 3 {
-                    tMedia = now
-                    if let j = Self.json(timed("음악") { c.media() }), j["err"] == nil {
-                        DispatchQueue.main.async { self.store?.applyMedia(j) }
-                    }
-                }
-                if now.timeIntervalSince(tCabin) >= (fast ? 1 : 4) {   // 실내 온도·창문·공조 등 (명령 직후엔 1초마다)
-                    tCabin = now
-                    if let j = Self.json(timed("실내") { c.cabin() }), j["err"] == nil {
-                        DispatchQueue.main.async { self.store?.applyCabin(j) }
+                    // 기어·속도·위치(3초마다 음악·실내도)를 한 번에 물음 — 요청 수를 1/3로 줄임
+                    let slow = now.timeIntervalSince(tMedia) >= 3 || (fast && now.timeIntervalSince(tCabin) >= 1)
+                    if combined {
+                        let j = Self.json(timed(slow ? "한 번에 읽기(전부)" : "한 번에 읽기") { c.snapshot(slow) })
+                        if let j, j["err"] == nil, let d = j["drive"] as? [String: Any] {
+                            infoFails = 0; combinedFails = 0
+                            let k = (d["kmh"] as? Double) ?? -1
+                            let sh = (d["shift"] as? String) ?? ""
+                            DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
+                            if let l = j["loc"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyCarLocation(l) } }
+                            if slow {
+                                tMedia = now; tCabin = now
+                                if let m = j["media"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyMedia(m) } }
+                                if let cb = j["cabin"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyCabin(cb) } }
+                            }
+                        } else {
+                            infoFails += 1; combinedFails += 1
+                            if let e = j?["err"] as? String { DriveLog.shared.log("한 번에 읽기 실패: \(e)") }
+                            // 기어 값조차 안 오면(차가 묶음 요청을 못 알아들으면) 이번 연결 동안은 나눠 읽기
+                            if combinedFails >= 4 && !everCombined { combined = false; DriveLog.shared.log("묶음 읽기 안 됨 → 나눠 읽기") }
+                        }
+                        if combinedFails == 0 { everCombined = true }
+                    } else {
+                        if let j = Self.json(timed("기어·속도") { c.drive() }), j["err"] == nil {
+                            infoFails = 0
+                            let k = (j["kmh"] as? Double) ?? -1
+                            let sh = (j["shift"] as? String) ?? ""
+                            DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
+                        } else { infoFails += 1 }
+                        if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
+                            DispatchQueue.main.async { self.store?.applyCarLocation(j) }
+                        }
+                        if now.timeIntervalSince(tMedia) >= 3 {
+                            tMedia = now
+                            if let j = Self.json(timed("음악") { c.media() }), j["err"] == nil {
+                                DispatchQueue.main.async { self.store?.applyMedia(j) }
+                            }
+                        }
+                        if now.timeIntervalSince(tCabin) >= (fast ? 1 : 4) {
+                            tCabin = now
+                            if let j = Self.json(timed("실내") { c.cabin() }), j["err"] == nil {
+                                DispatchQueue.main.async { self.store?.applyCabin(j) }
+                            }
+                        }
                     }
                 }
                 if now.timeIntervalSince(tTire) >= 60 {   // 공기압은 1분에 한 번
@@ -374,7 +398,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                         DispatchQueue.main.async { self.store?.applyTires(j) }
                     }
                 }
-                if infoFails >= 3 { info = false; infoFails = 0 }   // 차가 잠들었거나 세션이 끊김 → 다시 열기
+                if infoFails >= 5 { info = false; infoFails = 0 }   // 차가 잠들었거나 세션이 끊김 → 다시 열기
             }
             Thread.sleep(forTimeInterval: 0.25)
         }

@@ -265,7 +265,7 @@ type bodyJSON struct {
 
 // BodyStatus는 문·트렁크·잠금 상태를 JSON으로 돌려줍니다(보안 장치, 차가 자도 됨).
 func (cl *Client) BodyStatus() string {
-	ctx, cancel := ctxSec(6)
+	ctx, cancel := ctxSec(3)
 	defer cancel()
 	st, err := cl.v.BodyControllerState(ctx)
 	if err != nil {
@@ -293,7 +293,7 @@ type tireJSON struct {
 
 // TirePressure는 공기압(bar)을 JSON으로 돌려줍니다(인포테인먼트 필요).
 func (cl *Client) TirePressure() string {
-	ctx, cancel := ctxSec(8)
+	ctx, cancel := ctxSec(4)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryTirePressure)
 	if err != nil {
@@ -317,66 +317,87 @@ type mediaJSON struct {
 	Station string `json:"station"`
 	Source  string `json:"source"`
 	Playing bool   `json:"playing"`
+	Detail  bool   `json:"detail"` // 앨범 등 자세한 정보를 받았는지 (못 받았으면 앨범을 비우지 말 것)
 }
 
 // Media는 지금 재생 중인 곡 정보를 JSON으로 돌려줍니다(인포테인먼트 필요).
 func (cl *Client) Media() string {
-	ctx, cancel := ctxSec(8)
+	ctx, cancel := ctxSec(4)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryMedia)
 	if err != nil {
 		return errJSON(err)
 	}
-	m := d.GetMediaState()
-	j := mediaJSON{
-		Title:   m.GetNowPlayingTitle(),
-		Artist:  m.GetNowPlayingArtist(),
-		Playing: strings.Contains(strings.ToLower(m.GetMediaPlaybackStatus().String()), "play"),
-	}
-	if dd, err := cl.v.GetState(ctx, vehicle.StateCategoryMediaDetail); err == nil {
-		md := dd.GetMediaDetailState()
-		j.Album = md.GetNowPlayingAlbum()
-		j.Station = md.GetNowPlayingStation()
-		j.Source = md.GetNowPlayingSourceString()
+	j := mediaFrom(d)
+	ctx2, cancel2 := ctxSec(3)
+	defer cancel2()
+	if dd, err := cl.v.GetState(ctx2, vehicle.StateCategoryMediaDetail); err == nil {
+		mediaDetailInto(dd, j)
 	}
 	out, _ := json.Marshal(j)
 	return string(out)
 }
 
+func mediaFrom(d *carserver.VehicleData) *mediaJSON {
+	m := d.GetMediaState()
+	if m == nil {
+		return nil
+	}
+	return &mediaJSON{
+		Title:   m.GetNowPlayingTitle(),
+		Artist:  m.GetNowPlayingArtist(),
+		Playing: strings.Contains(strings.ToLower(m.GetMediaPlaybackStatus().String()), "play"),
+	}
+}
+
+func mediaDetailInto(d *carserver.VehicleData, j *mediaJSON) {
+	if md := d.GetMediaDetailState(); md != nil && j != nil {
+		j.Album = md.GetNowPlayingAlbum()
+		j.Station = md.GetNowPlayingStation()
+		j.Source = md.GetNowPlayingSourceString()
+		j.Detail = true
+	}
+}
+
 // Drive는 차가 알려 주는 현재 속도(km/h)와 기어를 JSON으로 돌려줍니다 {"kmh": 숫자, "shift": "P|R|N|D|"}.
 // 속도 값이 없으면 -1.
 func (cl *Client) Drive() string {
-	ctx, cancel := ctxSec(4)
+	ctx, cancel := ctxSec(3)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryDrive)
 	if err != nil {
 		return errJSON(err)
 	}
+	out, _ := json.Marshal(driveFrom(d))
+	return string(out)
+}
+
+func driveFrom(d *carserver.VehicleData) map[string]any {
 	ds := d.GetDriveState()
+	if ds == nil {
+		return nil
+	}
 	kmh := -1.0
 	shift := ""
-	if ds != nil {
-		// 차량 데이터의 속도 단위는 mph
-		mph := float64(ds.GetSpeedFloat())
-		if mph == 0 {
-			mph = float64(ds.GetSpeed())
-		}
-		kmh = mph * 1.609344
-		if st := ds.GetShiftState(); st != nil {
-			switch {
-			case st.GetP() != nil:
-				shift = "P"
-			case st.GetR() != nil:
-				shift = "R"
-			case st.GetN() != nil:
-				shift = "N"
-			case st.GetD() != nil:
-				shift = "D"
-			}
+	// 차량 데이터의 속도 단위는 mph
+	mph := float64(ds.GetSpeedFloat())
+	if mph == 0 {
+		mph = float64(ds.GetSpeed())
+	}
+	kmh = mph * 1.609344
+	if st := ds.GetShiftState(); st != nil {
+		switch {
+		case st.GetP() != nil:
+			shift = "P"
+		case st.GetR() != nil:
+			shift = "R"
+		case st.GetN() != nil:
+			shift = "N"
+		case st.GetD() != nil:
+			shift = "D"
 		}
 	}
-	out, _ := json.Marshal(map[string]any{"kmh": kmh, "shift": shift})
-	return string(out)
+	return map[string]any{"kmh": kmh, "shift": shift}
 }
 
 type cabinJSON struct {
@@ -391,64 +412,132 @@ type cabinJSON struct {
 
 // Cabin은 실내·실외 온도, 캠핑 모드, 창문 열림을 JSON으로 돌려줍니다(인포테인먼트 필요).
 func (cl *Client) Cabin() string {
-	ctx, cancel := ctxSec(8)
+	ctx, cancel := ctxSec(4)
 	defer cancel()
 	var j cabinJSON
 	got := false
 	if d, err := cl.v.GetState(ctx, vehicle.StateCategoryClimate); err == nil {
-		if cs := d.GetClimateState(); cs != nil {
-			got = true
-			if x, ok := cs.GetOptionalInsideTempCelsius().(*carserver.ClimateState_InsideTempCelsius); ok {
-				v := float64(x.InsideTempCelsius)
-				j.In = &v
-			}
-			if x, ok := cs.GetOptionalOutsideTempCelsius().(*carserver.ClimateState_OutsideTempCelsius); ok {
-				v := float64(x.OutsideTempCelsius)
-				j.Out = &v
-			}
-			if m := cs.GetClimateKeeperMode(); m != nil && m.GetType() != nil {
-				k := ""
-				switch {
-				case m.GetParty() != nil:
-					k = "camp"
-				case m.GetDog() != nil:
-					k = "dog"
-				case m.GetOn() != nil:
-					k = "on"
-				case m.GetOff() != nil:
-					k = "off"
-				}
-				if k != "" {
-					j.Keeper = &k
-				}
-			}
-			if x, ok := cs.GetOptionalIsClimateOn().(*carserver.ClimateState_IsClimateOn); ok {
-				v := x.IsClimateOn
-				j.Climate = &v
-			}
-			if x, ok := cs.GetOptionalBioweaponModeOn().(*carserver.ClimateState_BioweaponModeOn); ok {
-				v := x.BioweaponModeOn
-				j.Bio = &v
-			}
-		}
+		got = climateInto(d, &j) || got
 	}
-	if d, err := cl.v.GetState(ctx, vehicle.StateCategoryClosures); err == nil {
-		if c := d.GetClosuresState(); c != nil {
-			got = true
-			open := c.GetWindowOpenDriverFront() || c.GetWindowOpenPassengerFront() ||
-				c.GetWindowOpenDriverRear() || c.GetWindowOpenPassengerRear()
-			j.Windows = &open
-			if sm := c.GetSentryModeState(); sm != nil && sm.GetType() != nil {
-				on := sm.GetOff() == nil
-				j.Sentry = &on
-			}
-		}
+	ctx2, cancel2 := ctxSec(4)
+	defer cancel2()
+	if d, err := cl.v.GetState(ctx2, vehicle.StateCategoryClosures); err == nil {
+		got = closuresInto(d, &j) || got
 	}
 	if !got {
 		return errJSON(errors.New("실내 상태 없음"))
 	}
 	out, _ := json.Marshal(j)
 	return string(out)
+}
+
+func climateInto(d *carserver.VehicleData, j *cabinJSON) bool {
+	cs := d.GetClimateState()
+	if cs == nil {
+		return false
+	}
+	if x, ok := cs.GetOptionalInsideTempCelsius().(*carserver.ClimateState_InsideTempCelsius); ok {
+		v := float64(x.InsideTempCelsius)
+		j.In = &v
+	}
+	if x, ok := cs.GetOptionalOutsideTempCelsius().(*carserver.ClimateState_OutsideTempCelsius); ok {
+		v := float64(x.OutsideTempCelsius)
+		j.Out = &v
+	}
+	if m := cs.GetClimateKeeperMode(); m != nil && m.GetType() != nil {
+		k := ""
+		switch {
+		case m.GetParty() != nil:
+			k = "camp"
+		case m.GetDog() != nil:
+			k = "dog"
+		case m.GetOn() != nil:
+			k = "on"
+		case m.GetOff() != nil:
+			k = "off"
+		}
+		if k != "" {
+			j.Keeper = &k
+		}
+	}
+	if x, ok := cs.GetOptionalIsClimateOn().(*carserver.ClimateState_IsClimateOn); ok {
+		v := x.IsClimateOn
+		j.Climate = &v
+	}
+	if x, ok := cs.GetOptionalBioweaponModeOn().(*carserver.ClimateState_BioweaponModeOn); ok {
+		v := x.BioweaponModeOn
+		j.Bio = &v
+	}
+	return true
+}
+
+func closuresInto(d *carserver.VehicleData, j *cabinJSON) bool {
+	c := d.GetClosuresState()
+	if c == nil {
+		return false
+	}
+	open := c.GetWindowOpenDriverFront() || c.GetWindowOpenPassengerFront() ||
+		c.GetWindowOpenDriverRear() || c.GetWindowOpenPassengerRear()
+	j.Windows = &open
+	if sm := c.GetSentryModeState(); sm != nil && sm.GetType() != nil {
+		on := sm.GetOff() == nil
+		j.Sentry = &on
+	}
+	return true
+}
+
+// Snapshot은 기어·속도·위치(와 slow면 음악·앨범·실내)를 차에 한 번만 물어 JSON으로 돌려줍니다.
+// 예전엔 항목마다 따로 물어 1초에 4번 가까이 요청 → 차가 일부 요청에 답하지 않아(4·8초 시간 초과) 다른 값까지 멈췄음.
+// {"drive":{...}|null, "loc":{...}|null, "media":{...}|null, "cabin":{...}|null}
+func (cl *Client) Snapshot(slow bool) string {
+	ctx, cancel := ctxSec(3)
+	defer cancel()
+	g := &carserver.GetVehicleData{GetDriveState: &carserver.GetDriveState{}, GetLocationState: &carserver.GetLocationState{}}
+	if slow {
+		g.GetMediaState = &carserver.GetMediaState{}
+		g.GetMediaDetailState = &carserver.GetMediaDetailState{}
+		g.GetClimateState = &carserver.GetClimateState{}
+		g.GetClosuresState = &carserver.GetClosuresState{}
+	}
+	action := carserver.Action{ActionMsg: &carserver.Action_VehicleAction{VehicleAction: &carserver.VehicleAction{
+		VehicleActionMsg: &carserver.VehicleAction_GetVehicleData{GetVehicleData: g}}}}
+	payload, err := proto.Marshal(&action)
+	if err != nil {
+		return errJSON(err)
+	}
+	rb, err := cl.v.Send(ctx, universal.Domain_DOMAIN_INFOTAINMENT, payload, connector.AuthMethodGCM)
+	if err != nil {
+		return errJSON(err)
+	}
+	var rsp carserver.Response
+	if err := proto.Unmarshal(rb, &rsp); err != nil {
+		return errJSON(err)
+	}
+	if rsp.GetActionStatus().GetResult() == carserver.OperationStatus_E_OPERATIONSTATUS_ERROR {
+		return errJSON(errors.New("차가 거절: " + rsp.GetActionStatus().GetResultReason().GetPlainText()))
+	}
+	d := rsp.GetVehicleData()
+	if d == nil {
+		return errJSON(errors.New("값 없음"))
+	}
+	out := map[string]any{"drive": driveFrom(d)}
+	if l := locFrom(d); l != nil {
+		out["loc"] = l
+	}
+	if slow {
+		if m := mediaFrom(d); m != nil {
+			mediaDetailInto(d, m)
+			out["media"] = m
+		}
+		var cj cabinJSON
+		a := climateInto(d, &cj)
+		b := closuresInto(d, &cj)
+		if a || b {
+			out["cabin"] = cj
+		}
+	}
+	o, _ := json.Marshal(out)
+	return string(o)
 }
 
 // ToggleMedia는 차에서 음악 재생·일시정지를 바꿉니다.
@@ -554,21 +643,30 @@ type locJSON struct {
 
 // Location은 차의 위치(차가 GPS·바퀴 회전·관성으로 보정한 값)와 방향을 JSON으로 돌려줍니다(인포테인먼트 필요).
 func (cl *Client) Location() string {
-	ctx, cancel := ctxSec(4)
+	ctx, cancel := ctxSec(3)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryLocation)
 	if err != nil {
 		return errJSON(err)
 	}
+	l := locFrom(d)
+	if l == nil {
+		return errJSON(errors.New("위치 없음"))
+	}
+	out, _ := json.Marshal(l)
+	return string(out)
+}
+
+func locFrom(d *carserver.VehicleData) *locJSON {
 	ls := d.GetLocationState()
 	if ls == nil {
-		return errJSON(errors.New("위치 없음"))
+		return nil
 	}
 	var j locJSON
 	la, ok1 := ls.GetOptionalLatitude().(*carserver.LocationState_Latitude)
 	lo, ok2 := ls.GetOptionalLongitude().(*carserver.LocationState_Longitude)
 	if !ok1 || !ok2 || (la.Latitude == 0 && lo.Longitude == 0) {
-		return errJSON(errors.New("위치 없음"))
+		return nil
 	}
 	j.Lat, j.Lon = float64(la.Latitude), float64(lo.Longitude)
 	if h, ok := ls.GetOptionalHeading().(*carserver.LocationState_Heading); ok {
@@ -585,8 +683,7 @@ func (cl *Client) Location() string {
 	if t, ok := ls.GetOptionalGpsAsOf().(*carserver.LocationState_GpsAsOf); ok {
 		j.AsOf = int64(t.GpsAsOf)
 	}
-	out, _ := json.Marshal(j)
-	return string(out)
+	return &j
 }
 
 func errJSON(err error) string {

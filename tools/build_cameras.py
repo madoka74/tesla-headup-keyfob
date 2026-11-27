@@ -79,9 +79,14 @@ def main(paths):
                 skipped += 1
                 continue
             codes = {c.strip().lstrip('0') for c in kind.split('+') if c.strip()}
-            if codes and codes <= {'3', '4'}:
-                skipped += 1        # 주정차·기타 단속 전용(코드 3·4)
-                continue
+            # 단속구분: 1 속도, 2 신호, 3 통행, 4 주정차, 99 기타 — 속도(1)가 들어 있는 것만 씀.
+            # (v0.9.2까지는 신호 전용(2) 1.8만여 곳도 넣어, 교차로·골목 옆 30·40 카메라가 '과속 카메라'로 떴음)
+            # 99(기타)는 구간단속(시점·종점 표시가 있는 것)만 씀.
+            pos0 = col(r, '단속구간위치구분', '구간위치').strip()
+            if codes and kind.strip().isdigit() or '+' in kind:
+                if not ('1' in codes or ('99' in codes and pos0)):
+                    skipped += 1
+                    continue
             if '주정차' in kind or ('신호' in kind and '과속' not in kind and '속도' not in kind):
                 skipped += 1
                 continue
@@ -98,7 +103,8 @@ def main(paths):
                 sec = 2
             elif '종점' in pos or pos in ('2', '02'):
                 sec = 4
-            cams.append(dict(p=(lat, lon), lim=spd, hw=hw, sec=sec, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
+            zone = col(r, '보호구역구분').strip().lstrip('0')
+            cams.append(dict(p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
                              road=col(r, '도로노선명'), end=None))
     # 차로별 중복 합치기 (30m 안, 같은 제한속도·종류)
     cams.sort(key=lambda c: c['p'])
@@ -126,8 +132,8 @@ def main(paths):
         print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}, '
               f'분리 도로라 방향 모름 {sum(1 for c in cams if c.get("ambiguous"))}')
         # 실제 주행에서 문제됐던 자리 확인용
-        for la, lo in [(37.46387, 127.0406), (37.496912, 127.024410), (37.507828, 126.999646), (37.519222, 126.994236),
-                       (37.523205, 127.016745), (37.516332, 127.019588), (37.495871, 127.020953), (37.506675, 127.000436)]:
+        for la, lo in [(37.46387, 127.0406), (37.504725, 127.013629), (37.506675, 127.000436), (37.519222, 126.994236),
+                       (37.516737, 126.974716), (37.517753, 126.991476), (37.524213, 126.955229), (37.506039, 127.002665)]:
             for c in cams:
                 if dist(c['p'], (la, lo)) < 15:
                     print('  확인', c['p'], c['lim'], c.get('road'), '→', c.get('way'), c.get('cls'), round(c.get('brg') or -1), '일방' if c.get('oneway') else '', '층다름' if c.get('grade') else '', '방향모름' if c.get('ambiguous') else '', round(c['off']))

@@ -90,8 +90,8 @@ public final class SpeedGuide {
     // 공공데이터 카메라 좌표는 주소 기준으로 찍힌 것이 많아 도로 반대편·길가 건물 쪽으로 수십 m 어긋나 있음
     // → 놓치지 않는 쪽으로 넓게 받음 (반대 방향 카메라가 가끔 잠깐 뜨는 건 감수)
     // 실제 주행 기록(2026-11-23 강남)에서 지나간 카메라 10곳은 모두 경로에서 35m 안, 옆길 스쿨존 카메라는 64m 오른쪽 → 그 사이로
-    static let maxLeft = 30.0, maxRight = 45.0
-    static let behind = -15.0
+    static let maxLeft = 30.0, maxRight = 38.0
+    static let behind = -4.0     // 카메라를 이만큼 지나면 끝 (예전 -15m — 위치 지연과 겹쳐 20~30m 늦게 사라졌음)
     static let goodAccuracy = 75.0      // 도심에서 30~65m 정확도가 흔함 — 이보다 나쁠 때만 위치 대신 추정
     static let minSearchSpeed = 12.0    // km/h 이하(주차장·골목 서행)에서는 새 카메라를 잡지 않음 — 방향이 흔들림
     static let searchAccuracy = 30.0    // 위치 정확도가 이보다 나쁘면 새 카메라를 잡지 않음
@@ -251,6 +251,9 @@ public final class SpeedGuide {
                 let g = Self.geo(a, b, c, cam.lat, cam.lon)
                 // 알림 거리보다 조금 앞(90m)부터 미리 세어 두고, 카드는 알림 거리 안에서만 보임
                 let lim = cam.lateralLimits
+                // 구간 종점 카메라는 그 구간을 시점부터 달려 온 때만 (중간에 들어온 차는 평균 단속 대상 아님 —
+                // v0.9.2 실차: 강변북로 옆길에서 시점 없이 '종점' 카드만 뜸)
+                if cam.sectionEnd && !isOurEnd(cam) { continue }
                 let arc = Self.onArc(cam, a, b, c, g)
                 guard g.along > 5, g.along <= cam.lead + 90, arc || g.angle <= Self.maxAngle, cam.headingFits(c, toward: Self.bearing(a, b, cam.lat, cam.lon)),
                       arc || (g.lateral >= -lim.left - 8 && g.lateral <= lim.right + 8) else { continue }

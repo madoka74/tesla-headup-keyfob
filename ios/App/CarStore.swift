@@ -216,8 +216,11 @@ final class CarStore: ObservableObject {
         settleCabin()
         let t = (j["title"] as? String) ?? ""
         var a = (j["artist"] as? String) ?? ""
-        let al = (j["album"] as? String) ?? ""
-        let st = (j["station"] as? String) ?? ""
+        // 앨범 등 자세한 정보는 가끔 못 받음 → 그때는 앞 값 유지 (예전엔 앨범이 붙었다 빠졌다 하며 곡이 바뀐 것처럼 처리)
+        let detail = (j["detail"] as? Bool) ?? true
+        let sameTrack = ((j["title"] as? String) ?? "") == title
+        let al = detail ? ((j["album"] as? String) ?? "") : (sameTrack ? album : "")
+        let st = detail ? ((j["station"] as? String) ?? "") : ""
         if a.isEmpty && !st.isEmpty { a = st }
         // 곡이 바뀌는 순간 차가 잠깐 빈 제목을 보냄 → 바로 지우지 않고 8초 이어질 때만 비움
         if t.isEmpty && !title.isEmpty {
