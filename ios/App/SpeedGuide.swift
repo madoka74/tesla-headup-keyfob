@@ -138,7 +138,7 @@ public final class SpeedGuide {
     static let searchAccuracy = 30.0
     static let maxHeading = 35.0        // 새로 잡을 때 진행 방향 ↔ 경로 방향 차이
     static func searchTol(_ acc: Double?, underground: Bool) -> Double {
-        underground ? 45 : 10 + min(acc ?? 10, 25) * 0.6         // ±8m → 15m, ±15m → 19m, ±25m 이상 → 25m
+        underground ? 45 : 8 + min(acc ?? 10, 25) * 0.5          // ±8m → 12m, ±15m → 15.5m, ±25m 이상 → 20.5m
     }
 
     private let source: GuideCameraSource
@@ -246,7 +246,7 @@ public final class SpeedGuide {
                     if s.off >= 4 { end = "경로 벗어남" }
                 }
             }
-            if s.along > s.path.length + 40 { end = end ?? "종점 지남(경로 끝)" }
+            if s.along > s.path.length + 5 { end = end ?? "종점 지남(경로 끝)" }
             if s.traveled > s.path.length * 1.6 + 1500 { end = end ?? "길이 초과" }
             if let e = end { log?("구간 끝: \(e) 달린 \(Int(s.traveled))"); section = nil } else { section = s }
         }
@@ -278,7 +278,8 @@ public final class SpeedGuide {
                 if recent.contains(where: { Self.same($0.cam, cam) }) { continue }
                 if let tg = target, Self.same(tg, cam) { continue }
                 if let s = section, cam.sectionStart, Self.same(cam, s.cam) { continue }
-                if cam.sectionEnd && !isOurEnd(cam) { continue }     // 시점을 안 지난 구간 종점은 안 띄움
+                // 구간 종점은 따로 띄우지 않음: 구간 중엔 구간 카드가 경로 기준 남은 거리를 보여 주고, 시점을 안 지났으면 대상이 아님
+                if cam.sectionEnd { continue }
                 guard let h = cam.match(a, b, course: c),
                       h.off <= tol, h.hdiff <= Self.maxHeading,
                       h.remain > 3, h.remain <= cam.lead + 90,
@@ -288,7 +289,8 @@ public final class SpeedGuide {
             var next: [String: Int] = [:]
             for (cam, _) in ok { let k = Self.key(cam); next[k] = (votes[k] ?? 0) + 1 }
             votes = next
-            let need = !fix || underground ? 1 : ((accuracy ?? 99) > 15 ? 3 : 2)
+            // 잠깐 경로에 걸쳤다 벗어나는 옆 차로·옆 도로(카드가 잠깐 떴다 사라짐)를 줄이려 3번 이어서 볼 때 잡음
+            let need = !fix || underground ? 1 : 3
             let ready = ok.filter { (votes[Self.key($0.0)] ?? 0) >= need }.sorted { $0.1 < $1.1 }
             // 잡은 카메라 바로 뒤(50m 안)에 더 낮은 제한 카메라 → 그쪽으로
             if let tg = target, !tg.sectionStart, !tg.sectionEnd,
@@ -300,8 +302,7 @@ public final class SpeedGuide {
             }
             if target == nil, var best = ready.first {
                 let near = ready.filter { $0.1 - best.1 < 50 }
-                if section != nil, let e = near.first(where: { $0.0.sectionEnd && self.isOurEnd($0.0) }) { best = e }
-                else if let st = near.first(where: { $0.0.sectionStart && $0.0.path != nil }) { best = st }
+                if let st = near.first(where: { $0.0.sectionStart && $0.0.path != nil }) { best = st }
                 else if let low = near.filter({ !$0.0.sectionStart && !$0.0.sectionEnd }).min(by: { $0.0.limit < $1.0.limit }),
                         low.0.limit < best.0.limit { best = low }
                 target = best.0; targetDist = best.1; targetMiss = 0
@@ -319,8 +320,7 @@ public final class SpeedGuide {
         if let s = section {
             let elapsed = t - s.startT
             let avg: Double? = (s.traveled >= 200 && elapsed >= 10) ? s.traveled / elapsed * 3.6 : nil
-            var remain = max(0, s.path.length - s.along)
-            if let tg = target, tg.sectionEnd, isOurEnd(tg) { remain = max(0, targetDist) }
+            let remain = max(0, s.path.length - s.along)
             card = .section(limit: s.cam.limit, avg: avg, meters: remain)
             if let tg = target, !tg.sectionStart, !tg.sectionEnd, targetDist <= tg.lead, tg.limit < s.cam.limit {
                 card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: false)
