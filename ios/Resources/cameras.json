@@ -1,1 +1,1 @@
-{"source": "전국무인교통단속카메라표준데이터", "cameras": 19268, "skipped": 21927, "highway": 446, "sectionStart": 465, "sectionEnd": 463, "sectionPaired": 400, "osmAdded": 360, "roadMatched": 19034, "built": "2026-11-27"}
+{"source": "전국무인교통단속카메라표준데이터", "format": "CAM4", "cameras": 2460, "skipped": 5251, "highway": 27, "sectionStart": 47, "sectionEnd": 44, "sectionPaired": 41, "sectionPaths": 40, "osmAdded": 81, "roadMatched": 2460, "segments": 99050, "built": "2026-12-02"}

@@ -3,14 +3,10 @@
 자료: 공공데이터포털 '전국무인교통단속카메라표준데이터' CSV (https://www.data.go.kr/data/15028200/standard.do)
      GitHub 릴리스 'data'(또는 'nodelink')에 첨부한 .csv 를 씀.
 
-파일 형식(리틀 엔디언): 'CAM3' | u32 개수 | 기록[개수] (위도 오름차순)
- 기록 24바이트: i32 위도*1e6, i32 경도*1e6 (도로에 맞춘 위치), u8 제한속도,
-               u8 플래그(1 고속도로, 2 구간단속 시작, 4 구간단속 끝, 8 OSM에서 보탠 카메라, 16 일방통행 도로 — 방향이 진행 방향,
-                  32 지하차도·고가·층이 다른 도로 위 — 바로 옆 땅 위 도로와 헷갈리지 않게 옆 거리를 좁게,
-                  64 보호구역(어린이·노인) 카메라 — 도로에 못 맞췄으면 옆 거리를 좁게),
-               u16 구간 길이(m, 모르면 0), i32 짝지은 종점 위도*1e6, i32 종점 경도*1e6 (없으면 0),
-               u16 도로 방향(일방통행 0~359°, 양방향 0~179°, 모르면 0xFFFF), u8 원래 좌표에서 옮긴 거리(m), u8 0
- 도로 맞추기: OSM_PBF 환경 변수에 OpenStreetMap 한국 파일(.osm.pbf)이 있으면 tools/osm_match.py 로 (없으면 방향 모름)
+파일 형식(리틀 엔디언): 'CAM4' — ios/App/SpeedGuide.swift 의 CameraFile 설명 참고
+ 카메라마다 '그 카메라로 들어오는 실제 도로 경로'(접근 경로 조각들, 방향·땅 아래 표시)와
+ 구간 시점의 '시점→종점 도로 경로'를 담음 (tools/osm_graph.py). 도로에 못 맞춘 카메라는 뺌.
+ 도로망: OSM_PBF 환경 변수의 OpenStreetMap 한국 파일(.osm.pbf) — 없으면 만들 수 없음
 
 정리 규칙
  - 시점·종점은 설치장소 글자('시점'·'종점')가 코드보다 우선 (코드가 반대로 적힌 자료가 있음)
@@ -114,7 +110,7 @@ def main(paths):
                 sec = 4
             zone = col(r, '보호구역구분').strip().lstrip('0')
             cams.append(dict(p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
-                             road=col(r, '도로노선명'), end=None))
+                             road=col(r, '도로노선명'), end=None, place=place))
     # 차로별 중복 합치기 (30m 안, 같은 제한속도·종류)
     cams.sort(key=lambda c: c['p'])
     merged = []
@@ -129,26 +125,7 @@ def main(paths):
         else:
             merged.append(c)
     cams = merged
-    # OpenStreetMap: 공공데이터에 없는 카메라 보태기 + 모든 카메라를 실제 도로에 맞추기
-    pbf = os.environ.get('OSM_PBF', '')
-    osm_added = osm_total = matched = 0
-    if pbf and os.path.exists(pbf):
-        import osm_match
-        extra, osm_total = osm_match.osm_cameras(pbf, cams)
-        cams += extra
-        osm_added = len(extra)
-        matched = osm_match.match(cams, pbf)
-        print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}, '
-              f'분리 도로라 방향 모름 {sum(1 for c in cams if c.get("ambiguous"))}')
-        # 실제 주행에서 문제됐던 자리 확인용
-        for la, lo in [(37.46387, 127.0406), (37.504725, 127.013629), (37.506675, 127.000436), (37.519222, 126.994236),
-                       (37.516737, 126.974716), (37.517753, 126.991476), (37.524213, 126.955229), (37.506039, 127.002665)]:
-            for c in cams:
-                if dist(c['p'], (la, lo)) < 15:
-                    print('  확인', c['p'], c['lim'], c.get('road'), '→', c.get('way'), c.get('cls'), round(c.get('brg') or -1), '일방' if c.get('oneway') else '', '층다름' if c.get('grade') else '', '방향모름' if c.get('ambiguous') else '', round(c['off']))
-    for c in cams:
-        c.setdefault('snap', c['p']); c.setdefault('brg', None); c.setdefault('off', 0.0)
-    # 시점 ↔ 종점 짝짓기
+    # 시점 ↔ 종점 짝짓기 (원래 좌표로)
     ends = [c for c in cams if c['sec'] == 4]
     paired = 0
     for s in (c for c in cams if c['sec'] == 2):
@@ -162,27 +139,82 @@ def main(paths):
         if cand:
             target = L * 0.95 if L > 0 else 0
             e = min(cand, key=lambda e: abs(dist(s['p'], e['p']) - target))
-            s['end'] = e['snap']
+            s['end_cam'] = e
+            s['end_raw'] = e['p']
             s['L'] = max(L, dist(s['p'], e['p']))
             paired += 1
-    recs = []
+    # OpenStreetMap: 공공데이터에 없는 카메라 보태기 + 도로망에서 접근 경로·구간 경로 만들기
+    pbf = os.environ.get('OSM_PBF', '')
+    osm_added = osm_total = matched = npaths = 0
+    if pbf and os.path.exists(pbf):
+        import osm_match, osm_graph
+        extra, osm_total = osm_match.osm_cameras(pbf, cams)
+        for c in extra:
+            c.setdefault('zone', '')
+        cams += extra
+        osm_added = len(extra)
+        g = osm_graph.load(pbf, cams)
+        print(f'도로망: 점 {len(g.pos)} 길 {len(g.ways)}')
+        matched, npaths = osm_graph.build(g, cams)
+        print(f'OSM: 과속 카메라 {osm_total}곳 중 {osm_added}곳 보탬, 도로에 맞춘 카메라 {matched}/{len(cams)}, '
+              f'방향 모름 {sum(1 for c in cams if c.get("ambiguous") or (c.get("dirs") and len(c["dirs"]) > 1))}, '
+              f'구간 경로 {npaths}/{sum(1 for c in cams if c["sec"] == 2)}')
+        for la, lo in [(37.46387, 127.0406), (37.526364, 126.840346), (37.462129, 126.632458), (37.505433, 127.011123)]:
+            for c in cams:
+                if dist(c['p'], (la, lo)) < 40:
+                    print('  확인', c['p'], c['lim'], c['sec'], c.get('road'), '방향', len(c.get('dirs') or []), '조각', len(c.get('corr') or []),
+                          '경로', round(c['path'][1][-1]) if c.get('path') else '-', '땅아래' if c.get('under') else '')
+    # 쓰기
+    recs, segs, paths, pts = [], [], [], []
+    no_corr = 0
     for c in cams:
-        flags = (1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if c.get('oneway') else 0) | (32 if c.get('grade') else 0) | (64 if c.get('zone') in ('1', '2', '3') else 0)
-        el, eo = (round(c['end'][0] * 1e6), round(c['end'][1] * 1e6)) if c['end'] else (0, 0)
-        brg = 0xFFFF if c['brg'] is None else int(round(c['brg'])) % 360
-        recs.append((round(c['snap'][0] * 1e6), round(c['snap'][1] * 1e6), c['lim'], flags, int(min(c['L'], 65535)), el, eo,
-                     brg, int(min(255, round(c['off']))), 0))
-    recs.sort()
+        corr = c.get('corr') or []
+        if not corr:
+            no_corr += 1
+            continue                       # 도로에 못 맞춘 카메라는 뺌 (어느 길 카메라인지 모름)
+        sx, sy = c['snap']
+        m = 111320 * math.cos(math.radians(sx))
+        seg0 = len(segs)
+        for (A, dA, B, dB, under) in corr:
+            q = lambda P: (int(round((P[1] - sy) * m * 4)), int(round((P[0] - sx) * 110540 * 4)))
+            ax, ay = q(A); bx, by = q(B)
+            if max(abs(ax), abs(ay), abs(bx), abs(by)) > 32000:
+                continue
+            segs.append((ax, ay, bx, by, int(round(max(-32000, min(32000, dA)))), int(round(max(-32000, min(32000, dB)))), 1 if under else 0))
+        pidx = 0xFFFFFFFF
+        if c.get('path'):
+            pp, cum = c['path']
+            pidx = len(paths)
+            paths.append((len(pts), len(pp), float(cum[-1])))
+            for P, d in zip(pp, cum):
+                pts.append((round(P[0] * 1e6), round(P[1] * 1e6), int(round(d * 10))))
+        e = c.get('end_cam')
+        el, eo = (round(e['snap'][0] * 1e6), round(e['snap'][1] * 1e6)) if e is not None and e.get('snap') else (0, 0)
+        flags = ((1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if len(c.get('dirs') or []) == 1 else 0)
+                 | (32 if c.get('under') else 0) | (64 if c.get('zone') in ('1', '2', '3') else 0))
+        brg = 0xFFFF if c.get('brg') is None else int(round(c['brg'])) % 360
+        recs.append([round(sx * 1e6), round(sy * 1e6), c['lim'], flags, int(min(c['L'], 65535)), seg0, len(segs) - seg0, brg, el, eo, pidx])
+    order = sorted(range(len(recs)), key=lambda i: (recs[i][0], recs[i][1]))
+    recs = [recs[i] for i in order]
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, 'cameras.bin'), 'wb') as f:
-        f.write(b'CAM3' + struct.pack('<I', len(recs)))
+        f.write(b'CAM4' + struct.pack('<IIII', len(recs), len(segs), len(paths), len(pts)))
         for r in recs:
-            f.write(struct.pack('<iiBBHiiHBB', *r))
+            f.write(struct.pack('<iiBBHIHHiiI', *r))
+        for sg in segs:
+            f.write(struct.pack('<hhhhhhB', *sg))
+        for pa in paths:
+            f.write(struct.pack('<IIf', *pa))
+        for pt in pts:
+            f.write(struct.pack('<iiI', *pt))
+    print(f'기록: 카메라 {len(recs)} (도로 못 맞춰 뺀 것 {no_corr}), 조각 {len(segs)}, 구간 경로 {len(paths)} 점 {len(pts)}, '
+          f'파일 {os.path.getsize(os.path.join(OUT, "cameras.bin")) // 1024}KB')
+    recs = [tuple(r) for r in recs]
     starts = sum(1 for r in recs if r[3] & 2)
-    meta = {'source': '전국무인교통단속카메라표준데이터', 'cameras': len(recs), 'skipped': skipped,
+    meta = {'source': '전국무인교통단속카메라표준데이터', 'format': 'CAM4', 'cameras': len(recs), 'skipped': skipped,
             'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
-            'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired,
-            'osmAdded': osm_added, 'roadMatched': matched,
+            'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired, 'sectionPaths': len(paths),
+            'osmAdded': osm_added, 'roadMatched': matched, 'segments': len(segs),
             'built': datetime.date.today().isoformat()}
     json.dump(meta, open(os.path.join(OUT, 'cameras.json'), 'w'), ensure_ascii=False)
     print(meta)

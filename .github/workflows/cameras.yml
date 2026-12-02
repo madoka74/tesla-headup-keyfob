@@ -10,7 +10,7 @@ concurrency: { group: cameras, cancel-in-progress: true }
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: 릴리스에서 CSV 받기

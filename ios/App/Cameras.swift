@@ -1,21 +1,15 @@
 import Foundation
 import CoreLocation
 
-/// 앱에 담긴 과속 카메라 자료(cameras.bin) — tools/build_cameras.py 형식 'CAM2'
-/// 기록 20바이트: 위도e6 i32, 경도e6 i32, 제한 u8, 표시 u8(1 고속도로 2 구간 시점 4 구간 종점), 구간 길이 m u16, 종점 위도e6 i32, 종점 경도e6 i32
+/// 앱에 담긴 과속 카메라 자료(cameras.bin, CAM4 — 카메라마다 접근 도로 경로, 구간 경로 포함). 형식은 SpeedGuide.swift CameraFile
 final class CameraIndex: GuideCameraSource {
-    private let data: Data
-    let count: Int
-    private let rec: Int          // CAM2 20바이트, CAM3 24바이트(도로 방향 포함)
+    private let file: CameraFile
+    var count: Int { file.count }
 
     init?() {
         guard let url = Bundle.main.url(forResource: "cameras", withExtension: "bin"),
-              let d = try? Data(contentsOf: url, options: .alwaysMapped), d.count >= 8 else { return nil }
-        let magic = d.prefix(4)
-        if magic == Data("CAM3".utf8) { rec = 24 } else if magic == Data("CAM2".utf8) { rec = 20 } else { return nil }
-        data = d
-        count = Int(d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) })
-        guard d.count >= 8 + count * rec else { return nil }
+              let d = try? Data(contentsOf: url, options: .alwaysMapped), let f = CameraFile(d) else { return nil }
+        file = f
     }
 
     static var info: [String: Any] {
@@ -25,41 +19,7 @@ final class CameraIndex: GuideCameraSource {
         return j
     }
 
-    private func latE6(_ i: Int) -> Int32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8 + i * rec, as: Int32.self) } }
-
-    private func camera(_ i: Int) -> GuideCamera {
-        let o = 8 + i * rec
-        return data.withUnsafeBytes { p in
-            let fl = p.loadUnaligned(fromByteOffset: o + 9, as: UInt8.self)
-            return GuideCamera(lat: Double(p.loadUnaligned(fromByteOffset: o, as: Int32.self)) / 1e6,
-                               lon: Double(p.loadUnaligned(fromByteOffset: o + 4, as: Int32.self)) / 1e6,
-                               limit: Int(p.loadUnaligned(fromByteOffset: o + 8, as: UInt8.self)),
-                               highway: fl & 1 != 0, sectionStart: fl & 2 != 0, sectionEnd: fl & 4 != 0,
-                               length: Double(p.loadUnaligned(fromByteOffset: o + 10, as: UInt16.self)),
-                               endLat: Double(p.loadUnaligned(fromByteOffset: o + 12, as: Int32.self)) / 1e6,
-                               endLon: Double(p.loadUnaligned(fromByteOffset: o + 16, as: Int32.self)) / 1e6,
-                               bearing: rec >= 24 ? Self.bearing(p.loadUnaligned(fromByteOffset: o + 20, as: UInt16.self)) : nil,
-                               oneway: fl & 16 != 0, grade: fl & 32 != 0, zone: fl & 64 != 0)
-        }
-    }
-
-    static func bearing(_ v: UInt16) -> Double? { v == 0xFFFF ? nil : Double(v) }
-
-    /// 반경 안의 카메라 (위도로 정렬돼 있어 이분 탐색)
-    func cameras(lat: Double, lon: Double, radius: Double) -> [GuideCamera] {
-        let dLat = radius / 110_540, dLon = radius / (111_320 * max(0.3, cos(lat * .pi / 180)))
-        let lo = Int32((lat - dLat) * 1e6), hi = Int32((lat + dLat) * 1e6)
-        var a = 0, b = count
-        while a < b { let m = (a + b) / 2; if latE6(m) < lo { a = m + 1 } else { b = m } }
-        var out: [GuideCamera] = []
-        var i = a
-        while i < count && latE6(i) <= hi {
-            let c = camera(i)
-            if abs(c.lon - lon) <= dLon && SpeedGuide.dist(lat, lon, c.lat, c.lon) <= radius { out.append(c) }
-            i += 1
-        }
-        return out
-    }
+    func cameras(lat: Double, lon: Double, radius: Double) -> [GuideCamera] { file.cameras(lat: lat, lon: lon, radius: radius) }
 }
 
 /// 위치를 받아 1초마다 과속 안내 엔진(SpeedGuide)을 돌림.
@@ -165,7 +125,10 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         trail.append((loc.coordinate.latitude, loc.coordinate.longitude, loc.horizontalAccuracy, loc.course))
         if trail.count > 90 { trail.removeFirst(trail.count - 90) }
         if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 && loc.speed >= 0 { onGPS?(loc.speed * 3.6) }
+        if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 30 { lastGoodPhone = Date() }
     }
+    /// 휴대폰 GPS가 마지막으로 좋았던 때 — 달리는 중 5초 넘게 없으면 터널(차 위치는 차가 추정해 계속 옴)
+    private var lastGoodPhone = Date.distantPast
 
     func carFix(lat: Double, lon: Double, heading: Double?, acc: Double?, est: Bool) {
         // 보정된 위치면 정확도는 좋게(8m), 아니면 차가 준 GPS 정확도
@@ -201,13 +164,14 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
             ahead = sp / 3.6 * min(age, 3)
             (la, lo) = SpeedGuide.move(a, b, c, ahead)
         }
-        let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: v)
+        let tunnel = (v ?? 0) > 15 && Date().timeIntervalSince(lastGoodPhone) > 5 && Date().timeIntervalSince(t0) > 20
+        let out = guide.update(t: Date().timeIntervalSince(t0), lat: la, lon: lo, accuracy: acc, course: course, speed: v, estimated: tunnel)
         onGuide?(out)
         // 기록: 위치·방향·속도·카드 + 반경 600m 카메라의 (앞 거리/옆 거리/각도)
         let moving = (v ?? 0) > 1 || out.card != .none
         if !moving && Date().timeIntervalSince(lastLogLine) < 15 && source == lastSource { return }
         lastLogLine = Date(); lastSource = source
-        var line = "위치(\(source)) " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
+        var line = "위치(\(source))" + (tunnel ? "[터널]" : "") + " " + (la.map { String(format: "%.6f,%.6f ±%.0f", $0, lo!, acc ?? -1) } ?? "없음")
             + (ahead > 0 ? String(format: " 앞당김%.0f", ahead) : "")
             + " 방향 " + (course.map { String(format: "%.0f", $0) } ?? "-")
             + " 속도 " + (v.map { String(format: "%.0f", $0) } ?? "-")
