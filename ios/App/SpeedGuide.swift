@@ -217,13 +217,15 @@ public final class SpeedGuide {
         var fix = false
         // 튀는 위치 거르기: 지난 위치에서 속도만큼 간 곳과 너무 멀면(오래된 차 위치 등) 3번 이어질 때까지 버림
         var jumped = false
-        if let a = fixLat, let b = fixLon, let pa = lat, let pb = lon, t - lastFixT < 5 {
+        // (정확도 나쁜 위치는 어차피 안 씀 — 세지 않음. 직전에 받은 좋은 위치 기준으로만; 터널 안 추정은 굽은 길에서 어긋나므로 보지 않음)
+        if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy,
+           let pa = lat, let pb = lon, t - lastFixT < 3, !underground {
             let pred = course.map { Self.move(pa, pb, $0, moved) } ?? (pa, pb)
             let d = Self.dist(pred.0, pred.1, a, b)
-            if d > 60 + 2 * (accuracy ?? 10) + v / 3.6 * 0.5 {
+            if d > 60 + 2 * acc + v / 3.6 * 0.5 {
                 outliers += 1
                 if outliers < 3 { jumped = true; log?("위치 튐 \(Int(d))m — 버림") }
-            } else { outliers = 0 }
+            }
         }
         if !jumped, let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
             outliers = 0
