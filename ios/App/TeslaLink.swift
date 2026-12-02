@@ -275,9 +275,18 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
         writing = false
-        if error != nil { pending.removeAll() }
+        if let error {
+            // 묶음 중간에서 쓰기가 실패하면 차는 반쪽 묶음을 받은 상태 → 차가 받는 쪽을 비울 때까지(1초) 쉬었다 다시
+            // (바로 이어 쓰면 다음 요청들이 그 반쪽 뒤에 붙어 차가 한동안 아무 요청도 못 알아들음)
+            DriveLog.shared.log("블루투스 쓰기 오류: \((error as NSError).code) \(error.localizedDescription)")
+            pending.removeAll()
+            writePauseUntil = Date().addingTimeInterval(1.2)
+            q.asyncAfter(deadline: .now() + 1.25) { self.pump() }
+            return
+        }
         pump()
     }
+    private var writePauseUntil = Date.distantPast
 
     /// 길이 머리가 붙은 묶음을 연결 MTU 크기로 잘라 순서대로 씀
     func enqueueWrite(_ frame: Data, from t: BLETransport) {
@@ -295,7 +304,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     private func pump() {
-        guard !writing, let p = peripheral, let t = toCar, !pending.isEmpty else { return }
+        guard !writing, Date() >= writePauseUntil, let p = peripheral, let t = toCar, !pending.isEmpty else { return }
         writing = true
         p.writeValue(pending.removeFirst(), for: t, type: .withResponse)
     }
@@ -325,7 +334,9 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
         var tBody = Date.distantPast, tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
         var tCabin = Date.distantPast
-        var combined = true, combinedFails = 0, everCombined = false
+        // 묶음 읽기(한 번에 여러 값)는 이 차가 답하지 않음(v0.9.3 기록: 매번 3초 시간 초과) → 한 번 확인되면 다시 시도하지 않음
+        var combined = !UserDefaults.standard.bool(forKey: "combinedUnsupported"), combinedFails = 0, everCombined = false
+        var tLoc = Date.distantPast
         while isCurrent(g) {
             let now = Date()
             lock.lock(); let refresh = _refresh; _refresh = false; let fast = now < _fastUntil; lock.unlock()
@@ -365,7 +376,10 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                             infoFails += 1; combinedFails += 1
                             if let e = j?["err"] as? String { DriveLog.shared.log("한 번에 읽기 실패: \(e)") }
                             // 기어 값조차 안 오면(차가 묶음 요청을 못 알아들으면) 이번 연결 동안은 나눠 읽기
-                            if combinedFails >= 4 && !everCombined { combined = false; DriveLog.shared.log("묶음 읽기 안 됨 → 나눠 읽기") }
+                            if combinedFails >= 3 && !everCombined {
+                                combined = false; DriveLog.shared.log("묶음 읽기 안 됨 → 나눠 읽기 (다음부터 바로)")
+                                UserDefaults.standard.set(true, forKey: "combinedUnsupported")
+                            }
                         }
                         if combinedFails == 0 { everCombined = true }
                     } else {
@@ -375,8 +389,12 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                             let sh = (j["shift"] as? String) ?? ""
                             DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
                         } else { infoFails += 1 }
-                        if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
-                            DispatchQueue.main.async { self.store?.applyCarLocation(j) }
+                        // 차 위치는 3초마다 (과속 안내는 휴대폰 GPS가 주; 요청을 줄여 차가 답을 빠뜨리는 일을 줄임)
+                        if now.timeIntervalSince(tLoc) >= 3 {
+                            tLoc = now
+                            if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
+                                DispatchQueue.main.async { self.store?.applyCarLocation(j) }
+                            }
                         }
                         if now.timeIntervalSince(tMedia) >= 3 {
                             tMedia = now
@@ -384,7 +402,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                                 DispatchQueue.main.async { self.store?.applyMedia(j) }
                             }
                         }
-                        if now.timeIntervalSince(tCabin) >= (fast ? 1 : 4) {
+                        if now.timeIntervalSince(tCabin) >= (fast ? 1 : 6) {
                             tCabin = now
                             if let j = Self.json(timed("실내") { c.cabin() }), j["err"] == nil {
                                 DispatchQueue.main.async { self.store?.applyCabin(j) }

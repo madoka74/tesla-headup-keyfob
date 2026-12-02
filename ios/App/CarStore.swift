@@ -11,6 +11,7 @@ final class CarStore: ObservableObject {
     @Published var frunk = 3
     @Published var pendingDoors: Set<Int> = []
     @Published var pendingTrunk = false
+    @Published var bodyStale = false
     @Published var pendingFrunk = false
     // 공기압 (psi, 없으면 nil) FL FR RL RR
     @Published var tires: [Double?] = [nil, nil, nil, nil]
@@ -64,6 +65,7 @@ final class CarStore: ObservableObject {
     private var appStartAt = Date()
     private var notPlayingSince: Date?
     private var emptyTitleSince: Date?
+    private var tempAt = Date.distantPast
     private var lastShiftAt = Date.distantPast
     private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
     private var gpsKmh: Double?, gpsAt = Date.distantPast
@@ -143,7 +145,13 @@ final class CarStore: ObservableObject {
     func applyBody(_ j: [String: Any]) {
         if let a = j["asleep"] as? Bool, a != carAsleep { carAsleep = a; DriveLog.shared.log("차 " + (a ? "잠듦" : "깨어 있음")) }
         if let d = j["doors"] as? [Int], d.count == 4, d != doors { doors = d }
-        if let t = j["trunk"] as? Int, t != trunk { trunk = t }
+        if let t = j["trunk"] as? Int, t != trunk {
+            DriveLog.shared.log("트렁크 상태 \(t)")
+            trunk = t
+            // 누른 뒤 트렁크 상태가 바뀌면(열리기 시작·닫힘) '보내는 중' 끝 — 예전엔 14초 시계로만 풀려서 다 열린 뒤에도 깜빡였음
+            if pendingTrunk && t != trunkAtTap { pendingTrunk = false }
+        }
+        if bodyStale { bodyStale = false }
         if let f = j["frunk"] as? Int, f != frunk { frunk = f }
         for i in pendingDoors where isOpen(doors[i]) { pendingDoors.remove(i) }
         if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
@@ -170,9 +178,12 @@ final class CarStore: ObservableObject {
         // 음악은 '정보가 안 온다'는 이유로 지우지 않음 — 블루투스가 끊기거나 응답이 늦어도 차에서 음악은 계속 나오고 있음.
         // 차가 '멈춤'이라고 알려 올 때만(6초 이어질 때) 내림. 10분 넘게 소식이 없으면(차를 떠남) 그때 내림.
         if now.timeIntervalSince(mediaAt) > 600, mediaPlaying { mediaPlaying = false; DriveLog.shared.log("음악 정보 10분 없음 → 멈춤으로") }
-        if now.timeIntervalSince(cabinAt) > 20 {
+        // 온도는 천천히 변함 → 10분까지는 마지막 값 유지 (예전 20초 — 블루투스 응답이 잠깐 빠져도 온도가 사라졌음)
+        if now.timeIntervalSince(tempAt) > 600 {
             if insideC != nil { insideC = nil }
             if outsideC != nil { outsideC = nil }
+        }
+        if now.timeIntervalSince(cabinAt) > 90 {
             if windowsOpen != nil { windowsOpen = nil }
             if keeper != nil { keeper = nil }
             if climateOn != nil { climateOn = nil }
@@ -183,13 +194,19 @@ final class CarStore: ObservableObject {
             if locked != nil { locked = nil }
             if portOpen != nil { portOpen = nil }
         }
+        // 문·트렁크 상태를 20초 넘게 못 받으면 '열림'으로 계속 보이지 않게 모름 처리 (v0.9.3: 차에서 닫았는데 한참 열림으로 보임)
+        let stale = now.timeIntervalSince(bodyAt) > 20
+        if stale != bodyStale { bodyStale = stale; if stale { DriveLog.shared.log("문 상태 20초 못 받음 → 모름") } }
     }
 
     func applyCabin(_ j: [String: Any]) {
         cabinAt = Date()
+        // 공조 값을 못 받은 응답(문·창문만 옴)에는 온도가 없음 → 그때는 온도를 지우지 않음
+        // (v0.9.3: 응답 일부가 빠질 때마다 온도가 사라졌던 원인)
         let i = j["in"] as? Double, o = j["out"] as? Double
-        if i.map({ ($0 * 2).rounded() }) != insideC.map({ ($0 * 2).rounded() }) { insideC = i }
-        if o.map({ ($0 * 2).rounded() }) != outsideC.map({ ($0 * 2).rounded() }) { outsideC = o }
+        if i != nil || o != nil { tempAt = Date() }
+        if let i, (i * 2).rounded() != insideC.map({ ($0 * 2).rounded() }) { insideC = i }
+        if let o, (o * 2).rounded() != outsideC.map({ ($0 * 2).rounded() }) { outsideC = o }
         func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<CarStore, T?>, _ v: T?, _ name: String) {
             guard let v, v != self[keyPath: kp] else { return }
             DriveLog.shared.log("\(name) \(v)")
@@ -307,16 +324,19 @@ final class CarStore: ObservableObject {
 
     // 버튼 상태 (모든 테마 공통 규칙)
     func doorState(_ i: Int) -> PartState {
+        if bodyStale { return .disabled }
         if isOpen(doors[i]) { return .open }
         if pendingDoors.contains(i) { return .busy }
         return operable ? .enabled : .disabled
     }
     var frunkState: PartState {
+        if bodyStale { return .disabled }
         if isOpen(frunk) { return .open }
         if pendingFrunk { return .busy }
         return operable ? .enabled : .disabled
     }
     var trunkState: PartState {
+        if bodyStale { return .disabled }
         if pendingTrunk { return .busy }
         if isOpen(trunk) { return .open }
         return operable ? .enabled : .disabled
@@ -355,14 +375,21 @@ final class CarStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in self?.pendingFrunk = false }
     }
 
+    /// 트렁크: 열리는 중·열린 뒤에도 바로 다시 눌러 닫을 수 있음 (토글). 연달아 두 번 눌림만 1.5초 막음
     func tapTrunk() {
-        guard operable, !pendingTrunk else { return }
+        guard operable, Date().timeIntervalSince(trunkTapAt) > 1.5 else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        trunkTapAt = Date(); trunkAtTap = trunk
         pendingTrunk = true
-        DriveLog.shared.log("명령 트렁크")
+        DriveLog.shared.log("명령 트렁크 (지금 상태 \(trunk))")
         tesla.toggleTrunk()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in self?.pendingTrunk = false }
+        let at = trunkTapAt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            if self?.trunkTapAt == at { self?.pendingTrunk = false }
+        }
     }
+    private var trunkTapAt = Date.distantPast
+    private var trunkAtTap = -1
 
     func applyCarLocation(_ j: [String: Any]) {
         guard let la = j["lat"] as? Double, let lo = j["lon"] as? Double else { return }
