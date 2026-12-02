@@ -27,6 +27,9 @@ UP_LEN_HW = 850.0     # 고속도로·제한 90 이상 (알림을 500m 전부터
 DOWN_LEN = 60.0       # 카메라 지난 뒤 (지남 판정용)
 SIDE_NEAR = 220.0     # 옆길은 카메라에서 이 거리 안에서만 들어감
 MAX_SEGS = 160
+# 설치장소 '(A→B)' 글자로 방향 정하기: 꺼 둠. 같은 자리 두 방향 카메라가 같은 방향으로 정해지는 등 틀린 경우가 있었음
+# (2026-11-29 인천 인하대병원 앞). 형선 기준 '있는데 안 뜸'이 '없는데 뜸'보다 훨씬 나쁘므로, 방향을 모르면 두 방향 다 둠.
+USE_TEXT_DIR = False
 
 
 def mx(lat):
@@ -368,7 +371,7 @@ def build(g, cams):
             c['brg'] = None
             continue
         matched += 1
-        if len(dirs) > 1 and c.get('anchors'):
+        if USE_TEXT_DIR and len(dirs) > 1 and c.get('anchors'):
             dirs = pick_dir(g, c, dirs)
             c['dirs'] = dirs
         c['snap'] = dirs[0][0]

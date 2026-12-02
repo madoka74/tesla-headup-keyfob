@@ -567,7 +567,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             case .section(let l, _, let m): card = "구간\(l)"; if card != lastCard { print("  \(hms(t)) 카드 \(card) 남은 \(Int(m ?? -1))m") }
             case .none: if lastCard != "-" { print("  \(hms(t)) 카드 사라짐") }
             }
-            for e in lg { print("      · " + e); if e.hasPrefix("놓음") { drops += 1 }; if e.hasPrefix("잡음") { grabs += 1 } }
+            for e in lg { print("      · " + e); if e.hasPrefix("놓음") { drops += 1; print("        " + g.debugState(t: t).prefix(400)) }; if e.hasPrefix("잡음") { grabs += 1 } }
             lastCard = card
             if let la, let lo { fixes.append((t, la, lo, card, c)); states.append(hms(t) + " " + g.debugState(t: t)) }
         }
@@ -593,6 +593,10 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             if !ok && p.cam.sectionEnd && !window.contains(where: { $0.card.hasPrefix("구간") }) {
                 print(String(format: "  지나간 카메라 %@ 제한%d → 구간 종점만 지남 (시점 안 지남)", hms(fixes[k].t), p.cam.limit)); skip += 1; continue
             }
+            // 카메라 바로 앞(8초 안)에서 크게 꺾어 들어온 경우도 띄울 시간이 없음
+            var turned = false
+            if k >= 8, let c0 = fixes[k - 8].crs, let c1 = fixes[k].crs { var d = abs(c0 - c1).truncatingRemainder(dividingBy: 360); if d > 180 { d = 360 - d }; turned = d > 60 }
+            if !ok && turned { print(String(format: "  지나간 카메라 %@ 제한%d → 카메라 바로 앞에서 꺾어 들어옴 (판정 제외)", hms(fixes[k].t), p.cam.limit)); skip += 1; continue }
             if !ok && run < 85 { print(String(format: "  지나간 카메라 %@ 제한%d → 카메라 %.0fm 앞에서 출발·진입 (판정 제외)", hms(fixes[k].t), p.cam.limit, run)); skip += 1; continue }
             if ok { hit += 1 }
             print(String(format: "  지나간 카메라 %@ 제한%d %.6f,%.6f → %@", hms(fixes[k].t), p.cam.limit, p.cam.lat, p.cam.lon, ok ? "카드 뜸" : "카드 안 뜸"))

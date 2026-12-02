@@ -253,10 +253,11 @@ public final class SpeedGuide {
 
         // 3) 잡은 카메라: 경로 위 남은 거리, 지나침·벗어남
         if let tg = target {
+            // 위치가 있을 때만 경로에 맞춰 봄 (위치 없이 추정한 위치는 굽은 터널에서 경로를 벗어나므로 남은 거리만 줄임)
             var on = false
-            if let a = lat, let b = lon, let h = tg.match(a, b, course: course) {
-                let tol = underground || !fix ? 70 : 25 + min(accuracy ?? 10, 40)
-                let headOK = v < 8 || h.hdiff <= 70
+            if fix, let a = lat, let b = lon, let h = tg.match(a, b, course: course) {
+                let tol = underground ? 80 : 15 + min(accuracy ?? 10, 30) * 0.8
+                let headOK = v < 15 || h.hdiff <= 50
                 if h.off <= tol && headOK { on = true; targetDist = h.remain }
             }
             if !on {
@@ -264,7 +265,7 @@ public final class SpeedGuide {
                 if fix && !underground { targetMiss += 1 }
             } else { targetMiss = 0 }
             if targetDist < Self.behind { pass(tg, t: t, speed: v) }
-            else if targetMiss >= 3 { log?("놓음: 경로 벗어남"); target = nil; targetMiss = 0 }
+            else if targetMiss >= 2 { log?("놓음: 경로 벗어남"); target = nil; targetMiss = 0 }
         }
 
         // 4) 새 카메라 찾기
