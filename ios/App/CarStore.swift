@@ -99,6 +99,7 @@ final class CarStore: ObservableObject {
             DriveLog.shared.begin(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             tesla.start(vin: vin)
             cameras.start()
+            CameraData.checkForUpdate()
             tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.evaluateSpeed(); self?.expireStale() }
         } else {
             tesla.stop()

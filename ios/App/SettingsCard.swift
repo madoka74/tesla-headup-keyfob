@@ -15,9 +15,9 @@ struct SettingsCard: View {
     }
 
     private var cameraData: String {
-        let i = CameraIndex.info
-        guard let n = i["cameras"] as? Int else { return "없음" }
-        return "\(n.formatted())곳 · \((i["built"] as? String) ?? "")"
+        guard let i = CameraData.current()?.info, let n = i["cameras"] as? Int else { return "없음" }
+        let date = (i["dataDate"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return "\(n.formatted())곳 · 기준 \(date ?? "-") · 만든 날 \((i["built"] as? String) ?? "-")"
     }
 
     private var vinReady: Bool {

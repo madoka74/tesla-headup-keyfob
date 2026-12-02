@@ -16,7 +16,7 @@
    길이가 없으면 같은 도로 이름의 20km 안 종점 중 가장 가까운 것. 길이는 max(자료 길이, 직선거리)
 """
 import math
-import csv, io, sys, os, json, struct, datetime
+import csv, io, sys, os, json, struct, datetime, hashlib
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'ios', 'Resources')
 
@@ -63,7 +63,7 @@ def norm_len(v):
 
 
 def main(paths):
-    cams, skipped, names = [], 0, set()
+    cams, skipped, names, dates = [], 0, set(), set()
     for path in paths:
         rows = read_rows(path)
         if rows:
@@ -95,6 +95,9 @@ def main(paths):
             if '주정차' in kind or ('신호' in kind and '과속' not in kind and '속도' not in kind):
                 skipped += 1
                 continue
+            d0 = col(r, '데이터기준일자').replace('.', '-').replace('/', '-')[:10]
+            if len(d0) == 10 and d0[:2] == '20':
+                dates.add(d0)
             road = col(r, '도로종류')
             place = col(r, '설치장소')
             hw = ('고속' in road or road in ('1', '01') or spd >= 100)
@@ -215,7 +218,9 @@ def main(paths):
             'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
             'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired, 'sectionPaths': len(paths),
             'osmAdded': osm_added, 'roadMatched': matched, 'segments': len(segs),
-            'built': datetime.date.today().isoformat()}
+            'built': datetime.date.today().isoformat(), 'dataDate': max(dates) if dates else '',
+            'size': os.path.getsize(os.path.join(OUT, 'cameras.bin')),
+            'sha256': hashlib.sha256(open(os.path.join(OUT, 'cameras.bin'), 'rb').read()).hexdigest()}
     json.dump(meta, open(os.path.join(OUT, 'cameras.json'), 'w'), ensure_ascii=False)
     print(meta)
     print('열 이름:', sorted(n for n in names if n))

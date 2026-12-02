@@ -1,32 +1,119 @@
 import Foundation
 import CoreLocation
+import CryptoKit
 
-/// 앱에 담긴 과속 카메라 자료(cameras.bin, CAM4 — 카메라마다 접근 도로 경로, 구간 경로 포함). 형식은 SpeedGuide.swift CameraFile
+/// 과속 카메라 자료(cameras.bin, CAM4 — 카메라마다 접근 도로 경로, 구간 경로 포함). 형식은 SpeedGuide.swift CameraFile
+/// 앱에 든 것과 내려받은 것(CameraData) 중 새 것을 씀
 final class CameraIndex: GuideCameraSource {
     private let file: CameraFile
+    let info: [String: Any]
     var count: Int { file.count }
 
     init?() {
-        guard let url = Bundle.main.url(forResource: "cameras", withExtension: "bin"),
-              let d = try? Data(contentsOf: url, options: .alwaysMapped), let f = CameraFile(d) else { return nil }
+        guard let pick = CameraData.current(),
+              let d = try? Data(contentsOf: pick.bin, options: .alwaysMapped), let f = CameraFile(d) else { return nil }
         file = f
-    }
-
-    static var info: [String: Any] {
-        guard let url = Bundle.main.url(forResource: "cameras", withExtension: "json"),
-              let d = try? Data(contentsOf: url),
-              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [:] }
-        return j
+        info = pick.info
     }
 
     func cameras(lat: Double, lon: Double, radius: Double) -> [GuideCamera] { file.cameras(lat: lat, lon: lon, radius: radius) }
+}
+
+/// 카메라 자료 자동 갱신: GitHub 릴리스 'cameras'(매달 자동으로 새로 만듦)의 cameras.json 을 일주일에 한 번 보고,
+/// 지금 쓰는 것보다 새로 만든 자료면 cameras.bin 을 내려받아 크기·해시·읽기까지 확인한 뒤 바꿔 둠
+enum CameraData {
+    static let remote = URL(string: "https://github.com/madoka74/tesla-headup-keyfob/releases/download/cameras/")!
+    static let format = "CAM4"
+    static let checkEvery: TimeInterval = 7 * 24 * 3600
+    static let updated = Notification.Name("CameraDataUpdated")
+    private static let lastCheckKey = "camerasLastCheck"
+    private static var busy = false
+
+    static var dir: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("cameras", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    static func json(_ url: URL?) -> [String: Any]? {
+        guard let url, let d = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+
+    /// 쓸 자료: 내려받은 것이 형식이 맞고 파일 크기가 맞고 앱에 든 것보다 나중에 만든 것이면 그것, 아니면 앱에 든 것
+    static func current() -> (bin: URL, info: [String: Any])? {
+        var best: (bin: URL, info: [String: Any])?
+        if let b = Bundle.main.url(forResource: "cameras", withExtension: "bin") {
+            best = (b, json(Bundle.main.url(forResource: "cameras", withExtension: "json")) ?? [:])
+        }
+        let b = dir.appendingPathComponent("cameras.bin")
+        if let j = json(dir.appendingPathComponent("cameras.json")), (j["format"] as? String) == format,
+           let size = j["size"] as? Int,
+           let real = (try? FileManager.default.attributesOfItem(atPath: b.path))?[.size] as? Int, real == size,
+           (j["built"] as? String ?? "") > (best?.info["built"] as? String ?? "") {
+            best = (b, j)
+        }
+        return best
+    }
+
+    /// 앱이 켜질 때 부름. 일주일 안에 확인했으면 그냥 넘어감
+    static func checkForUpdate() {
+        let last = UserDefaults.standard.double(forKey: lastCheckKey)
+        guard !busy, Date().timeIntervalSince1970 - last > checkEvery else { return }
+        busy = true
+        let have = current()?.info["built"] as? String ?? ""
+        var req = URLRequest(url: remote.appendingPathComponent("cameras.json"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            func finish(_ msg: String, checked: Bool) {
+                if checked { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey) }
+                busy = false
+                DriveLog.shared.log("카메라 자료 확인: " + msg)
+            }
+            guard let data, (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return finish("받지 못함 \(err?.localizedDescription ?? String((resp as? HTTPURLResponse)?.statusCode ?? 0))", checked: false)
+            }
+            guard (j["format"] as? String) == format else { return finish("형식이 달라 앱 업데이트가 필요함 (\((j["format"] as? String) ?? "-"))", checked: true) }
+            let built = j["built"] as? String ?? ""
+            guard built > have else { return finish("최신 (\(have))", checked: true) }
+            guard let size = j["size"] as? Int, let sha = j["sha256"] as? String else { return finish("크기·해시 정보 없음", checked: true) }
+            let breq = URLRequest(url: remote.appendingPathComponent("cameras.bin"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+            URLSession.shared.downloadTask(with: breq) { tmp, resp2, err2 in
+                guard let tmp, (resp2 as? HTTPURLResponse)?.statusCode == 200,
+                      let d = try? Data(contentsOf: tmp, options: .alwaysMapped) else {
+                    return finish("자료 파일 받지 못함 \(err2?.localizedDescription ?? "")", checked: false)
+                }
+                let hex = SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+                guard d.count == size, hex == sha else { return finish("받은 파일이 맞지 않음 (크기 \(d.count)/\(size))", checked: false) }
+                guard let f = CameraFile(d), f.count > 0 else { return finish("받은 파일을 읽지 못함", checked: true) }
+                // bin 먼저 바꾸고 json 나중 (중간에 끊기면 크기가 안 맞아 앱에 든 자료를 씀)
+                let fm = FileManager.default
+                let bin = dir.appendingPathComponent("cameras.bin"), js = dir.appendingPathComponent("cameras.json")
+                do {
+                    try? fm.removeItem(at: js)
+                    let staged = dir.appendingPathComponent("cameras.bin.new")
+                    try? fm.removeItem(at: staged)
+                    try fm.copyItem(at: tmp, to: staged)
+                    if fm.fileExists(atPath: bin.path) { _ = try fm.replaceItemAt(bin, withItemAt: staged) } else { try fm.moveItem(at: staged, to: bin) }
+                    try data.write(to: js, options: .atomic)
+                } catch {
+                    return finish("저장 실패 \(error.localizedDescription)", checked: false)
+                }
+                finish("새 자료로 바꿈 \(have) → \(built), 카메라 \(f.count)곳 (기준일 \((j["dataDate"] as? String) ?? "-"))", checked: true)
+                DispatchQueue.main.async { NotificationCenter.default.post(name: updated, object: nil) }
+            }.resume()
+        }.resume()
+    }
 }
 
 /// 위치를 받아 1초마다 과속 안내 엔진(SpeedGuide)을 돌림.
 /// 새 위치가 없던 1초(터널 등)는 위치 없이 넘겨 엔진이 속도 × 시간으로 추정하게 함.
 final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     private let lm = CLLocationManager()
-    private let index = CameraIndex()
+    private var index = CameraIndex()
+    private var newData = false            // 새로 받은 자료가 있음 — 멈춰 있거나 다음에 켤 때 바꿈
     private var guide: SpeedGuide?
     private var timer: Timer?
     private var fix: CLLocation?           // 아직 엔진에 안 넘긴 최신 위치
@@ -50,11 +137,8 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
 
     override init() {
         super.init()
-        if let index {
-            let g = SpeedGuide(source: index)
-            g.log = { DriveLog.shared.log("판단 " + $0) }
-            guide = g
-        }
+        makeGuide()
+        NotificationCenter.default.addObserver(forName: CameraData.updated, object: nil, queue: .main) { [weak self] _ in self?.newData = true }
         lm.delegate = self
         lm.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         lm.activityType = .automotiveNavigation
@@ -62,7 +146,26 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         lm.pausesLocationUpdatesAutomatically = false
     }
 
+    private func makeGuide() {
+        guide = nil
+        if let index {
+            let g = SpeedGuide(source: index)
+            g.log = { DriveLog.shared.log("판단 " + $0) }
+            guide = g
+        }
+    }
+
+    /// 새로 받은 카메라 자료로 바꿈 (안내 중이던 카드는 처음부터 다시 판단)
+    private func reloadData() {
+        newData = false
+        guard let i = CameraIndex() else { return }
+        index = i
+        makeGuide()
+        DriveLog.shared.log("카메라 자료 바꿈: \(i.count)곳, 기준일 \((i.info["dataDate"] as? String) ?? "-")")
+    }
+
     func start() {
+        if newData { reloadData() }
         if lm.authorizationStatus == .notDetermined { lm.requestWhenInUseAuthorization() }
         lm.startUpdatingLocation()
         timer?.invalidate()
@@ -137,6 +240,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
 
     private var lastPhoneTS: Date?
     private func step() {
+        if newData, (speed() ?? 0) < 3 { reloadData() }
         guard let guide else { return }
         var la: Double?, lo: Double?, acc: Double?, course: Double?
         var source = "없음"

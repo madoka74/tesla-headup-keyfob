@@ -1,23 +1,41 @@
-# 과속 카메라 자료 만들기 → ios/Resources/cameras.bin 을 저장소에 올리고 앱 빌드 시작
-# 공공데이터('전국무인교통단속카메라표준데이터' CSV, 릴리스 'data')를 OpenStreetMap 한국 도로에 맞춤 (+ OSM에만 있는 과속 카메라 보탬)
+# 과속 카메라 자료 만들기 — 매달 자동
+# 1) 공공데이터포털 오픈API로 '전국무인교통단속카메라표준데이터' 전체 받기 (키: 저장소 비밀값 DATA_GO_KR_KEY)
+#    API가 안 되면 릴리스 'data'에 올려 둔 CSV로 대신 만듦
+# 2) OpenStreetMap 한국 도로에 맞춰 cameras.bin 만들기 (+ OSM에만 있는 과속 카메라 보탬)
+# 3) 저장소에 올리고(다음 앱 빌드·시뮬레이션용), 릴리스 'cameras'에도 올림 → 앱이 직접 내려받아 바꿈 (TestFlight 필요 없음)
 name: Camera data
 on:
   workflow_dispatch:
+  push:                         # 자료 만드는 도구가 바뀌면 다시 만듦
+    branches: [main]
+    paths: ['tools/build_cameras.py', 'tools/fetch_api.py', 'tools/osm_*.py', '.github/workflows/cameras.yml']
+  schedule:
+    - cron: '17 18 1 * *'     # 매달 2일 새벽 3:17 (한국 시간)
   release:
     types: [published, edited]
-permissions: { contents: write, actions: write }
+permissions: { contents: write }
 concurrency: { group: cameras, cancel-in-progress: true }
 jobs:
   build:
+    if: github.event_name != 'release' || github.event.release.tag_name == 'data'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: 릴리스에서 CSV 받기
-        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: 카메라 자료 받기 (오픈API, 안 되면 릴리스 CSV)
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          DATA_GO_KR_KEY: '${{ secrets.DATA_GO_KR_KEY }}'
         run: |
           mkdir -p /tmp/d
-          for tag in data nodelink; do gh release download "$tag" --pattern '*.csv' --pattern '*.CSV' -D /tmp/d --clobber || true; done
+          if python3 tools/fetch_api.py /tmp/d/api.csv; then
+            echo "SOURCE=오픈API" >> "$GITHUB_ENV"
+          else
+            rm -f /tmp/d/api.csv
+            echo "::warning::오픈API로 받지 못해 릴리스 CSV로 만듦"
+            gh release download data --pattern '*.csv' --pattern '*.CSV' -D /tmp/d --clobber
+            echo "SOURCE=릴리스 CSV" >> "$GITHUB_ENV"
+          fi
           ls -la /tmp/d
       - name: OpenStreetMap 한국 지도 받기
         run: |
@@ -27,14 +45,33 @@ jobs:
       - name: 자료 만들기
         env: { OSM_PBF: /tmp/kr.osm.pbf }
         run: python3 tools/build_cameras.py /tmp/d/*
+      - name: 이상하게 줄었으면 멈춤 (지난 자료의 80% 미만)
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          new = json.load(open('ios/Resources/cameras.json'))
+          try:
+              old = json.loads(subprocess.check_output(['git', 'show', 'HEAD:ios/Resources/cameras.json']))
+          except Exception:
+              old = {}
+          print('지난', old.get('cameras'), '→ 새', new['cameras'])
+          if old.get('cameras') and new['cameras'] < old['cameras'] * 0.8:
+              raise SystemExit('카메라 수가 너무 줄어 올리지 않음')
+          PY
       - name: 저장소에 올리기
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "camera-bot"
           git config user.email "camera-bot@users.noreply.github.com"
           git add ios/Resources/cameras.bin ios/Resources/cameras.json
-          git commit -m "과속 카메라 자료 갱신 (도로 맞춤)" || { echo "바뀐 것 없음"; exit 0; }
-          git push
-      - name: 새 자료로 앱 빌드 시작 (main일 때만)
+          git commit -m "과속 카메라 자료 갱신 ($SOURCE)" || echo "바뀐 것 없음"
+          git pull --rebase -q origin main && git push origin HEAD:main
+      - name: 앱이 받아 갈 릴리스 'cameras'에 올리기
         if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh workflow run ios.yml --ref main
+        run: |
+          gh release view cameras >/dev/null 2>&1 || gh release create cameras --title "카메라 자료 (앱 자동 갱신용)" --notes "매달 자동으로 바뀜. 앱이 cameras.json 을 보고 새 것이면 cameras.bin 을 내려받음."
+          # bin 먼저, json 나중 (앱은 json을 보고 bin을 받으므로)
+          gh release upload cameras ios/Resources/cameras.bin --clobber
+          gh release upload cameras ios/Resources/cameras.json --clobber
+          gh release edit cameras --notes "자료 기준일 $(python3 -c "import json;print(json.load(open('ios/Resources/cameras.json')).get('dataDate',''))"), 만든 날 $(date +%F) ($SOURCE)"
