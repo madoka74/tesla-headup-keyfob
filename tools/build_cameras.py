@@ -218,7 +218,8 @@ def main(paths):
             'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
             'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired, 'sectionPaths': len(paths),
             'osmAdded': osm_added, 'roadMatched': matched, 'segments': len(segs),
-            'built': datetime.date.today().isoformat(), 'dataDate': max(dates) if dates else '',
+            'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),  # 같은 날 다시 만들어도 새 것으로 보이게 시각까지
+            'dataDate': max(dates) if dates else '',
             'size': os.path.getsize(os.path.join(OUT, 'cameras.bin')),
             'sha256': hashlib.sha256(open(os.path.join(OUT, 'cameras.bin'), 'rb').read()).hexdigest()}
     json.dump(meta, open(os.path.join(OUT, 'cameras.json'), 'w'), ensure_ascii=False)
