@@ -140,8 +140,16 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         guard let guide else { return }
         var la: Double?, lo: Double?, acc: Double?, course: Double?
         var source = "없음"
-        if let c = car, Date().timeIntervalSince(c.at) < 2.5, c.at > carUsedAt {
-            // 1순위: 차 위치 (새 값일 때만 — 같은 값을 두 번 쓰지 않음)
+        // 1순위: 좋은 휴대폰 GPS (1초마다 오고 지연이 짧음). 차 위치는 블루투스 응답이 늦을 때 오래된 값이 섞여
+        // 위치가 수백 m 오락가락했음(v0.9.3 기록 21:14) → 휴대폰이 나쁠 때만 차 위치
+        if let f = fix, f.horizontalAccuracy >= 0, f.horizontalAccuracy <= 15, -f.timestamp.timeIntervalSinceNow < 1.5 {
+            la = f.coordinate.latitude; lo = f.coordinate.longitude; acc = f.horizontalAccuracy
+            lastPhoneTS = f.timestamp
+            course = (f.course >= 0 && f.courseAccuracy >= 0 && f.courseAccuracy <= 25) ? f.course : nil
+            if course == nil, let c = car, Date().timeIntervalSince(c.at) < 3 { course = c.heading }
+            source = "폰"
+        } else if let c = car, Date().timeIntervalSince(c.at) < 2.5, c.at > carUsedAt {
+            // 2순위: 차 위치 (새 값일 때만 — 같은 값을 두 번 쓰지 않음)
             la = c.lat; lo = c.lon; acc = c.acc; course = c.heading
             carUsedAt = c.at; source = "차"
         } else if let f = fix, f.horizontalAccuracy >= 0, -f.timestamp.timeIntervalSinceNow < 2 {

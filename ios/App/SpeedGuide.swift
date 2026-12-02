@@ -150,6 +150,7 @@ public final class SpeedGuide {
     private var lastFixT = -1e9
     private var lastGoodFixT = -1e9
     private var underground = false
+    private var outliers = 0
 
     // 다가가는 카메라
     private var target: GuideCamera?
@@ -214,7 +215,18 @@ public final class SpeedGuide {
 
         // 1) 위치
         var fix = false
-        if let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
+        // 튀는 위치 거르기: 지난 위치에서 속도만큼 간 곳과 너무 멀면(오래된 차 위치 등) 3번 이어질 때까지 버림
+        var jumped = false
+        if let a = fixLat, let b = fixLon, let pa = lat, let pb = lon, t - lastFixT < 5 {
+            let pred = course.map { Self.move(pa, pb, $0, moved) } ?? (pa, pb)
+            let d = Self.dist(pred.0, pred.1, a, b)
+            if d > 60 + 2 * (accuracy ?? 10) + v / 3.6 * 0.5 {
+                outliers += 1
+                if outliers < 3 { jumped = true; log?("위치 튐 \(Int(d))m — 버림") }
+            } else { outliers = 0 }
+        }
+        if !jumped, let a = fixLat, let b = fixLon, let acc = accuracy, acc <= Self.goodAccuracy {
+            outliers = 0
             lat = a; lon = b; fix = true; lastFixT = t
             if acc <= Self.searchAccuracy { lastGoodFixT = t }
             if let c = fixCourse, v >= Self.minSearchSpeed {
@@ -239,8 +251,10 @@ public final class SpeedGuide {
             if let a = lat, let b = lon, fix {
                 let tol = underground ? 150 : 30 + min(accuracy ?? 10, 40)
                 if let loc = s.path.locate(a, b, near: s.idx) ?? s.path.locate(a, b, near: nil), loc.off <= tol {
-                    // 경로 위: 위치를 경로에 맞춤 (뒤로는 조금만)
-                    s.along = max(s.along - 40, loc.s); s.idx = loc.idx; s.off = 0
+                    // 경로 위: 위치를 경로에 맞춤. 터널 안(차가 추정한 위치)에서는 크게 건너뛰지 않게 ±30m만
+                    // (v0.9.3 기록: 굽은 지하도로에서 추정 위치가 경로의 다른 곳에 붙어 900m 일찍 구간이 끝났음)
+                    s.along = underground ? min(max(loc.s, s.along - 30), s.along + 30) : max(s.along - 40, loc.s)
+                    s.idx = loc.idx; s.off = 0
                 } else if !underground {
                     s.off += 1
                     if s.off >= 4 { end = "경로 벗어남" }
