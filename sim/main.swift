@@ -379,7 +379,7 @@ do {   // 15 카메라 200m 앞에 서 있다가 출발
 
 // ───────── 구간단속 ─────────
 let long = Road(parts: [(1500, 0), (3000, 25), (4000, 0), (2500, -20), (3000, 0)])
-func sectionCams(_ road: Road = long, _ s0: Double, _ s1: Double, limit: Int, path: Bool = true, under: (Double, Double)? = nil) -> [GuideCamera] {
+func sectionCams(_ s0: Double, _ s1: Double, limit: Int, road: Road = long, path: Bool = true, under: (Double, Double)? = nil) -> [GuideCamera] {
     [onRoad(road, s0, limit: limit, hw: true, under: under, start: true, length: s1 - s0, pathTo: path ? s1 : nil),
      onRoad(road, s1, limit: limit, hw: true, under: under, end: true, length: s1 - s0)]
 }
@@ -407,7 +407,7 @@ do {   // 17 평균 초과 → 감속 후 해제
 }
 do {   // 18 구간 전체가 터널 (신월여의지하도로처럼): 시점 직후부터 GPS 없음 6km
     let road = Road(parts: [(1500, 0), (2000, 30), (2500, -40), (2000, 0), (2000, 0)])
-    let cs = sectionCams(road, 2000, 7800, limit: 80, under: (2050, 7900))
+    let cs = sectionCams(2000, 7800, limit: 80, road: road, under: (2050, 7900))
     let r = run(Drive(road: road, speed: constant(78), tunnels: [(2050, 7900)], startS: 1200, endS: 8600), ListSource(cs))
     let inT = r.filter { $0.s > 2150 && $0.s < 7700 }
     let kept = inT.filter { isSection($0.out.card) }.count
@@ -419,7 +419,7 @@ do {   // 18 구간 전체가 터널 (신월여의지하도로처럼): 시점 �
 }
 do {   // 18b 터널 속 구간을 달리는 동안 위 땅 위 도로의 일반 카메라는 안 뜸
     let road = Road(parts: [(1500, 0), (6000, 0), (1000, 0)])
-    var cs = sectionCams(road, 2000, 7000, limit: 80, under: (2050, 7100))
+    var cs = sectionCams(2000, 7000, limit: 80, road: road, under: (2050, 7100))
     cs.append(onRoad(road, 4000, limit: 50))      // 같은 자리 땅 위 (터널 위 도로)
     let r = run(Drive(road: road, speed: constant(78), tunnels: [(2050, 7100)], startS: 1200, endS: 7600), ListSource(cs))
     let spot50 = r.filter { if case .spot(50, _, _) = $0.out.card { return true }; return false }.count
