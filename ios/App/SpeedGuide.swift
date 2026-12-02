@@ -288,6 +288,9 @@ public final class SpeedGuide {
         if let a = lat, let b = lon, let c = course, v >= Self.minSearchSpeed,
            fix ? ((accuracy ?? 99) <= Self.searchAccuracy || underground) : (underground || t - lastGoodFixT < 6) {
             recent.removeAll { t - $0.t > 120 }
+            // 땅 아래로 볼지: 위치 추정 중이거나, 지하도로 구간(시점 카메라가 땅 아래) 안을 달리는 중
+            // (v0.9.3 기록: 신월여의지하도로 입구 쪽은 GPS가 아직 잡혀 위 도로 50 카메라가 떴음)
+            let belowGround = underground || (section?.cam.under ?? false)
             let tol = Self.searchTol(fix ? accuracy : 25, underground: underground)
             var ok: [(GuideCamera, Double)] = []
             for cam in source.cameras(lat: a, lon: b, radius: 950) {
@@ -299,7 +302,7 @@ public final class SpeedGuide {
                 guard let h = cam.match(a, b, course: c),
                       h.off <= tol, h.hdiff <= Self.maxHeading,
                       h.remain > 3, h.remain <= cam.lead + 90,
-                      h.under == underground else { continue }       // 터널 안에선 터널 조각만, 땅 위에선 땅 위 조각만
+                      h.under == belowGround else { continue }      // 터널 안에선 터널 조각만, 땅 위에선 땅 위 조각만
                 ok.append((cam, h.remain))
             }
             var next: [String: Int] = [:]
