@@ -1,3 +1,4 @@
+# (빌드 기계를 못 받아 취소되면 이 파일이나 ios/ 를 바꿔 다시 돌림)
 # 아이폰 앱 빌드 → TestFlight 업로드
 # ios/·bridge/ 파일을 main에 올리면 자동으로 돌고, Actions 탭에서 'Run workflow'로 직접 돌릴 수도 있음.
 # 필요한 저장소 Secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, SIGN_P12, SIGN_P12_PASSWORD (다른 앱과 같은 값)
