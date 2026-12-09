@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [speed-guide-sim]
+permissions: { contents: write }
 jobs:
   sim:
     runs-on: ubuntu-22.04
@@ -16,4 +17,11 @@ jobs:
       - name: 시뮬레이션
         run: |
           swiftc -O ios/App/SpeedGuide.swift sim/main.swift -o simrun
-          ./simrun ios/Resources/cameras.bin
+          ./simrun ios/Resources/cameras.bin 2>&1 | tee sim.txt
+      - name: 결과를 sim-result 브랜치에 (로그 대신 git으로 읽기)
+        if: always()
+        run: |
+          git config user.name sim; git config user.email sim@x
+          git checkout -q --orphan sim-result
+          git rm -rq --cached . ; git add -f sim.txt
+          git commit -qm "sim ${GITHUB_SHA::7}"; git push -qf origin sim-result
