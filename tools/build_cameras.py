@@ -81,11 +81,14 @@ def main(paths):
             # - 신호(2)만: 제한 50 이상 큰길·보호구역 아님만 씀 — 서울 큰길 교차로 카메라는 실제로 과속도 찍는 다기능이
             #   많은데 자료엔 '신호'로만 적힌 경우가 많음(v0.9.1 실차에서 형선이 '있는데 안 뜸'으로 표시한 곳들).
             #   제한 30·40 신호 카메라(골목 옆 교차로·보호구역)는 뺌 (v0.9.2 실차: '없는데 뜸'으로 표시한 곳들)
+            #   단, 어린이 보호구역의 제한 30 신호 카메라는 씀 — 보호구역 카메라는 대부분 과속도 찍는 다기능
+            #   (v1.0.2 실차: 양재초교·천사유치원·양재도서관 앞 '있는데 안 뜸' 표시. v1.0.0부터 도로 경로로만 잡아 골목 옆 오알림은 줄었음)
             # - 99(기타)는 구간단속(시점·종점 표시가 있는 것)만
             pos0 = col(r, '단속구간위치구분', '구간위치').strip()
             zone0 = col(r, '보호구역구분').strip().lstrip('0')
             if codes and kind.strip().isdigit() or '+' in kind:
-                ok = '1' in codes or ('99' in codes and pos0) or ('2' in codes and spd >= 50 and zone0 not in ('1', '2'))
+                ok = '1' in codes or ('99' in codes and pos0) or ('2' in codes and spd >= 50 and zone0 not in ('1', '2')) \
+                    or ('2' in codes and zone0 == '2' and 0 < spd <= 30)
                 if not ok:
                     skipped += 1
                     continue

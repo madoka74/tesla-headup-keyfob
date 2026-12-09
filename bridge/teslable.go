@@ -19,8 +19,8 @@ import (
 
 	"github.com/teslamotors/vehicle-command/pkg/connector"
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
-	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
 	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/carserver"
+	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
 	"github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/vcsec"
 	"github.com/teslamotors/vehicle-command/pkg/vehicle"
 	"google.golang.org/protobuf/proto"
@@ -198,7 +198,7 @@ func (cl *Client) closure(req *vcsec.ClosureMoveRequest) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(4)
 	defer cancel()
 	rsp, err := cl.v.Send(ctx, universal.Domain_DOMAIN_VEHICLE_SECURITY, payload, connector.AuthMethodGCM)
 	if err != nil {
@@ -213,13 +213,26 @@ func (cl *Client) closure(req *vcsec.ClosureMoveRequest) error {
 	return nil
 }
 
-// OpenDoor는 문 하나를 엽니다(모델 Y는 걸쇠를 풀어 살짝 엶). 잠겨 있으면 먼저 잠금 해제.
-func (cl *Client) OpenDoor(which int) error {
-	ctx, cancel := ctxSec(10)
-	defer cancel()
-	if st, err := cl.v.BodyControllerState(ctx); err == nil &&
-		st.GetVehicleLockState() != vcsec.VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED {
-		if err := cl.v.Unlock(ctx); err != nil {
+// OpenDoor는 문 하나를 엽니다(모델 Y는 걸쇠를 풀어 살짝 엶).
+// locked: 앱이 아는 잠금 상태 1 잠김, 0 풀림, -1 모름. 잠김이면 먼저 풀고, 모르면 짧게(3초) 물어봄.
+// (예전엔 매번 10초짜리 상태 묻기 + 10초짜리 열기라, 답 하나가 빠지면 20초 동안 아무것도 안 됐음 — v1.0.2 기록)
+func (cl *Client) OpenDoor(which int, locked int) error {
+	if locked < 0 {
+		ctx, cancel := ctxSec(3)
+		if st, err := cl.v.BodyControllerState(ctx); err == nil {
+			if st.GetVehicleLockState() != vcsec.VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED {
+				locked = 1
+			} else {
+				locked = 0
+			}
+		}
+		cancel()
+	}
+	if locked == 1 {
+		ctx, cancel := ctxSec(4)
+		err := cl.v.Unlock(ctx)
+		cancel()
+		if err != nil {
 			return err
 		}
 	}
@@ -242,7 +255,7 @@ func (cl *Client) OpenDoor(which int) error {
 
 // OpenFrunk는 프렁크를 엽니다(닫기는 손으로).
 func (cl *Client) OpenFrunk() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(4)
 	defer cancel()
 	return cl.v.OpenFrunk(ctx)
 }
@@ -265,7 +278,7 @@ type bodyJSON struct {
 
 // BodyStatus는 문·트렁크·잠금 상태를 JSON으로 돌려줍니다(보안 장치, 차가 자도 됨).
 func (cl *Client) BodyStatus() string {
-	ctx, cancel := ctxSec(3)
+	ctx, cancel := ctxSec(2)
 	defer cancel()
 	st, err := cl.v.BodyControllerState(ctx)
 	if err != nil {
@@ -362,7 +375,7 @@ func mediaDetailInto(d *carserver.VehicleData, j *mediaJSON) {
 // Drive는 차가 알려 주는 현재 속도(km/h)와 기어를 JSON으로 돌려줍니다 {"kmh": 숫자, "shift": "P|R|N|D|"}.
 // 속도 값이 없으면 -1.
 func (cl *Client) Drive() string {
-	ctx, cancel := ctxSec(3)
+	ctx, cancel := ctxSec(2)
 	defer cancel()
 	d, err := cl.v.GetState(ctx, vehicle.StateCategoryDrive)
 	if err != nil {

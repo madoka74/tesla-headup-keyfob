@@ -129,7 +129,7 @@ final class CarStore: ObservableObject {
     private func refreshOperable() {
         let (want, why) = canOperate
         var o = operable
-        let freshP = Date().timeIntervalSince(shiftAt) < 5 && shift == "P"
+        let freshP = (Date().timeIntervalSince(shiftAt) < 5 && shift == "P") || why.hasPrefix("운전석 문 열림")
         if !want { o = false; enableSince = nil }
         else if freshP { o = true }                  // 차가 P라고 알려 오면 바로 켬
         else if !operable {
@@ -157,6 +157,7 @@ final class CarStore: ObservableObject {
         for i in pendingDoors where isOpen(doors[i]) { pendingDoors.remove(i) }
         if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
         bodyAt = Date()
+        refreshOperable()
         if let l = j["locked"] as? Bool, l != locked { DriveLog.shared.log(l ? "잠김" : "잠금 풀림"); locked = l }
         if let p = j["port"] as? Int, p == 0 || p == 1 {
             let o = p == 1
@@ -311,6 +312,8 @@ final class CarStore: ObservableObject {
         let now = Date()
         if now.timeIntervalSince(carAt) < 3, let k = carKmh, k > 3 { return (false, "차 속도 \(Int(k))") }
         if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh, g > 6 { return (false, "GPS 속도 \(Int(g))") }
+        // 운전석 문이 열려 있으면 차가 스스로 P로 바꿈 → 켬 (v1.0.2: 기어 답이 늦어 내려서 기다리다 손으로 열었음)
+        if now.timeIntervalSince(bodyAt) < 3, isOpen(doors[0]) { return (true, "운전석 문 열림(주차)") }
         if now.timeIntervalSince(shiftAt) < 5 { return (lastShift == "P", "기어 \(lastShift)") }   // 빈 값(차가 기어를 안 줌)은 마지막 기어로
         if !lastShift.isEmpty && lastShift != "P" && now.timeIntervalSince(lastShiftAt) < 180 {
             return (false, "마지막 기어 \(lastShift) \(Int(now.timeIntervalSince(lastShiftAt)))초 전")
@@ -358,14 +361,22 @@ final class CarStore: ObservableObject {
         return Color(white: 0.92)
     }
 
+    /// 문: 누르면 바로 보냄. 보내는 중(깜빡임)에도 2초 지나면 다시 눌러 또 보낼 수 있음 (문 열기는 두 번 가도 같은 결과)
+    /// (v1.0.2: 답이 늦으면 16초 동안 다시 눌러도 아무 반응이 없었음)
     func tapDoor(_ i: Int) {
-        guard operable, !isOpen(doors[i]), !pendingDoors.contains(i) else { return }
+        guard operable, !isOpen(doors[i]) else { return }
+        if let t = doorTapAt[i], Date().timeIntervalSince(t) < 2 { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let at = Date()
+        doorTapAt[i] = at
         pendingDoors.insert(i)
         DriveLog.shared.log("명령 문\(i)")
-        tesla.openDoor(i)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in self?.pendingDoors.remove(i) }
+        tesla.openDoor(i, locked: Date().timeIntervalSince(bodyAt) < 5 ? locked : nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            if self?.doorTapAt[i] == at { self?.pendingDoors.remove(i) }
+        }
     }
+    private var doorTapAt: [Int: Date] = [:]
 
     func tapFrunk() {
         guard operable, !isOpen(frunk), !pendingFrunk else { return }

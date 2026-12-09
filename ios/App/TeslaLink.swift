@@ -49,6 +49,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var _gen = 0
     private var _refresh = false
     private var _ready = false        // 보안 세션까지 준비됨 (명령 가능)
+    private var _asleep = false       // 차가 잠듦 (문 상태 읽기에서 앎)
 
     private var vin = ""
     private var localName = ""
@@ -325,6 +326,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         setState(.connected)
 
         var info = false, infoFails = 0, asleep = false
+        lock.lock(); _asleep = false; lock.unlock()
         q.async { self.lastRx = Date(); self.watch(gen: g) }
         // 오래 걸린 읽기는 기록 (블루투스가 끊기기 전에 응답이 느려지는지 보기 위해)
         func timed<T>(_ name: String, _ f: () -> T) -> T {
@@ -332,7 +334,10 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             if dt > 2 { DriveLog.shared.log(String(format: "블루투스 느림: %@ %.1f초", name, dt)) }
             return r
         }
-        var tBody = Date.distantPast, tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
+        // 문·잠금(보안 장치)은 따로 읽음 — 인포테인먼트 요청 하나가 답 없이 2~4초 걸려도 문 상태는 계속 따라오게
+        // (v1.0.2: 한 줄로 읽느라 시간 초과가 몇 개 겹치면 문 열림 표시가 15초 넘게 늦었음)
+        Thread.detachNewThread { [weak self] in self?.bodyLoop(gen: g, client: c) }
+        var tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
         var tCabin = Date.distantPast
         // 묶음 읽기(한 번에 여러 값)는 이 차가 답하지 않음(v0.9.3 기록: 매번 3초 시간 초과) → 한 번 확인되면 다시 시도하지 않음
         var combined = !UserDefaults.standard.bool(forKey: "combinedUnsupported"), combinedFails = 0, everCombined = false
@@ -341,13 +346,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             let now = Date()
             lock.lock(); let refresh = _refresh; _refresh = false; let fast = now < _fastUntil; lock.unlock()
             if refresh { tMedia = .distantPast; tCabin = .distantPast }
-            if refresh || now.timeIntervalSince(tBody) >= (fast ? 0.5 : 2) {
-                tBody = now
-                if let j = Self.json(timed("문 상태") { c.bodyStatus() }), j["err"] == nil {
-                    asleep = (j["asleep"] as? Bool) ?? false
-                    DispatchQueue.main.async { self.store?.applyBody(j) }
-                }
-            }
+            lock.lock(); asleep = _asleep; lock.unlock()
             if !info && !asleep && now.timeIntervalSince(tInfo) >= 8 {
                 tInfo = now
                 info = timed("인포테인먼트 세션") { (try? c.startInfotainment()) != nil }
@@ -422,6 +421,26 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
     }
 
+    /// 문·트렁크·잠금 상태 읽기 (1초마다, 명령 직후엔 0.4초마다). 답이 없으면 2초에 끊고 바로 다시 물음
+    private func bodyLoop(gen g: Int, client c: TeslableClient) {
+        var t = Date.distantPast
+        while isCurrent(g) {
+            lock.lock(); let fast = Date() < _fastUntil; lock.unlock()
+            if Date().timeIntervalSince(t) >= (fast ? 0.4 : 1) {
+                t = Date()
+                let s = c.bodyStatus()
+                let dt = Date().timeIntervalSince(t)
+                if dt > 1.5 { DriveLog.shared.log(String(format: "블루투스 느림: 문 상태 %.1f초", dt)) }
+                if let j = Self.json(s), j["err"] == nil {
+                    let a = (j["asleep"] as? Bool) ?? false
+                    lock.lock(); _asleep = a; lock.unlock()
+                    DispatchQueue.main.async { self.store?.applyBody(j) }
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
     private static func json(_ s: String) -> [String: Any]? {
         guard let d = s.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
@@ -429,11 +448,13 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     // MARK: 명령 (cmdQ에서 실행, 상태 읽기와 따로)
 
-    /// 명령: 연결·세션이 준비될 때까지 최대 12초 기다렸다 보냄. 실패하면 0.8초 뒤 한 번 더. 그래도 안 되면 실패 알림.
-    /// (예전엔 준비 전에 누르면 아무 말 없이 버려져 '될 때도 있고 안 될 때도 있는' 원인이 됐음)
-    private func command(_ name: String, done: ((Bool) -> Void)? = nil, _ body: @escaping (TeslableClient) throws -> Void) {
+    /// 명령: 연결·세션이 준비될 때까지 최대 12초 기다렸다 보냄.
+    /// tries: 답이 없으면 바로(0.3초 뒤) 다시 보내는 횟수 — 문·프렁크 열기는 두 번 가도 같은 결과라 3번, 트렁크(열기·닫기 번갈아)는 1번.
+    /// 한 번에 4초까지만 기다림 (v1.0.2: 답 하나가 빠지면 20초 동안 문이 안 열렸음)
+    private func command(_ name: String, tries: Int = 2, done: ((Bool) -> Void)? = nil, _ body: @escaping (TeslableClient) throws -> Void) {
         cmdQ.async {
-            let deadline = Date().addingTimeInterval(12)
+            let t0 = Date()
+            let deadline = t0.addingTimeInterval(12)
             var c: TeslableClient?
             while Date() < deadline {
                 self.lock.lock(); let ready = self._ready; let cl = self._client; self.lock.unlock()
@@ -444,24 +465,27 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨"); done?(false) }
                 return
             }
+            self.boostPolling()
             var err: Error?
-            for attempt in 0..<2 {
+            for attempt in 0..<tries {
                 do { try body(c); err = nil; break } catch {
                     err = error
                     DriveLog.shared.log("명령 \(name) 시도 \(attempt + 1) 오류: \(error.localizedDescription)")
-                    Thread.sleep(forTimeInterval: 0.8)
+                    // 차가 '거절함'이면 다시 보내도 같음
+                    if error.localizedDescription.contains("거절") { break }
+                    Thread.sleep(forTimeInterval: 0.3)
                 }
             }
             if let err { DispatchQueue.main.async { self.store?.commandFailed("\(name): \(err.localizedDescription)"); done?(false) } }
-            else { DriveLog.shared.log("명령 \(name) 보냄"); DispatchQueue.main.async { done?(true) } }
+            else { DriveLog.shared.log(String(format: "명령 %@ 보냄 (%.1f초)", name, Date().timeIntervalSince(t0))); DispatchQueue.main.async { done?(true) } }
             self.boostPolling()
         }
     }
 
-    /// 0 운전석, 1 조수석, 2 뒤 왼쪽, 3 뒤 오른쪽
-    func openDoor(_ i: Int) { command("문\(i)") { try $0.openDoor(i) } }
-    func openFrunk() { command("프렁크") { try $0.openFrunk() } }
-    func toggleTrunk() { command("트렁크") { try $0.toggleTrunk() } }
+    /// locked: 앱이 아는 잠금 상태 (true 잠김, false 풀림, nil 모름)
+    func openDoor(_ i: Int, locked: Bool?) { command("문\(i)", tries: 3) { try $0.openDoor(i, locked: locked.map { $0 ? 1 : 0 } ?? -1) } }
+    func openFrunk() { command("프렁크", tries: 3) { try $0.openFrunk() } }
+    func toggleTrunk() { command("트렁크", tries: 1) { try $0.toggleTrunk() } }
     func toggleMedia(done: ((Bool) -> Void)? = nil) { command("음악", done: done) { try $0.toggleMedia() } }
     func ventWindows(done: ((Bool) -> Void)? = nil) { command("창문 환기", done: done) { try $0.ventWindows() } }
     func closeWindows(done: ((Bool) -> Void)? = nil) { command("창문 닫기", done: done) { try $0.closeWindows() } }

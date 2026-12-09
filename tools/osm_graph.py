@@ -196,6 +196,30 @@ def snap(g, c):
         if bestop:
             dirs.append((bestop[1], bestop[2], bestop[3]))
             c['ambiguous'] = True
+    if c.get('zone') in ('1', '2') and dirs:
+        # 보호구역 카메라가 교차로에 있으면 어느 길을 찍는지 모름 → 20m 안의 다른 방향 길(가장 가까운 하나)도 넣음
+        # (v1.0.2 실차: 양재초교 앞 카메라를 옆 길에 맞춰 실제 지나간 길에서 안 뜸. 놓치는 것보다 한 번 더 뜨는 쪽이 나음)
+        h0 = heading(g.pos[u], g.pos[v])
+        other = None
+        for da in (-1, 0, 1):
+            for db in (-1, 0, 1):
+                for (u2, v2, wi2) in g.segs.get((a + da, b + db), ()):
+                    if wi2 == wi:
+                        continue
+                    q2, d2, _ = project(p, g.pos[u2], g.pos[v2])
+                    if d2 > 20:
+                        continue
+                    h = adiff(heading(g.pos[u2], g.pos[v2]), h0)
+                    if 30 < h < 150 and (other is None or d2 < other[0]):
+                        other = (d2, q2, u2, v2, wi2)
+        if other:
+            _, q2, u2, v2, wi2 = other
+            one2 = g.ways[wi2][3]
+            if one2 != -1:
+                dirs.append((q2, u2, v2))
+            if one2 != 1:
+                dirs.append((q2, v2, u2))
+            c['crossing'] = True
     c['off'] = d
     c['cls'] = cls
     c['under'] = under
