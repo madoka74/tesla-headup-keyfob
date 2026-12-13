@@ -193,7 +193,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
 
     /// 주행 중 '카메라를 지났는데 알림이 없었다' 표시 — 그 순간 판단에 필요한 것을 기록에 남김
     func markMissed(index n: Int) {
-        var lines = ["★★★ 놓침 표시 \(n)번째"]
+        var lines = ["★★★ 표시 \(n)번째"]
         if let c = car { lines.append(String(format: "  차 위치 %.6f,%.6f 방향 %@ %.0f초 전", c.lat, c.lon, c.heading.map { String(Int($0)) } ?? "-", Date().timeIntervalSince(c.at))) }
         if let f = lastLoc {
             lines.append(String(format: "  위치 %.6f,%.6f ±%.0fm 방향 %.0f(±%.0f) GPS속도 %.0f %.0f초 전",

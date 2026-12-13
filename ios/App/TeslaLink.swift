@@ -339,6 +339,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         var info = false, infoFails = 0, asleep = false
         var tInfo = Date.distantPast, tBody = Date.distantPast, tDrive = Date.distantPast
         var tLoc = Date.distantPast, tMedia = Date.distantPast, tCabin = Date.distantPast, tTire = Date.distantPast
+        var tCharge = Date.distantPast
         var lastCmd = Date.distantPast, notBefore = Date.distantPast, misses = 0
 
         /// 요청 하나 보내고 걸린 시간·성공 여부로 다음 요청 간격을 정함
@@ -416,6 +417,12 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             if now.timeIntervalSince(tCabin) >= (afterCmd ? 2 : 6) {
                 tCabin = now
                 if let j = ask("실내", limit: 6, { c.cabin() }) { DispatchQueue.main.async { self.store?.applyCabin(j) } }
+                continue
+            }
+            // 배터리 %·주행 가능 거리 (TITA 대조용 기록, 30초마다 — 천천히 변하므로 자주 묻지 않음)
+            if now.timeIntervalSince(tCharge) >= 30 {
+                tCharge = now
+                if let j = ask("배터리", limit: 4, { c.charge() }) { DispatchQueue.main.async { self.store?.applyCharge(j) } }
                 continue
             }
             if now.timeIntervalSince(tTire) >= 60 {

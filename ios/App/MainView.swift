@@ -13,7 +13,7 @@ struct ClusterLayout {
     let album: CGRect
     let bt: CGPoint
     let gear: CGPoint
-    let flag: CGPoint       // 시험용: 과속 카메라 놓침 표시 버튼 (블루투스 왼쪽)
+    let flag: CGPoint       // 시험용 '표시' 버튼 (블루투스 왼쪽)
     let temp: CGRect        // 실내·실외 온도: 아이콘 줄 반대편 (블루투스·설정과 좌우 대칭)
     let leftClosed: CGRect
     private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
@@ -646,7 +646,7 @@ struct LinkIcon: View {
 
 // MARK: 앨범 자켓 + 곡 정보(자켓 안)
 
-/// 시험용: 과속 카메라를 지났는데 알림이 없었으면 누름 → 그 순간 판단 자료를 주행 기록에 남김 (누른 횟수 표시)
+/// 시험용 '표시' 버튼: 과속 카메라 놓침이나 TITA 시험 동작 순간에 누름 → 그 순간 판단 자료를 주행 기록에 남김 (누른 횟수 표시)
 struct MissedButton: View {
     @EnvironmentObject var store: CarStore
     var body: some View {
@@ -662,17 +662,17 @@ struct MissedButton: View {
             .contentShape(Rectangle())          // 깃발 그림만이 아니라 44pt 칸 전체가 눌리게 (예전엔 그림만 눌려 대부분 빗나감)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("과속 카메라 놓침 표시, \(store.missedCount)번")
+        .accessibilityLabel("표시, \(store.missedCount)번")
     }
 }
 
-/// 놓침 표시를 누르면 화면 가운데 위에 잠깐 크게 뜸 — 운전 중 눌렸는지 바로 알 수 있게
+/// 표시를 누르면 화면 가운데 위에 잠깐 크게 뜸 — 운전 중 눌렸는지 바로 알 수 있게
 struct MissedToast: View {
     let n: Int
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "flag.fill").font(.system(size: 26, weight: .bold))
-            Text("놓침 기록 \(n)").font(.system(size: 26, weight: .heavy, design: .rounded))
+            Text("표시 \(n)").font(.system(size: 26, weight: .heavy, design: .rounded))
         }
         .foregroundStyle(.black)
         .padding(.horizontal, 22).padding(.vertical, 14)

@@ -201,6 +201,17 @@ final class CarStore: ObservableObject {
         if stale != bodyStale { bodyStale = stale; if stale { DriveLog.shared.log("문 상태 20초 못 받음 → 모름") } }
     }
 
+    /// 배터리 %·주행 가능 거리·충전 상태 — 화면에는 아직 안 씀. 바뀔 때만 주행 기록에 남김(TITA 14~21번 칸 대조용)
+    private var chargeLine = ""
+    func applyCharge(_ j: [String: Any]) {
+        func n(_ k: String) -> String { (j[k] as? Double).map { String(Int($0.rounded())) } ?? "-" }
+        let st = (j["state"] as? String) ?? ""
+        let line = "배터리 \(n("level"))% (쓸 수 있는 \(n("usable"))%) 거리 \(n("km"))km 예상 \(n("estKm"))km 한도 \(n("limit"))% 충전 \(st.isEmpty ? "-" : st)"
+        guard line != chargeLine else { return }
+        chargeLine = line
+        DriveLog.shared.log(line)
+    }
+
     func applyCabin(_ j: [String: Any]) {
         cabinAt = Date()
         // 공조 값을 못 받은 응답(문·창문만 옴)에는 온도가 없음 → 그때는 온도를 지우지 않음

@@ -323,6 +323,77 @@ func (cl *Client) TirePressure() string {
 	return string(out)
 }
 
+type chargeJSON struct {
+	Level  *int     `json:"level"`  // 배터리 % (없으면 null)
+	Usable *int     `json:"usable"` // 쓸 수 있는 배터리 %
+	Km     *float64 `json:"km"`     // 주행 가능 거리 km (차 값은 마일)
+	EstKm  *float64 `json:"estKm"`  // 최근 운전 습관 기준 예상 거리 km
+	Limit  *int     `json:"limit"`  // 충전 한도 %
+	State  string   `json:"state"`  // 충전 상태: 끊김·전원 없음·시작·충전 중·완료·멈춤·보정·모름 (값 없으면 "")
+}
+
+// Charge는 배터리 %·주행 가능 거리·충전 상태를 JSON으로 돌려줍니다(인포테인먼트 필요).
+// TITA 신호 해석 때 대조용으로 주행 기록에 남깁니다.
+func (cl *Client) Charge() string {
+	ctx, cancel := ctxSec(4)
+	defer cancel()
+	d, err := cl.v.GetState(ctx, vehicle.StateCategoryCharge)
+	if err != nil {
+		return errJSON(err)
+	}
+	cs := d.GetChargeState()
+	if cs == nil {
+		return errJSON(errors.New("충전 상태 없음"))
+	}
+	const km = 1.609344
+	var j chargeJSON
+	if x, ok := cs.GetOptionalBatteryLevel().(*carserver.ChargeState_BatteryLevel); ok {
+		v := int(x.BatteryLevel)
+		j.Level = &v
+	}
+	if x, ok := cs.GetOptionalUsableBatteryLevel().(*carserver.ChargeState_UsableBatteryLevel); ok {
+		v := int(x.UsableBatteryLevel)
+		j.Usable = &v
+	}
+	if x, ok := cs.GetOptionalBatteryRange().(*carserver.ChargeState_BatteryRange); ok {
+		v := float64(x.BatteryRange) * km
+		j.Km = &v
+	}
+	if x, ok := cs.GetOptionalEstBatteryRange().(*carserver.ChargeState_EstBatteryRange); ok {
+		v := float64(x.EstBatteryRange) * km
+		j.EstKm = &v
+	}
+	if x, ok := cs.GetOptionalChargeLimitSoc().(*carserver.ChargeState_ChargeLimitSoc); ok {
+		v := int(x.ChargeLimitSoc)
+		j.Limit = &v
+	}
+	if s := cs.GetChargingState(); s != nil && s.GetType() != nil {
+		switch {
+		case s.GetDisconnected() != nil:
+			j.State = "끊김"
+		case s.GetNoPower() != nil:
+			j.State = "전원 없음"
+		case s.GetStarting() != nil:
+			j.State = "시작"
+		case s.GetCharging() != nil:
+			j.State = "충전 중"
+		case s.GetComplete() != nil:
+			j.State = "완료"
+		case s.GetStopped() != nil:
+			j.State = "멈춤"
+		case s.GetCalibrating() != nil:
+			j.State = "보정"
+		default:
+			j.State = "모름"
+		}
+	}
+	if j.Level == nil && j.Km == nil && j.State == "" {
+		return errJSON(errors.New("충전 값 없음"))
+	}
+	out, _ := json.Marshal(j)
+	return string(out)
+}
+
 type mediaJSON struct {
 	Title   string `json:"title"`
 	Artist  string `json:"artist"`
