@@ -12,8 +12,9 @@ struct ClusterLayout {
     let body: CGRect
     let album: CGRect
     let bt: CGPoint
+    let tita: CGPoint       // TITA 신호 아이콘 (블루투스 왼쪽, 설정에서 켰을 때만 보임)
     let gear: CGPoint
-    let flag: CGPoint       // 시험용 '표시' 버튼 (블루투스 왼쪽)
+    let flag: CGPoint       // 시험용 '표시' 버튼 (TITA 아이콘 왼쪽)
     let temp: CGRect        // 실내·실외 온도: 아이콘 줄 반대편 (블루투스·설정과 좌우 대칭)
     let leftClosed: CGRect
     private let leftX: CGFloat, leftTop: CGFloat?   // 열린 왼쪽 카드: x, 세로일 때 위쪽(가로는 가운데 맞춤)
@@ -42,7 +43,8 @@ struct ClusterLayout {
             let iconY = top + Self.iconRow / 2
             gear = CGPoint(x: W - 34, y: iconY)
             bt = CGPoint(x: W - 76, y: iconY)
-            flag = CGPoint(x: W - 118, y: iconY)
+            tita = CGPoint(x: W - 112, y: iconY)
+            flag = CGPoint(x: W - 152, y: iconY)
             temp = CGRect(x: 12, y: iconY - 22, width: 96, height: 44)
             // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
             let cardTop = top + 8
@@ -62,7 +64,8 @@ struct ClusterLayout {
             album = CGRect(x: (W - a) / 2, y: body.minY + 30, width: a, height: a)
             gear = CGPoint(x: W - ins.trailing - 22, y: 22)
             bt = CGPoint(x: W - ins.trailing - 56, y: 22)
-            flag = CGPoint(x: W - ins.trailing - 90, y: 22)
+            tita = CGPoint(x: W - ins.trailing - 88, y: 22)
+            flag = CGPoint(x: W - ins.trailing - 124, y: 22)
             temp = CGRect(x: ins.leading + 2, y: 0, width: 96, height: 44)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
@@ -196,6 +199,7 @@ struct MainView: View {
                 CabinTemp().frame(width: L.temp.width, height: L.temp.height).position(x: L.temp.midX, y: L.temp.midY)
                 MissedButton().position(L.flag)
                 LinkIcon(state: store.link).position(L.bt)
+                if store.titaLink != .off { TitaIcon(state: store.titaLink).position(L.tita) }
                 Button { store.showSettings.toggle() } label: {
                     Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -641,6 +645,20 @@ struct LinkIcon: View {
         case .unpaired: return "키 미등록"
         case .connected: return "연결됨"
         }
+    }
+}
+
+/// TITA 신호 아이콘 — 블루투스(차 키 연결)와 따로. 받는 중 파랑, 못 받으면 회색 깜빡임
+struct TitaIcon: View {
+    let state: TitaLink
+    @State private var pulse = false
+    var body: some View {
+        Image(systemName: "antenna.radiowaves.left.and.right")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(state == .live ? Palette.blue : Palette.sub)
+            .opacity(state == .searching ? (pulse ? 0.3 : 1) : 1)
+            .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true } }
+            .accessibilityLabel(state == .live ? "TITA 받는 중" : "TITA 찾는 중")
     }
 }
 

@@ -74,14 +74,17 @@ final class CarStore: ObservableObject {
 
     var cameraCount: Int { cameras.cameraCount }
 
-    // TITA (설정 'TITA 신호'를 켰을 때만 옴). 받는 동안은 기어·속도·문(P일 때)을 TITA 값으로 씀 — 차 블루투스보다 1~4초 빠름.
+    // TITA (설정 'TITA 신호'를 켰을 때만 옴). 받는 동안은 기어·속도·문(P일 때)·잠금(주차일 때)을 TITA 값으로 씀 — 차 블루투스보다 1~4초 빠름.
     // 2초 넘게 안 오면 예전처럼 차 블루투스 값으로 돌아감.
     @Published var turn = 0                   // 깜빡이 -1 왼쪽 1 오른쪽 0 꺼짐 (얼굴 화면용, 아직 화면엔 안 씀)
+    @Published var titaLink: TitaLink = .off   // 화면 TITA 아이콘 (블루투스 아이콘과 따로)
     private var titaKmh: Double?, titaAt = Date.distantPast
     private var titaGearAt = Date.distantPast, titaDoorsAt = Date.distantPast
     private var titaWasLive = false
     private var turnOffSince: Date?
     private var carDoors: [Int] = [], carShift = ""     // 차 블루투스 값 (TITA를 쓰는 동안에도 기록엔 남겨 대조)
+    private var titaLockAt = Date.distantPast, carLocked: Bool?, titaRaw = -1
+    private var titaLock: Bool { Date().timeIntervalSince(titaLockAt) < 2 }
     private var titaGear: Bool { Date().timeIntervalSince(titaGearAt) < 2 }
     private var titaDoors: Bool { Date().timeIntervalSince(titaDoorsAt) < 2 }
 
@@ -176,7 +179,13 @@ final class CarStore: ObservableObject {
         if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
         bodyAt = Date()
         refreshOperable()
-        if let l = j["locked"] as? Bool, l != locked { DriveLog.shared.log(l ? "잠김" : "잠금 풀림"); locked = l }
+        if let l = j["locked"] as? Bool {
+            if titaLock {
+                // TITA가 잠금을 주는 동안은 기록만 (v1.0.7 기록: 차 블루투스는 잠금 4번 바뀐 걸 하나도 못 알려 줌)
+                if l != carLocked { DriveLog.shared.log((l ? "잠김" : "잠금 풀림") + " (차, TITA 우선)") }
+            } else if l != locked { DriveLog.shared.log(l ? "잠김" : "잠금 풀림"); locked = l }
+            carLocked = l
+        }
         if let p = j["port"] as? Int, p == 0 || p == 1 {
             let o = p == 1
             if o != portOpen { DriveLog.shared.log("충전 포트 " + (o ? "열림" : "닫힘")); portOpen = o }
@@ -193,6 +202,8 @@ final class CarStore: ObservableObject {
     /// 차 값이 오래되면(차가 잠듦·연결 끊김) 모름으로 — 틀린 상태를 보여 주지 않게
     private func expireStale() {
         let now = Date()
+        let tl: TitaLink = !TitaSniffer.shared.enabled ? .off : (now.timeIntervalSince(titaAt) < 2 ? .live : .searching)
+        if tl != titaLink { titaLink = tl }
         if titaWasLive && !titaGear {
             titaWasLive = false
             DriveLog.shared.log("TITA 2초 못 받음 → 차 블루투스 값으로")
@@ -216,7 +227,7 @@ final class CarStore: ObservableObject {
             if sentryOn != nil { sentryOn = nil }
         }
         if now.timeIntervalSince(bodyAt) > 12 {
-            if locked != nil { locked = nil }
+            if locked != nil && !titaLock { locked = nil }
             if portOpen != nil { portOpen = nil }
         }
         // 문·트렁크 상태를 20초 넘게 못 받으면 '열림'으로 계속 보이지 않게 모름 처리 (v0.9.3: 차에서 닫았는데 한참 열림으로 보임)
@@ -324,12 +335,20 @@ final class CarStore: ObservableObject {
     func applyTita(_ f: TitaFrame) {
         let now = Date()
         titaKmh = f.kmh; titaAt = now
+        if titaLink != .live && TitaSniffer.shared.enabled { titaLink = .live }
         if let g = f.gear {
-            if !titaWasLive { titaWasLive = true; DriveLog.shared.log("TITA 받음 → 기어·속도·문을 TITA 값으로") }
+            if !titaWasLive { titaWasLive = true; DriveLog.shared.log("TITA 받음 → 기어·속도·문·잠금을 TITA 값으로") }
             titaGearAt = now
             shift = g; shiftAt = now
-            if g != lastShift { DriveLog.shared.log("기어 \(g) (TITA)") }
+            if g != lastShift || f.gearRaw != titaRaw {
+                DriveLog.shared.log("기어 \(g) (TITA" + (f.gearRaw == 7 ? ", 구동 꺼짐" : "") + ")")
+            }
             lastShift = g; lastShiftAt = now
+        }
+        titaRaw = f.gearRaw
+        if let l = f.locked {
+            titaLockAt = now
+            if l != locked { DriveLog.shared.log((l ? "잠김" : "잠금 풀림") + " (TITA)"); locked = l; settleCabin() }
         }
         if let d = f.doors, let fr = f.frunk {
             titaDoorsAt = now

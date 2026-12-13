@@ -1,30 +1,44 @@
 import CoreBluetooth
 
+/// 화면 TITA 아이콘 상태 — 끔(설정 꺼짐) · 찾는 중(켰는데 2초 넘게 못 받음) · 받는 중
+enum TitaLink: Equatable { case off, searching, live }
+
 /// TITA 송신기(TITA_BLE)가 내보내는 광고 값 중 확정된 것만 푼 결과 (docs/tita-protocol.md 2장)
 struct TitaFrame: Equatable {
-    var gear: String?        // "P" "R" "D" — 확정 안 된 값(N 추정 3, 잠듦 추정 7 등)은 nil
+    var gear: String?        // "P" "R" "N" "D" — 7(구동 꺼짐, 주차해 둔 차)도 P. 그 밖(0 등)은 nil
+    var gearRaw: Int         // 0번 칸 비트3~5 원래 값 (1 P, 2 R, 3 N, 4 D, 7 구동 꺼짐)
     var kmh: Double          // 2km/h 단위
-    var turn: Int            // -1 왼쪽, 1 오른쪽, 0 꺼짐 (양쪽 동시 = 비상등·잠금 깜빡임 후보 → 0으로 둠)
-    var doors: [Bool]?       // P일 때만: 운전석, 보조석, 운전석 뒤, 보조석 뒤
-    var frunk: Bool?         // P일 때만
+    var turn: Int            // -1 왼쪽, 1 오른쪽, 0 꺼짐 (양쪽 동시 = 비상등·잠금 깜빡임 → 0으로 둠)
+    var doors: [Bool]?       // P(1)일 때만: 운전석, 보조석, 운전석 뒤, 보조석 뒤
+    var frunk: Bool?         // P(1)일 때만
+    var locked: Bool?        // P(1)·구동 꺼짐(7)일 때만: 8번 칸 비트7 잠김 / 비트6 풀림 (v1.0.8, 실차 기록 9번 맞음)
 
-    /// p: 회사 번호(54 E7) 뒤 24바이트
+    /// p: 회사 번호 2바이트 뒤 24바이트
     static func decode(_ p: [UInt8]) -> TitaFrame? {
-        guard p.count >= 24 else { return nil }
+        guard p.count >= 24, p.contains(where: { $0 != 0 }) else { return nil }   // 전부 0인 묶음은 뜻 없음
+        let raw = Int((p[0] >> 3) & 7)
         let g: String?
-        switch (p[0] >> 3) & 7 {
-        case 1: g = "P"
+        switch raw {
+        case 1, 7: g = "P"     // 7 = 구동 장치 꺼짐(주차 후 내림, 차에 타기 전) — 기록상 주차 중에만 나옴
         case 2: g = "R"
+        case 3: g = "N"        // v1.0.8: 차 블루투스 N 기록과 4번 맞음
         case 4: g = "D"
         default: g = nil
         }
         let b2 = p[2]
         let left = b2 & 0x03 != 0, right = b2 & 0x0C != 0
         let turn = left && !right ? -1 : (right && !left ? 1 : 0)
-        var f = TitaFrame(gear: g, kmh: Double(p[1]) * 2, turn: turn, doors: nil, frunk: nil)
-        // 8번 칸은 P일 때만 문 뜻 (비트6이 P에서 항상 1). R·D에서는 다른 값(핸들 각도 추정)
+        var f = TitaFrame(gear: g, gearRaw: raw, kmh: Double(p[1]) * 2, turn: turn, doors: nil, frunk: nil, locked: nil)
+        // 8번 칸은 주차일 때만 문·잠금 뜻. R·D에서는 다른 값
         let b8 = p[8]
-        if g == "P", b8 & 0x40 != 0 {
+        if raw == 1 || raw == 7 {
+            switch b8 & 0xC0 {
+            case 0x40: f.locked = false
+            case 0x80: f.locked = true
+            default: break
+            }
+        }
+        if raw == 1, b8 & 0x40 != 0 {
             f.doors = [b8 & 0x01 != 0, b8 & 0x02 != 0, b8 & 0x04 != 0, b8 & 0x08 != 0]
             f.frunk = b8 & 0x10 != 0
         }
@@ -34,7 +48,7 @@ struct TitaFrame: Equatable {
 
 /// TITA 송신기(TITA_BLE)의 광고 신호를 듣기만 함 — 연결하지 않음(왕눈이와 부딪히지 않게).
 /// 설정 'TITA 신호'를 켰을 때만 돎.
-/// - 확정된 값(기어·속도·깜빡이·P일 때 문)을 풀어 CarStore로 넘김 (v1.0.7)
+/// - 확정된 값(기어·속도·깜빡이·P일 때 문·잠금)을 풀어 CarStore로 넘김 (v1.0.7, v1.0.8 고침)
 /// - 해석용: 광고 묶음의 첫 바이트별로 값이 바뀔 때만, 같은 종류는 0.3초에 한 번까지 주행 기록에 남김
 final class TitaSniffer: NSObject, CBCentralManagerDelegate {
     static let shared = TitaSniffer()
@@ -45,6 +59,7 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
     private var seen = 0
     private var sentAt = Date.distantPast
     private var sent: TitaFrame?
+    private var idLogged = false
 
     /// 풀린 값을 받는 곳 (메인 스레드에서 부름)
     var onFrame: ((TitaFrame) -> Void)?
@@ -75,6 +90,7 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
         if cm?.isScanning == true { cm?.stopScan() }
         last = [:]
         sent = nil
+        idLogged = false
         lock.lock(); _gearAt = .distantPast; lock.unlock()
     }
 
@@ -96,8 +112,14 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
         guard enabled else { return }   // 끈 직후 남은 알림은 쓰지 않음
         let now = Date()
 
-        // 1) 해석: 회사 번호가 맞는 24바이트 묶음만 (6바이트 묶음 등은 뜻 모름)
-        if b[0] == 0x54 && b[1] == 0xE7, b.count >= 26, let f = TitaFrame.decode(Array(b[2..<26])) {
+        // 받은 묶음의 앞 2바이트(회사 번호)를 켤 때마다 한 번 남김 — v1.0.7은 54 E7만 풀어서 실제 차에서 한 번도 안 풀렸음
+        if !idLogged {
+            idLogged = true
+            DriveLog.shared.log("TITA 회사 번호 " + String(format: "%02X %02X", b[0], b[1]) + ", 이름 " + (name.isEmpty ? "-" : name))
+        }
+
+        // 1) 해석: 위에서 TITA로 본 신호 중 24바이트 묶음 전부 (기록 'TITA ..' 줄과 같은 묶음, 6바이트 묶음 등은 뜻 모름)
+        if b.count >= 26, let f = TitaFrame.decode(Array(b[2..<26])) {
             if f.gear != nil { lock.lock(); _gearAt = now; lock.unlock() }
             // 같은 값이면 0.5초에 한 번만, 바뀌면 바로 넘김
             if f != sent || now.timeIntervalSince(sentAt) >= 0.5 {
