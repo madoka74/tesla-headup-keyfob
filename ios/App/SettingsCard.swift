@@ -14,6 +14,8 @@ struct SettingsCard: View {
         return "v\(v) (\(b))"
     }
 
+    @State private var titaOn = TitaSniffer.shared.enabled
+
     private var cameraData: String {
         guard let i = CameraData.current()?.info, let n = i["cameras"] as? Int else { return "없음" }
         let date = (i["dataDate"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -155,6 +157,10 @@ struct SettingsCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 row("버전") { Text(version).foregroundStyle(.secondary) }
                 row("카메라 자료") { Text(cameraData).foregroundStyle(.secondary) }
+                // TITA 송신기 신호 해석용 — 켜 두고 주행하면 광고 신호 변화가 주행 기록에 남음 (연결은 하지 않음)
+                row("TITA 신호 기록") {
+                    Toggle("", isOn: Binding(get: { titaOn }, set: { titaOn = $0; TitaSniffer.shared.setEnabled($0) })).labelsHidden()
+                }
                 // 실제 주행에서 과속 안내·버튼 판단을 확인하기 위한 기록 (최근 15회)
                 let logs = DriveLog.files()
                 row("주행 기록") {

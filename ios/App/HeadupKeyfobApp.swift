@@ -12,7 +12,7 @@ struct HeadupKeyfobApp: App {
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)
-                .onAppear { store.setActive(true) }
+                .onAppear { store.setActive(true); TitaSniffer.shared.resume() }
         }
         .onChange(of: phase) { _, p in store.setActive(p == .active) }
     }
