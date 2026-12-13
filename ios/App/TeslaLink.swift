@@ -391,8 +391,8 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 }
                 Thread.sleep(forTimeInterval: 0.05); continue
             }
-            // 4) 기어·속도 (1초마다)
-            if now.timeIntervalSince(tDrive) >= 1 {
+            // 4) 기어·속도 (1초마다, TITA에서 기어를 받는 동안은 5초마다 — 차에 덜 묻기. 세션이 살아 있는지 보는 용도로는 남김)
+            if now.timeIntervalSince(tDrive) >= (TitaSniffer.shared.isLive ? 5 : 1) {
                 tDrive = now
                 if let j = ask("기어·속도", limit: 2, { c.drive() }) {
                     infoFails = 0

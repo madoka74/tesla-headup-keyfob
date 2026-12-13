@@ -74,8 +74,20 @@ final class CarStore: ObservableObject {
 
     var cameraCount: Int { cameras.cameraCount }
 
+    // TITA (설정 'TITA 신호'를 켰을 때만 옴). 받는 동안은 기어·속도·문(P일 때)을 TITA 값으로 씀 — 차 블루투스보다 1~4초 빠름.
+    // 2초 넘게 안 오면 예전처럼 차 블루투스 값으로 돌아감.
+    @Published var turn = 0                   // 깜빡이 -1 왼쪽 1 오른쪽 0 꺼짐 (얼굴 화면용, 아직 화면엔 안 씀)
+    private var titaKmh: Double?, titaAt = Date.distantPast
+    private var titaGearAt = Date.distantPast, titaDoorsAt = Date.distantPast
+    private var titaWasLive = false
+    private var turnOffSince: Date?
+    private var carDoors: [Int] = [], carShift = ""     // 차 블루투스 값 (TITA를 쓰는 동안에도 기록엔 남겨 대조)
+    private var titaGear: Bool { Date().timeIntervalSince(titaGearAt) < 2 }
+    private var titaDoors: Bool { Date().timeIntervalSince(titaDoorsAt) < 2 }
+
     init() {
         tesla.store = self
+        TitaSniffer.shared.onFrame = { [weak self] f in self?.applyTita(f) }
         cameras.speed = { [weak self] in self?.currentSpeed() }
         cameras.onGPS = { [weak self] g in
             guard let self else { return }
@@ -145,7 +157,13 @@ final class CarStore: ObservableObject {
     private var carAsleep: Bool?
     func applyBody(_ j: [String: Any]) {
         if let a = j["asleep"] as? Bool, a != carAsleep { carAsleep = a; DriveLog.shared.log("차 " + (a ? "잠듦" : "깨어 있음")) }
-        if let d = j["doors"] as? [Int], d.count == 4, d != doors { DriveLog.shared.log("문 \(d.map(String.init).joined(separator: ","))"); doors = d }
+        if let d = j["doors"] as? [Int], d.count == 4 {
+            if titaDoors {
+                // TITA가 문을 주는 동안은 기록만 (차 값이 1~3초 늦어 열림·닫힘이 앞뒤로 뒤집히지 않게)
+                if d != carDoors { DriveLog.shared.log("문 \(d.map(String.init).joined(separator: ",")) (차, TITA 우선)") }
+            } else if d != doors { DriveLog.shared.log("문 \(d.map(String.init).joined(separator: ","))"); doors = d }
+            carDoors = d
+        }
         if let t = j["trunk"] as? Int, t != trunk {
             DriveLog.shared.log("트렁크 상태 \(t)")
             trunk = t
@@ -153,7 +171,7 @@ final class CarStore: ObservableObject {
             if pendingTrunk && t != trunkAtTap { pendingTrunk = false }
         }
         if bodyStale { bodyStale = false }
-        if let f = j["frunk"] as? Int, f != frunk { frunk = f }
+        if !titaDoors, let f = j["frunk"] as? Int, f != frunk { frunk = f }
         for i in pendingDoors where isOpen(doors[i]) { pendingDoors.remove(i) }
         if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
         bodyAt = Date()
@@ -175,6 +193,11 @@ final class CarStore: ObservableObject {
     /// 차 값이 오래되면(차가 잠듦·연결 끊김) 모름으로 — 틀린 상태를 보여 주지 않게
     private func expireStale() {
         let now = Date()
+        if titaWasLive && !titaGear {
+            titaWasLive = false
+            DriveLog.shared.log("TITA 2초 못 받음 → 차 블루투스 값으로")
+        }
+        if turn != 0 && now.timeIntervalSince(titaAt) > 2 { turn = 0; DriveLog.shared.log("깜빡이 꺼짐 (TITA 끊김)") }
         // 블루투스가 잠깐 끊겼다 다시 붙는 동안(60초)은 마지막 값을 그대로 둠 — 자켓·버튼이 깜빡이지 않게
         if link != .connected, let d = disconnectedAt, now.timeIntervalSince(d) < 60 { return }
         // 음악은 '정보가 안 온다'는 이유로 지우지 않음 — 블루투스가 끊기거나 응답이 늦어도 차에서 음악은 계속 나오고 있음.
@@ -277,11 +300,55 @@ final class CarStore: ObservableObject {
 
     func applyDrive(kmh: Double, shift s: String) {
         if kmh >= 0 { carKmh = kmh; carAt = Date() }
+        if titaGear {
+            // TITA가 기어를 주는 동안 차 기어는 기록만 (1~4초 늦어 P↔D가 앞뒤로 뒤집히지 않게)
+            if !s.isEmpty && s != carShift { DriveLog.shared.log("기어 \(s) (차, TITA 우선)") }
+            if !s.isEmpty { carShift = s }
+            if kmh >= 0 { DriveLog.shared.log(String(format: "차 속도 %.1f (TITA 대조용)", kmh)) }   // TITA 속도는 2km/h 단위라 맞춰 보려고 남김 (5초마다)
+            refreshOperable()
+            evaluateSpeed()
+            return
+        }
+        if !s.isEmpty { carShift = s }
         shift = s
         if !s.isEmpty {
             shiftAt = Date()
             if s != lastShift { DriveLog.shared.log("기어 \(s)") }
             lastShift = s; lastShiftAt = Date()
+        }
+        refreshOperable()
+        evaluateSpeed()
+    }
+
+    /// TITA에서 푼 값 (확정된 것만: 기어 P·R·D, 속도, 깜빡이, P일 때 문·프렁크)
+    func applyTita(_ f: TitaFrame) {
+        let now = Date()
+        titaKmh = f.kmh; titaAt = now
+        if let g = f.gear {
+            if !titaWasLive { titaWasLive = true; DriveLog.shared.log("TITA 받음 → 기어·속도·문을 TITA 값으로") }
+            titaGearAt = now
+            shift = g; shiftAt = now
+            if g != lastShift { DriveLog.shared.log("기어 \(g) (TITA)") }
+            lastShift = g; lastShiftAt = now
+        }
+        if let d = f.doors, let fr = f.frunk {
+            titaDoorsAt = now
+            // 열림이면 차가 준 자세한 열림 값(덜 닫힘·여는 중)은 그대로, 닫힘이면 0
+            func merge(_ cur: Int, _ open: Bool) -> Int { open ? (isOpen(cur) ? cur : 1) : 0 }
+            let nd = (0..<4).map { merge(doors[$0], d[$0]) }
+            if nd != doors { DriveLog.shared.log("문 \(nd.map(String.init).joined(separator: ",")) (TITA)"); doors = nd }
+            let nf = merge(frunk, fr)
+            if nf != frunk { DriveLog.shared.log("프렁크 \(nf) (TITA)"); frunk = nf }
+            for i in pendingDoors where isOpen(doors[i]) { pendingDoors.remove(i) }
+            if pendingFrunk && isOpen(frunk) { pendingFrunk = false }
+        }
+        // 깜빡이: 켜짐은 바로, 꺼짐은 1초 이어질 때 (깜빡이는 사이 0이 잠깐 끼어도 꺼짐으로 보지 않게)
+        if f.turn != 0 {
+            turnOffSince = nil
+            if f.turn != turn { turn = f.turn; DriveLog.shared.log("깜빡이 " + (f.turn < 0 ? "왼쪽" : "오른쪽") + " (TITA)") }
+        } else if turn != 0 {
+            if turnOffSince == nil { turnOffSince = now }
+            else if now.timeIntervalSince(turnOffSince!) >= 1 { turn = 0; turnOffSince = nil; DriveLog.shared.log("깜빡이 꺼짐 (TITA)") }
         }
         refreshOperable()
         evaluateSpeed()
@@ -294,9 +361,10 @@ final class CarStore: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
-    /// 속도는 차 값(블루투스)을 먼저, 3초 넘게 못 받으면 GPS 값으로.
+    /// 속도는 TITA(2초 안) → 차 값(블루투스, 3초 안) → GPS(3초 안) 순서.
     private func currentSpeed() -> Double? {
         let now = Date()
+        if now.timeIntervalSince(titaAt) < 2, let t = titaKmh { return t }
         return now.timeIntervalSince(carAt) < 3 ? carKmh : (now.timeIntervalSince(gpsAt) < 3 ? gpsKmh : nil)
     }
 
@@ -321,6 +389,7 @@ final class CarStore: ObservableObject {
         default: break
         }
         let now = Date()
+        if now.timeIntervalSince(titaAt) < 2, let k = titaKmh, k > 3 { return (false, "TITA 속도 \(Int(k))") }
         if now.timeIntervalSince(carAt) < 3, let k = carKmh, k > 3 { return (false, "차 속도 \(Int(k))") }
         if now.timeIntervalSince(gpsAt) < 3, let g = gpsKmh, g > 6 { return (false, "GPS 속도 \(Int(g))") }
         // 운전석 문이 열려 있으면 차가 스스로 P로 바꿈 → 켬 (v1.0.2: 기어 답이 늦어 내려서 기다리다 손으로 열었음)

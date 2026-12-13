@@ -157,8 +157,9 @@ struct SettingsCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 row("버전") { Text(version).foregroundStyle(.secondary) }
                 row("카메라 자료") { Text(cameraData).foregroundStyle(.secondary) }
-                // TITA 송신기 신호 해석용 — 켜 두고 주행하면 광고 신호 변화가 주행 기록에 남음 (연결은 하지 않음)
-                row("TITA 신호 기록") {
+                // TITA 송신기 광고 신호 듣기 (연결은 하지 않음). 켜면 확정된 값(기어·속도·깜빡이·P일 때 문)을 TITA로 받아 쓰고,
+                // 해석용으로 신호 변화도 주행 기록에 남김. 끄면 예전처럼 차 블루투스 값만 씀.
+                row("TITA 신호 (쓰기·기록)") {
                     Toggle("", isOn: Binding(get: { titaOn }, set: { titaOn = $0; TitaSniffer.shared.setEnabled($0) })).labelsHidden()
                 }
                 // 실제 주행에서 과속 안내·버튼 판단을 확인하기 위한 기록 (최근 15회)
