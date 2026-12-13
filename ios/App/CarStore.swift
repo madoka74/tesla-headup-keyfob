@@ -145,7 +145,7 @@ final class CarStore: ObservableObject {
     private var carAsleep: Bool?
     func applyBody(_ j: [String: Any]) {
         if let a = j["asleep"] as? Bool, a != carAsleep { carAsleep = a; DriveLog.shared.log("차 " + (a ? "잠듦" : "깨어 있음")) }
-        if let d = j["doors"] as? [Int], d.count == 4, d != doors { doors = d }
+        if let d = j["doors"] as? [Int], d.count == 4, d != doors { DriveLog.shared.log("문 \(d.map(String.init).joined(separator: ","))"); doors = d }
         if let t = j["trunk"] as? Int, t != trunk {
             DriveLog.shared.log("트렁크 상태 \(t)")
             trunk = t

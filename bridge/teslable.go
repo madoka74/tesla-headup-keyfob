@@ -555,28 +555,28 @@ func (cl *Client) Snapshot(slow bool) string {
 
 // ToggleMedia는 차에서 음악 재생·일시정지를 바꿉니다.
 func (cl *Client) ToggleMedia() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.ToggleMediaPlayback(ctx)
 }
 
 // VentWindows는 창문을 환기 위치로 살짝 내립니다.
 func (cl *Client) VentWindows() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.VentWindows(ctx)
 }
 
 // CloseWindows는 창문을 모두 닫습니다.
 func (cl *Client) CloseWindows() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.CloseWindows(ctx)
 }
 
 // SetKeeper는 공조 유지 모드를 바꿉니다: 0 끄기, 1 도그, 2 캠핑.
 func (cl *Client) SetKeeper(mode int) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	m := vehicle.ClimateKeeperModeOff
 	switch mode {
@@ -590,7 +590,7 @@ func (cl *Client) SetKeeper(mode int) error {
 
 // SetLocked는 잠그거나(true) 잠금을 풉니다(false). 차가 잠들어 있어도 됨.
 func (cl *Client) SetLocked(lock bool) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	if lock {
 		return cl.v.Lock(ctx)
@@ -600,7 +600,7 @@ func (cl *Client) SetLocked(lock bool) error {
 
 // SetChargePort는 충전 포트를 열거나 닫습니다. 차가 잠들어 있어도 됨.
 func (cl *Client) SetChargePort(open bool) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	if open {
 		return cl.v.OpenChargePort(ctx)
@@ -610,7 +610,7 @@ func (cl *Client) SetChargePort(open bool) error {
 
 // SetClimate는 공조를 켜거나 끕니다.
 func (cl *Client) SetClimate(on bool) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	if on {
 		return cl.v.ClimateOn(ctx)
@@ -620,27 +620,27 @@ func (cl *Client) SetClimate(on bool) error {
 
 // SetBioweapon은 생화학 방어 모드를 켜거나 끕니다.
 func (cl *Client) SetBioweapon(on bool) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.SetBioweaponDefenseMode(ctx, on, true)
 }
 
 // SetSentry는 센트리 모드를 켜거나 끕니다.
 func (cl *Client) SetSentry(on bool) error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.SetSentryMode(ctx, on)
 }
 
 // MediaNext·MediaPrev는 다음·이전 곡.
 func (cl *Client) MediaNext() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.MediaNextTrack(ctx)
 }
 
 func (cl *Client) MediaPrev() error {
-	ctx, cancel := ctxSec(10)
+	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.MediaPreviousTrack(ctx)
 }

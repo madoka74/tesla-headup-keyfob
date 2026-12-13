@@ -229,7 +229,7 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     /// 명령 직후: 상태를 12초 동안 더 자주 읽어 화면이 빨리 따라오게
-    func boostPolling() { lock.lock(); _fastUntil = Date().addingTimeInterval(12); _refresh = true; lock.unlock() }
+    func boostPolling() {}   // v1.0.4: 명령 뒤 읽기 간격은 세션 스레드가 정함 (몰아서 묻지 않음)
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard let s = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else { reconnect("서비스 없음"); return }
@@ -310,134 +310,179 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         p.writeValue(pending.removeFirst(), for: t, type: .withResponse)
     }
 
-    // MARK: 세션 + 상태 읽기 반복 (pollQ에서 실행)
+    // MARK: 세션 + 요청 순서 정하기 (세션 스레드 하나에서 모두)
+    //
+    // v1.0.4: 차에 보내는 요청을 이 스레드 하나가 '한 번에 하나씩'만 보냄.
+    // v1.0.3은 문 상태 읽기·인포테인먼트 읽기·명령을 따로 동시에 보냈고, 명령 직후엔 0.4초마다 더 물었음
+    // → 실차 기록에서 명령 직후마다 차가 아무 답도 못 하는 상태(시간 초과 연속, 블루투스 끊김)가 됨.
+    // 이제: 명령이 맨 먼저 → 명령 뒤 1초는 아무것도 안 물음(차가 문을 움직이는 중) → 문 상태 → 기어 → 나머지 하나.
+    // 시간 초과가 나면 쉬었다(0.5~2초) 다음 요청.
 
     private func session(gen g: Int, client c: TeslableClient) {
-        // 1) 보안 장치 세션 — 실패하면 키가 아직 등록되지 않은 것
-        var paired = false
+        // 1) 보안 장치 세션. '키 미등록'은 차가 실제로 거절했을 때만 (시간 초과는 연결 중으로 둠)
+        var paired = false, refusals = 0
         while isCurrent(g) {
             do { try c.startSecurity(); paired = true; break } catch {
-                setState(.unpaired)
-                Thread.sleep(forTimeInterval: 4)
+                let m = error.localizedDescription.lowercased()
+                let timeout = m.contains("deadline") || m.contains("timeout") || m.contains("not connected")
+                if !timeout { refusals += 1 }
+                DriveLog.shared.log("보안 세션 실패: \(error.localizedDescription)")
+                if refusals >= 2 { setState(.unpaired) }
+                Thread.sleep(forTimeInterval: timeout ? 1 : 4)
             }
         }
         guard paired, isCurrent(g) else { return }
         lock.lock(); _ready = true; lock.unlock()
         setState(.connected)
+        q.async { self.lastRx = Date(); self.watch(gen: g) }
 
         var info = false, infoFails = 0, asleep = false
-        lock.lock(); _asleep = false; lock.unlock()
-        q.async { self.lastRx = Date(); self.watch(gen: g) }
-        // 오래 걸린 읽기는 기록 (블루투스가 끊기기 전에 응답이 느려지는지 보기 위해)
-        func timed<T>(_ name: String, _ f: () -> T) -> T {
+        var tInfo = Date.distantPast, tBody = Date.distantPast, tDrive = Date.distantPast
+        var tLoc = Date.distantPast, tMedia = Date.distantPast, tCabin = Date.distantPast, tTire = Date.distantPast
+        var lastCmd = Date.distantPast, notBefore = Date.distantPast, misses = 0
+
+        /// 요청 하나 보내고 걸린 시간·성공 여부로 다음 요청 간격을 정함
+        func ask(_ name: String, limit: Double, _ f: () -> String) -> [String: Any]? {
             let t0 = Date(); let r = f(); let dt = Date().timeIntervalSince(t0)
-            if dt > 2 { DriveLog.shared.log(String(format: "블루투스 느림: %@ %.1f초", name, dt)) }
-            return r
+            let j = Self.json(r)
+            let ok = j != nil && j?["err"] == nil
+            if dt > limit * 0.9 && !ok {
+                misses += 1
+                DriveLog.shared.log(String(format: "블루투스 답 없음: %@ %.1f초 (연속 %d)", name, dt, misses))
+                notBefore = Date().addingTimeInterval(misses >= 3 ? 2 : 0.5)
+            } else {
+                if dt > 1.5 { DriveLog.shared.log(String(format: "블루투스 느림: %@ %.1f초", name, dt)) }
+                if ok { misses = 0 }
+            }
+            return ok ? j : nil
         }
-        // 문·잠금(보안 장치)은 따로 읽음 — 인포테인먼트 요청 하나가 답 없이 2~4초 걸려도 문 상태는 계속 따라오게
-        // (v1.0.2: 한 줄로 읽느라 시간 초과가 몇 개 겹치면 문 열림 표시가 15초 넘게 늦었음)
-        Thread.detachNewThread { [weak self] in self?.bodyLoop(gen: g, client: c) }
-        var tInfo = Date.distantPast, tMedia = Date.distantPast, tTire = Date.distantPast, tDrive = Date.distantPast
-        var tCabin = Date.distantPast
-        // 묶음 읽기(한 번에 여러 값)는 이 차가 답하지 않음(v0.9.3 기록: 매번 3초 시간 초과) → 한 번 확인되면 다시 시도하지 않음
-        var combined = !UserDefaults.standard.bool(forKey: "combinedUnsupported"), combinedFails = 0, everCombined = false
-        var tLoc = Date.distantPast
+        func readBody() -> [String: Any]? {
+            tBody = Date()
+            guard let j = ask("문 상태", limit: 2, { c.bodyStatus() }) else { return nil }
+            asleep = (j["asleep"] as? Bool) ?? false
+            DispatchQueue.main.async { self.store?.applyBody(j) }
+            return j
+        }
+
         while isCurrent(g) {
+            // 1) 명령이 있으면 맨 먼저
+            if let cmd = takeCommand() {
+                run(cmd, c, readBody)
+                lastCmd = Date()
+                continue
+            }
             let now = Date()
-            lock.lock(); let refresh = _refresh; _refresh = false; let fast = now < _fastUntil; lock.unlock()
-            if refresh { tMedia = .distantPast; tCabin = .distantPast }
-            lock.lock(); asleep = _asleep; lock.unlock()
-            if !info && !asleep && now.timeIntervalSince(tInfo) >= 8 {
-                tInfo = now
-                info = timed("인포테인먼트 세션") { (try? c.startInfotainment()) != nil }
-                if !info { DriveLog.shared.log("인포테인먼트 세션 실패") }
-                if info { tTire = .distantPast; tMedia = .distantPast }
+            // 명령 바로 뒤 1초, 시간 초과 뒤 잠깐은 쉼
+            if now.timeIntervalSince(lastCmd) < 1 || now < notBefore { Thread.sleep(forTimeInterval: 0.05); continue }
+            let afterCmd = now.timeIntervalSince(lastCmd) < 10
+            // 2) 문·잠금 (1.5초마다, 명령 뒤 10초 동안은 0.8초마다)
+            if now.timeIntervalSince(tBody) >= (afterCmd ? 0.8 : 1.5) { _ = readBody(); continue }
+            // 3) 인포테인먼트 세션
+            if !info {
+                if !asleep && now.timeIntervalSince(tInfo) >= 8 {
+                    tInfo = now
+                    let t0 = Date()
+                    info = (try? c.startInfotainment()) != nil
+                    let dt = Date().timeIntervalSince(t0)
+                    if !info { DriveLog.shared.log(String(format: "인포테인먼트 세션 실패 %.1f초", dt)); notBefore = Date().addingTimeInterval(1) }
+                    else { tTire = .distantPast; tMedia = .distantPast }
+                    continue
+                }
+                Thread.sleep(forTimeInterval: 0.05); continue
             }
-            if info {
-                if now.timeIntervalSince(tDrive) >= 1 {
-                    tDrive = now
-                    // 기어·속도·위치(3초마다 음악·실내도)를 한 번에 물음 — 요청 수를 1/3로 줄임
-                    let slow = now.timeIntervalSince(tMedia) >= 3 || (fast && now.timeIntervalSince(tCabin) >= 1)
-                    if combined {
-                        let j = Self.json(timed(slow ? "한 번에 읽기(전부)" : "한 번에 읽기") { c.snapshot(slow) })
-                        if let j, j["err"] == nil, let d = j["drive"] as? [String: Any] {
-                            infoFails = 0; combinedFails = 0
-                            let k = (d["kmh"] as? Double) ?? -1
-                            let sh = (d["shift"] as? String) ?? ""
-                            DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
-                            if let l = j["loc"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyCarLocation(l) } }
-                            if slow {
-                                tMedia = now; tCabin = now
-                                if let m = j["media"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyMedia(m) } }
-                                if let cb = j["cabin"] as? [String: Any] { DispatchQueue.main.async { self.store?.applyCabin(cb) } }
-                            }
-                        } else {
-                            infoFails += 1; combinedFails += 1
-                            if let e = j?["err"] as? String { DriveLog.shared.log("한 번에 읽기 실패: \(e)") }
-                            // 기어 값조차 안 오면(차가 묶음 요청을 못 알아들으면) 이번 연결 동안은 나눠 읽기
-                            if combinedFails >= 3 && !everCombined {
-                                combined = false; DriveLog.shared.log("묶음 읽기 안 됨 → 나눠 읽기 (다음부터 바로)")
-                                UserDefaults.standard.set(true, forKey: "combinedUnsupported")
-                            }
-                        }
-                        if combinedFails == 0 { everCombined = true }
-                    } else {
-                        if let j = Self.json(timed("기어·속도") { c.drive() }), j["err"] == nil {
-                            infoFails = 0
-                            let k = (j["kmh"] as? Double) ?? -1
-                            let sh = (j["shift"] as? String) ?? ""
-                            DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
-                        } else { infoFails += 1 }
-                        // 차 위치는 3초마다 (과속 안내는 휴대폰 GPS가 주; 요청을 줄여 차가 답을 빠뜨리는 일을 줄임)
-                        if now.timeIntervalSince(tLoc) >= 3 {
-                            tLoc = now
-                            if let j = Self.json(timed("위치") { c.location() }), j["err"] == nil {
-                                DispatchQueue.main.async { self.store?.applyCarLocation(j) }
-                            }
-                        }
-                        if now.timeIntervalSince(tMedia) >= 3 {
-                            tMedia = now
-                            if let j = Self.json(timed("음악") { c.media() }), j["err"] == nil {
-                                DispatchQueue.main.async { self.store?.applyMedia(j) }
-                            }
-                        }
-                        if now.timeIntervalSince(tCabin) >= (fast ? 1 : 6) {
-                            tCabin = now
-                            if let j = Self.json(timed("실내") { c.cabin() }), j["err"] == nil {
-                                DispatchQueue.main.async { self.store?.applyCabin(j) }
-                            }
-                        }
-                    }
-                }
-                if now.timeIntervalSince(tTire) >= 60 {   // 공기압은 1분에 한 번
-                    tTire = now
-                    if let j = Self.json(timed("공기압") { c.tirePressure() }), j["err"] == nil {
-                        DispatchQueue.main.async { self.store?.applyTires(j) }
-                    }
-                }
+            // 4) 기어·속도 (1초마다)
+            if now.timeIntervalSince(tDrive) >= 1 {
+                tDrive = now
+                if let j = ask("기어·속도", limit: 2, { c.drive() }) {
+                    infoFails = 0
+                    let k = (j["kmh"] as? Double) ?? -1
+                    let sh = (j["shift"] as? String) ?? ""
+                    DispatchQueue.main.async { self.store?.applyDrive(kmh: k, shift: sh) }
+                } else { infoFails += 1 }
                 if infoFails >= 5 { info = false; infoFails = 0 }   // 차가 잠들었거나 세션이 끊김 → 다시 열기
+                continue
             }
-            Thread.sleep(forTimeInterval: 0.25)
+            // 5) 나머지는 한 번에 하나만 (그 사이 문·기어가 다시 차례를 받음)
+            if now.timeIntervalSince(tLoc) >= 3 {
+                tLoc = now
+                if let j = ask("위치", limit: 3, { c.location() }) { DispatchQueue.main.async { self.store?.applyCarLocation(j) } }
+                continue
+            }
+            if now.timeIntervalSince(tMedia) >= 3 {
+                tMedia = now
+                if let j = ask("음악", limit: 3, { c.media() }) { DispatchQueue.main.async { self.store?.applyMedia(j) } }
+                continue
+            }
+            if now.timeIntervalSince(tCabin) >= (afterCmd ? 2 : 6) {
+                tCabin = now
+                if let j = ask("실내", limit: 6, { c.cabin() }) { DispatchQueue.main.async { self.store?.applyCabin(j) } }
+                continue
+            }
+            if now.timeIntervalSince(tTire) >= 60 {
+                tTire = now
+                if let j = ask("공기압", limit: 4, { c.tirePressure() }) { DispatchQueue.main.async { self.store?.applyTires(j) } }
+                continue
+            }
+            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 
-    /// 문·트렁크·잠금 상태 읽기 (1초마다, 명령 직후엔 0.4초마다). 답이 없으면 2초에 끊고 바로 다시 물음
-    private func bodyLoop(gen g: Int, client c: TeslableClient) {
-        var t = Date.distantPast
-        while isCurrent(g) {
-            lock.lock(); let fast = Date() < _fastUntil; lock.unlock()
-            if Date().timeIntervalSince(t) >= (fast ? 0.4 : 1) {
-                t = Date()
-                let s = c.bodyStatus()
-                let dt = Date().timeIntervalSince(t)
-                if dt > 1.5 { DriveLog.shared.log(String(format: "블루투스 느림: 문 상태 %.1f초", dt)) }
-                if let j = Self.json(s), j["err"] == nil {
-                    let a = (j["asleep"] as? Bool) ?? false
-                    lock.lock(); _asleep = a; lock.unlock()
-                    DispatchQueue.main.async { self.store?.applyBody(j) }
+    // MARK: 명령 줄 (세션 스레드가 하나씩 꺼내 보냄)
+
+    private final class Command {
+        let name: String, tries: Int, at = Date()
+        let check: (([String: Any]) -> Bool)?       // 답이 없을 때 문 상태로 '이미 됐는지' 확인
+        let done: ((Bool) -> Void)?
+        let body: (TeslableClient) throws -> Void
+        var started = false
+        init(_ n: String, _ t: Int, _ ck: (([String: Any]) -> Bool)?, _ d: ((Bool) -> Void)?, _ b: @escaping (TeslableClient) throws -> Void) {
+            name = n; tries = t; check = ck; done = d; body = b
+        }
+    }
+    private var _cmds: [Command] = []
+
+    private func takeCommand() -> Command? {
+        lock.lock(); defer { lock.unlock() }
+        guard !_cmds.isEmpty else { return nil }
+        let c = _cmds.removeFirst(); c.started = true
+        return c
+    }
+
+    private func run(_ cmd: Command, _ c: TeslableClient, _ readBody: () -> [String: Any]?) {
+        let t0 = Date()
+        var err: Error?
+        for attempt in 0..<cmd.tries {
+            do { try cmd.body(c); err = nil; break } catch {
+                err = error
+                DriveLog.shared.log("명령 \(cmd.name) 시도 \(attempt + 1) 오류: \(error.localizedDescription)")
+                if error.localizedDescription.contains("거절") || error.localizedDescription.contains("not connected") { break }
+                // 답만 빠지고 실제론 됐을 수 있음 → 문 상태로 확인
+                if let ck = cmd.check {
+                    Thread.sleep(forTimeInterval: 0.8)
+                    if let j = readBody(), ck(j) { err = nil; DriveLog.shared.log("명령 \(cmd.name): 답은 없었지만 문 상태로 확인됨"); break }
                 }
+                Thread.sleep(forTimeInterval: 0.5)
             }
-            Thread.sleep(forTimeInterval: 0.1)
+        }
+        if let err { DispatchQueue.main.async { self.store?.commandFailed("\(cmd.name): \(err.localizedDescription)"); cmd.done?(false) } }
+        else { DriveLog.shared.log(String(format: "명령 %@ 보냄 (%.1f초, 기다림 %.1f초)", cmd.name, Date().timeIntervalSince(t0), t0.timeIntervalSince(cmd.at))); DispatchQueue.main.async { cmd.done?(true) } }
+    }
+
+    /// 명령을 줄에 넣음. 12초 안에 보내기 시작하지 못하면(연결 안 됨) 실패로 알림
+    private func command(_ name: String, tries: Int = 1, check: (([String: Any]) -> Bool)? = nil, done: ((Bool) -> Void)? = nil, _ body: @escaping (TeslableClient) throws -> Void) {
+        let cmd = Command(name, tries, check, done, body)
+        lock.lock()
+        // 같은 명령이 이미 줄에 있으면 또 넣지 않음 (여러 번 눌러도 한 번)
+        let dup = _cmds.contains { $0.name == name }
+        if !dup { _cmds.append(cmd) }
+        lock.unlock()
+        if dup { return }
+        cmdQ.asyncAfter(deadline: .now() + 12) {
+            self.lock.lock()
+            let waiting = !cmd.started
+            if waiting { self._cmds.removeAll { $0 === cmd } }
+            self.lock.unlock()
+            if waiting { DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨"); done?(false) } }
         }
     }
 
@@ -446,45 +491,13 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
 
-    // MARK: 명령 (cmdQ에서 실행, 상태 읽기와 따로)
-
-    /// 명령: 연결·세션이 준비될 때까지 최대 12초 기다렸다 보냄.
-    /// tries: 답이 없으면 바로(0.3초 뒤) 다시 보내는 횟수 — 문·프렁크 열기는 두 번 가도 같은 결과라 3번, 트렁크(열기·닫기 번갈아)는 1번.
-    /// 한 번에 4초까지만 기다림 (v1.0.2: 답 하나가 빠지면 20초 동안 문이 안 열렸음)
-    private func command(_ name: String, tries: Int = 2, done: ((Bool) -> Void)? = nil, _ body: @escaping (TeslableClient) throws -> Void) {
-        cmdQ.async {
-            let t0 = Date()
-            let deadline = t0.addingTimeInterval(12)
-            var c: TeslableClient?
-            while Date() < deadline {
-                self.lock.lock(); let ready = self._ready; let cl = self._client; self.lock.unlock()
-                if ready, let cl { c = cl; break }
-                Thread.sleep(forTimeInterval: 0.2)
-            }
-            guard let c else {
-                DispatchQueue.main.async { self.store?.commandFailed("\(name): 12초 안에 연결 안 됨"); done?(false) }
-                return
-            }
-            self.boostPolling()
-            var err: Error?
-            for attempt in 0..<tries {
-                do { try body(c); err = nil; break } catch {
-                    err = error
-                    DriveLog.shared.log("명령 \(name) 시도 \(attempt + 1) 오류: \(error.localizedDescription)")
-                    // 차가 '거절함'이면 다시 보내도 같음
-                    if error.localizedDescription.contains("거절") { break }
-                    Thread.sleep(forTimeInterval: 0.3)
-                }
-            }
-            if let err { DispatchQueue.main.async { self.store?.commandFailed("\(name): \(err.localizedDescription)"); done?(false) } }
-            else { DriveLog.shared.log(String(format: "명령 %@ 보냄 (%.1f초)", name, Date().timeIntervalSince(t0))); DispatchQueue.main.async { done?(true) } }
-            self.boostPolling()
+    /// locked: 앱이 아는 잠금 상태 (true 잠김, false 풀림, nil 모름)
+    func openDoor(_ i: Int, locked: Bool?) {
+        command("문\(i)", tries: 2, check: { j in ((j["doors"] as? [Int])?[safe: i]).map { [1, 2, 5].contains($0) } ?? false }) {
+            try $0.openDoor(i, locked: locked.map { $0 ? 1 : 0 } ?? -1)
         }
     }
-
-    /// locked: 앱이 아는 잠금 상태 (true 잠김, false 풀림, nil 모름)
-    func openDoor(_ i: Int, locked: Bool?) { command("문\(i)", tries: 3) { try $0.openDoor(i, locked: locked.map { $0 ? 1 : 0 } ?? -1) } }
-    func openFrunk() { command("프렁크", tries: 3) { try $0.openFrunk() } }
+    func openFrunk() { command("프렁크", tries: 2, check: { j in ((j["frunk"] as? Int)).map { [1, 2, 5].contains($0) } ?? false }) { try $0.openFrunk() } }
     func toggleTrunk() { command("트렁크", tries: 1) { try $0.toggleTrunk() } }
     func toggleMedia(done: ((Bool) -> Void)? = nil) { command("음악", done: done) { try $0.toggleMedia() } }
     func ventWindows(done: ((Bool) -> Void)? = nil) { command("창문 환기", done: done) { try $0.ventWindows() } }
@@ -501,8 +514,12 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func requestKey(done: @escaping (Bool) -> Void) {
         cmdQ.async {
             var ok = false
-            if let c = self.client() { ok = (try? c.sendAddKeyRequest()) != nil }
+            if let c = self.client() { ok = (try? c.sendAddKeyRequest()) != nil }   // 키 등록은 세션 전이라 줄 밖에서
             DispatchQueue.main.async { done(ok) }
         }
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
