@@ -81,21 +81,14 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("테마").font(.system(size: 13)).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    ForEach(Theme.allCases) { t in
-                        let on = store.theme == t
-                        Button { store.theme = t } label: {
-                            Text(t.name).font(.system(size: 14, weight: on ? .bold : .medium))
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(on ? Palette.blue : Color.white.opacity(0.07)))
-                                .foregroundStyle(on ? Color.black : Color.white.opacity(0.8))
-                        }
-                        .buttonStyle(.plain)
-                    }
+            // 과속 카메라 카드: 링 화면은 늘 보임, 왕눈이 화면은 이 설정에 따름
+            Toggle(isOn: $store.camOnFace) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("과속 카드 왕눈이에서도").font(.system(size: 14, weight: .medium))
+                    Text("끄면 왕눈이 표정으로만 알려 줌").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
+            .tint(Palette.blue)
 
             // 차 안 버튼 1~3: 누르면 기능 목록, 다른 버튼에 이미 할당된 기능은 고를 수 없음
             VStack(alignment: .leading, spacing: 6) {

@@ -52,16 +52,27 @@ final class CarStore: ObservableObject {
     @Published var showSettings = false
     // 설정
     @Published var vin: String = UserDefaults.standard.string(forKey: "vin") ?? ""
-    @Published var theme: Theme = Theme.stored(UserDefaults.standard.string(forKey: "theme")) {
-        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
+    /// 왕눈이 화면에서도 과속 카메라 카드를 보일지 (링 화면은 늘 보임). 처음엔 켬
+    @Published var camOnFace: Bool = UserDefaults.standard.object(forKey: "camOnFace") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(camOnFace, forKey: "camOnFace") }
     }
+    /// 지금 보이는 페이지 (왼쪽 왕눈이, 오른쪽 링). 기어가 P로 바뀌면 링, P가 아닌 기어로 바뀌면 왕눈이로 저절로.
+    /// 손으로 넘긴 페이지는 다음 기어 바뀜까지 그대로.
+    @Published var page: Page = .ring {
+        didSet { if page == .face && showSettings { showSettings = false } }
+    }
+    @Published private(set) var pageFromLeft = false   // 들어오는 페이지가 왼쪽에서 오는지 (손으로 민 방향을 따라감)
+    /// 화면용 기어 (P·R·N·D, 모르면 빈 값)
+    @Published private(set) var gear = ""
 
     let tesla = TeslaLink()
     private let cameras = CameraWatcher()
     private var carKmh: Double?, carAt = Date.distantPast
     private var shift = ""
     private var shiftAt = Date.distantPast
-    private var lastShift = ""                 // 마지막으로 알게 된 기어 (P/R/N/D)
+    private var lastShift = "" {               // 마지막으로 알게 된 기어 (P/R/N/D)
+        didSet { if lastShift != gear { gearChanged(from: gear, to: lastShift) } }
+    }
     private var appStartAt = Date()
     private var notPlayingSince: Date?
     private var emptyTitleSince: Date?
@@ -76,7 +87,15 @@ final class CarStore: ObservableObject {
 
     // TITA (설정 'TITA 신호'를 켰을 때만 옴). 받는 동안은 기어·속도·문(P일 때)·잠금(주차일 때)을 TITA 값으로 씀 — 차 블루투스보다 1~4초 빠름.
     // 2초 넘게 안 오면 예전처럼 차 블루투스 값으로 돌아감.
-    @Published var turn = 0                   // 깜빡이 -1 왼쪽 1 오른쪽 0 꺼짐 (얼굴 화면용, 아직 화면엔 안 씀)
+    @Published var turn = 0                   // 깜빡이 -1 왼쪽 1 오른쪽 0 꺼짐 (왕눈이 화면용)
+    // 왕눈이 화면용 TITA 값 (2초 끊기면 꺼짐으로). 사각지대는 '거의 확정'(tita-protocol 3장)
+    @Published var fsd = false
+    @Published var hazard = false
+    @Published var blind = 0                  // -1 왼쪽 1 오른쪽 2 양쪽 0 없음
+    @Published var belt: Bool?                // 운전석 안전벨트
+    @Published var highBeam = false
+    @Published var brake = false
+    var steerDeg = 0.0                        // 핸들 각도(도, 음수 = 오른쪽). 자주 바뀌어 화면 갱신은 안 부르고 왕눈이가 매 장면 읽음
     @Published var titaLink: TitaLink = .off   // 화면 TITA 아이콘 (블루투스 아이콘과 따로)
     private var titaKmh: Double?, titaAt = Date.distantPast
     private var titaGearAt = Date.distantPast, titaDoorsAt = Date.distantPast
@@ -157,7 +176,7 @@ final class CarStore: ObservableObject {
         }
     }
 
-    private var carAsleep: Bool?
+    private(set) var carAsleep: Bool?
     func applyBody(_ j: [String: Any]) {
         if let a = j["asleep"] as? Bool, a != carAsleep { carAsleep = a; DriveLog.shared.log("차 " + (a ? "잠듦" : "깨어 있음")) }
         if let d = j["doors"] as? [Int], d.count == 4 {
@@ -209,6 +228,15 @@ final class CarStore: ObservableObject {
             DriveLog.shared.log("TITA 2초 못 받음 → 차 블루투스 값으로")
         }
         if turn != 0 && now.timeIntervalSince(titaAt) > 2 { turn = 0; DriveLog.shared.log("깜빡이 꺼짐 (TITA 끊김)") }
+        if now.timeIntervalSince(titaAt) > 2 {
+            if fsd { fsd = false }
+            if hazard { hazard = false }
+            if blind != 0 { blind = 0 }
+            if belt != nil { belt = nil }
+            if highBeam { highBeam = false }
+            if brake { brake = false }
+            steerDeg = 0
+        }
         // 블루투스가 잠깐 끊겼다 다시 붙는 동안(60초)은 마지막 값을 그대로 둠 — 자켓·버튼이 깜빡이지 않게
         if link != .connected, let d = disconnectedAt, now.timeIntervalSince(d) < 60 { return }
         // 음악은 '정보가 안 온다'는 이유로 지우지 않음 — 블루투스가 끊기거나 응답이 늦어도 차에서 음악은 계속 나오고 있음.
@@ -369,8 +397,38 @@ final class CarStore: ObservableObject {
             if turnOffSince == nil { turnOffSince = now }
             else if now.timeIntervalSince(turnOffSince!) >= 1 { turn = 0; turnOffSince = nil; DriveLog.shared.log("깜빡이 꺼짐 (TITA)") }
         }
+        // 왕눈이 화면용 (확정·거의 확정 값). 바뀔 때만 기록 — 다음 검증 주행에서 대조
+        if f.fsd != fsd { fsd = f.fsd; DriveLog.shared.log("FSD " + (f.fsd ? "켜짐" : "꺼짐") + " (TITA)") }
+        if f.hazard != hazard { hazard = f.hazard; DriveLog.shared.log("비상등 " + (f.hazard ? "켜짐" : "꺼짐") + " (TITA)") }
+        if f.blind != blind {
+            blind = f.blind
+            DriveLog.shared.log("사각지대 " + ["왼쪽", "없음", "오른쪽", "양쪽"][f.blind + 1] + " (TITA)")
+        }
+        if f.belt != belt { belt = f.belt; DriveLog.shared.log("안전벨트 " + (f.belt ? "맴" : "풂") + " (TITA)") }
+        if let h = f.highBeam, h != highBeam { highBeam = h; DriveLog.shared.log("상향등 " + (h ? "켜짐" : "꺼짐") + " (TITA)") }
+        if f.brake != brake { brake = f.brake }
+        steerDeg = f.steer
         refreshOperable()
         evaluateSpeed()
+    }
+
+    /// 기어가 바뀌면 페이지를 저절로: P → 링, 그 밖 → 왕눈이
+    private func gearChanged(from old: String, to new: String) {
+        gear = new
+        FaceDirector.shared.noteGear(from: old, to: new)
+        guard !new.isEmpty else { return }
+        let want: Page = new == "P" ? .ring : .face
+        if want != page { showPage(want, fromLeft: want == .face, why: "기어 \(new)") }
+    }
+
+    /// 페이지 넘기기. 방향을 먼저 화면에 반영한 뒤 넘겨야 나가는 페이지도 맞는 쪽으로 빠짐
+    func showPage(_ p: Page, fromLeft: Bool, why: String) {
+        pageFromLeft = fromLeft
+        DispatchQueue.main.async {
+            guard self.page != p else { return }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { self.page = p }
+            DriveLog.shared.log("화면 " + (p == .face ? "왕눈이" : "링") + " (\(why))")
+        }
     }
 
     func commandFailed(_ why: String = "") {

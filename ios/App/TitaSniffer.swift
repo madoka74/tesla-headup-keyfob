@@ -12,6 +12,14 @@ struct TitaFrame: Equatable {
     var doors: [Bool]?       // P(1)일 때만: 운전석, 보조석, 운전석 뒤, 보조석 뒤
     var frunk: Bool?         // P(1)일 때만
     var locked: Bool?        // P(1)·구동 꺼짐(7)일 때만: 8번 칸 비트7 잠김 / 비트6 풀림 (v1.0.8, 실차 기록 9번 맞음)
+    // v1.0.9 왕눈이 화면용 (tita-protocol 2장 확정, 사각지대만 3장 '거의 확정')
+    var hazard = false       // 2번 칸 비트4
+    var brake = false        // 0번 칸 비트6
+    var belt = false         // 5번 칸 비트4 (1 = 맴)
+    var fsd = false          // 4번 칸 비트2
+    var steer = 0.0          // 10~11번 칸: (값 − 8192) × 0.1도, 음수 = 오른쪽
+    var blind = 0            // 3번 칸 비트0 왼쪽 · 비트2 오른쪽 → -1 · 1 · 양쪽 2 · 없음 0
+    var highBeam: Bool?      // 21번 칸 비트2 — 순번 0·2·4·6 묶음에만 있음 (그 밖 묶음은 nil)
 
     /// p: 회사 번호 2바이트 뒤 24바이트
     static func decode(_ p: [UInt8]) -> TitaFrame? {
@@ -29,6 +37,14 @@ struct TitaFrame: Equatable {
         let left = b2 & 0x03 != 0, right = b2 & 0x0C != 0
         let turn = left && !right ? -1 : (right && !left ? 1 : 0)
         var f = TitaFrame(gear: g, gearRaw: raw, kmh: Double(p[1]) * 2, turn: turn, doors: nil, frunk: nil, locked: nil)
+        f.hazard = b2 & 0x10 != 0
+        f.brake = p[0] & 0x40 != 0
+        f.belt = p[5] & 0x10 != 0
+        f.fsd = p[4] & 0x04 != 0
+        f.steer = (Double(Int(p[10]) | Int(p[11]) << 8) - 8192) * 0.1
+        let bl = p[3] & 0x01 != 0, br = p[3] & 0x04 != 0
+        f.blind = bl && br ? 2 : (bl ? -1 : (br ? 1 : 0))
+        if (p[0] & 0x07) % 2 == 0 { f.highBeam = p[21] & 0x04 != 0 }
         // 8번 칸은 주차일 때만 문·잠금 뜻. R·D에서는 다른 값
         let b8 = p[8]
         if raw == 1 || raw == 7 {

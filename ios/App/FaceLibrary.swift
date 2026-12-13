@@ -1,0 +1,267 @@
+import SwiftUI
+
+// 왕눈이 동작 목록 (v1.0.9) — 이름·설명은 docs/face.md 3장과 같음
+// 시각은 초. 되풀이 동작은 끝나면 처음 모양으로 부드럽게 돌아가 다시 시작함
+
+enum FaceLibrary {
+    static let blue = Color(red: 0.35, green: 0.65, blue: 1.0)
+    static let red = Palette.red
+    static let amber = Palette.amber
+
+    private static let o = Pose()
+
+    // MARK: 고르기
+
+    static func clips(_ m: Mood, music: Bool) -> [Clip] {
+        let all: [Clip]
+        switch m {
+        case .fsd: all = fsd
+        case .drive: all = drive
+        case .waiting: all = waiting
+        case .turn(let s): all = turn(s)
+        case .blind(let s): all = blind(s)
+        case .blindTurn(let s): all = blindTurn(s)
+        case .hazard: all = hazard
+        case .reverse: all = reverse
+        case .neutral: all = neutral
+        case .parked: all = parked
+        case .door(let d): all = door(d)
+        case .asleep: all = asleep
+        case .lost: all = lost
+        case .camera: all = camera
+        case .speeding(let strong): all = strong ? speedingStrong : speedingMild
+        case .belt: all = belt
+        }
+        let ok = all.filter { !$0.music || music }
+        return ok.isEmpty ? all.filter { !$0.music } : ok
+    }
+
+    static func event(_ e: FaceEvent) -> [Clip] {
+        switch e {
+        case .depart: return depart
+        case .fsdOn: return fsdOn
+        case .fsdOff: return fsdOff
+        case .relief: return relief
+        case .dazzle: return dazzle
+        }
+    }
+
+    // MARK: FSD 주행 (가장 오래 보는 화면 — 15개, 눈 둘레 파란 빛)
+
+    static let fsd: [Clip] = [
+        Clip("편안히 앞", [(0, o.lids(0.15)), (2.5, o.lids(0.15).eyes(0.15)), (5, o.lids(0.15).eyes(-0.12, 0.05))]),
+        Clip("콧노래", [(0, o.lids(0.25).smile(0.25).tilt(-6).at(0, -0.04)), (0.6, o.lids(0.25).smile(0.25).tilt(6).at(0, 0.03)),
+                       (1.2, o.lids(0.25).smile(0.25).tilt(-6).at(0, -0.04)), (1.8, o.lids(0.25).smile(0.25).tilt(6).at(0, 0.03))])
+            .fx(.notes).needsMusic(),
+        Clip("창밖 구경", [(0, o), (1, o.look(-0.8)), (3.5, o.look(-0.8, -0.1)), (4.5, o), (6, o.look(0.8)), (8.5, o.look(0.8, 0.1)), (9.5, o)]),
+        Clip("여유 반쯤", [(0, o.lids(0.45, 0.1)), (3, o.lids(0.45, 0.1).eyes(0.3)), (6, o.lids(0.5, 0.1).eyes(-0.2, 0.1))]),
+        Clip("차선 따라가기", [(0, o.eyes(-0.3)), (1.2, o.eyes(0.3)), (2.4, o.eyes(-0.3)), (3.6, o.eyes(0.3))]),
+        Clip("힐끗", [(0, o), (2, o), (2.2, o.eyes(0.95).lids(0.25)), (3, o.eyes(0.95).lids(0.25)), (3.2, o), (5, o)]),
+        Clip("감탄 반짝", [(0, o), (0.4, o.big(1.12).pupil(1.4)), (3, o.big(1.1).pupil(1.4).eyes(0, -0.1)), (3.6, o)])
+            .fx([.sparkle, .shine]),
+        Clip("하품 기지개", [(0, o), (1, o.lids(0.55, 0.3).tilt(-6)), (2.2, o.lids(0.88, 0.35).tilt(6)), (3, o.big(1.08)), (3.6, o), (6, o)]),
+        Clip("별 반짝이", [(0, o.smile(0.3).eyes(0, -0.2)), (2, o.smile(0.3).eyes(0.2, -0.3)), (4, o.smile(0.3).eyes(-0.2, -0.25))])
+            .fx([.shine, .sparkle]),
+        Clip("빛 따라 한 바퀴", [(0, o.eyes(0, -0.9)), (1.5, o.eyes(0.9, 0)), (3, o.eyes(0, 0.9)), (4.5, o.eyes(-0.9, 0)), (5.2, o.eyes(-0.64, -0.64))])
+            .fx(.orbit).fixed(),
+        Clip("졸린 척 깜짝", [(0, o), (2, o.lids(0.6)), (3.5, o.lids(0.88)), (3.75, o.big(1.15).pupil(0.8)), (4.4, o), (6, o)]).noBlink(),
+        Clip("신남 바운스", [(0, o.smile(0.5)), (0.3, o.smile(0.5).at(0, -0.12)), (0.6, o.smile(0.5)), (0.9, o.smile(0.5).at(0, -0.12)),
+                         (1.2, o.smile(0.5)), (3, o.smile(0.4))]).fx(.sparkle),
+        Clip("하늘 보기", [(0, o), (1, o.look(0.1, -0.85)), (4, o.look(-0.2, -0.8)), (5, o)]),
+        Clip("멍", [(0, o.pupil(0.75).gap(1.05)), (4, o.pupil(0.75).gap(1.05).eyes(0.05, 0.1))]).noBlink(),
+        Clip("윙크", [(0, o), (1.5, o), (1.7, o.smile(0.3).L { $0.top = 0.98 }), (2.4, o.smile(0.3).L { $0.top = 0.98 }), (2.6, o), (4, o)])
+            .fx(.sparkle),
+    ].map { $0.halo(blue) }
+
+    // MARK: 직접 운전
+
+    static let drive: [Clip] = [
+        Clip("집중", [(0, o.lids(0.25).angry(0.1)), (3, o.lids(0.25).angry(0.1).eyes(0.1)), (6, o.lids(0.25).angry(0.1).eyes(-0.1))]),
+        Clip("좌우 살피기", [(0, o), (1.5, o.look(-0.5)), (3, o), (4.5, o.look(0.5)), (6, o)]),
+        Clip("거울 확인", [(0, o), (2.5, o), (2.8, o.eyes(0, -0.85)), (3.6, o.eyes(0, -0.85)), (3.9, o), (6, o)]),
+        Clip("즐거운 드라이브", [(0, o.lids(0.2).smile(0.2).tilt(-3)), (2, o.lids(0.2).smile(0.2).tilt(3)), (4, o.lids(0.2).smile(0.2).tilt(-3))]),
+    ]
+
+    // MARK: 신호 대기 (D에서 15초 넘게 멈춤)
+
+    static let waiting: [Clip] = [
+        Clip("두리번", [(0, o), (1.2, o.look(-0.7)), (2.6, o.look(-0.7)), (3.2, o.look(0.7)), (4.6, o.look(0.7)), (5.4, o)]),
+        Clip("심심 톡톡", [(0, o.lids(0.4).eyes(0.6, 0.3)), (0.5, o.lids(0.4).eyes(0.6, 0.3).at(0, 0.03)),
+                        (1, o.lids(0.4).eyes(0.6, 0.3)), (1.5, o.lids(0.4).eyes(0.6, 0.3).at(0, 0.03))]),
+        Clip("기다리며 하품", [(0, o), (1.5, o.lids(0.6, 0.3)), (2.8, o.lids(0.9, 0.4).tilt(5)), (3.6, o), (6, o.lids(0.3))]),
+        Clip("신호 보기", [(0, o.eyes(0, -0.6)), (2, o.eyes(0.1, -0.7).big(1.04)), (4, o.eyes(-0.1, -0.6))]),
+    ]
+
+    // MARK: 깜빡이 (−1 왼쪽, 1 오른쪽) — 그쪽 가장자리가 주황으로 깜빡임
+
+    static func turn(_ s: Int) -> [Clip] {
+        let k = CGFloat(s)
+        return [
+            Clip("그쪽 보기", [(0, o.look(0.85 * k).tilt(4 * k)), (3, o.look(0.85 * k, 0.1).tilt(5 * k))]),
+            Clip("고개 돌려 확인", [(0, o.look(0.8 * k)), (1.2, o), (2, o.look(0.9 * k).big(1.05)), (3.4, o.look(0.9 * k))]),
+            Clip("깜빡이 박자", [(0, o.look(0.7 * k)), (0.37, o.look(0.7 * k).big(1.06)), (0.74, o.look(0.7 * k))]),
+        ].map { $0.glow(amber, side: s, pulse: true).fixed() }
+    }
+
+    // MARK: 사각지대 (빨강, 그쪽을 봄 — 0이면 양쪽)
+
+    static func blind(_ s: Int) -> [Clip] {
+        let k = CGFloat(s)
+        if s == 0 {
+            return [
+                Clip("양쪽 깜짝", [(0, o.big(1.15).pupil(0.7).gap(1.1)), (1.5, o.big(1.12).pupil(0.7).gap(1.1).eyes(0, 0.1))]).fx(.exclaim),
+                Clip("양쪽 경계", [(0, o.angry(0.3).lids(0.2).eyes(-0.8)), (0.8, o.angry(0.3).lids(0.2).eyes(0.8))]).shake(0.01),
+                Clip("움츠림", [(0, o.size(0.95, 0.9).angry(-0.3).gap(0.9)), (2, o.size(0.95, 0.9).angry(-0.3).gap(0.9).eyes(0, 0.2))]).fx(.sweat),
+            ].map { $0.tint(red).glow(red, pulse: true).fixed() }
+        }
+        return [
+            Clip("깜짝 그쪽", [(0, o.look(0.85 * k).big(1.15).pupil(0.7)), (2, o.look(0.9 * k).big(1.12).pupil(0.7))]).fx(.exclaim),
+            Clip("경계", [(0, o.look(0.8 * k).angry(0.3).lids(0.2)), (2, o.look(0.85 * k).angry(0.35).lids(0.25))]).shake(0.01),
+            Clip("흘끔흘끔", [(0, o.look(0.85 * k)), (0.6, o.look(0.1 * k)), (1.2, o.look(0.85 * k)), (1.8, o.look(0.1 * k))]).fx(.sweat),
+        ].map { $0.tint(red).glow(red, side: s, pulse: true).fixed() }
+    }
+
+    /// 사각지대 쪽으로 깜빡이를 켬 — 가장 센 경고
+    static func blindTurn(_ s: Int) -> [Clip] {
+        let k = CGFloat(s)
+        return [
+            Clip("안 돼!", [(0, o.look(0.9 * k).big(1.22).pupil(0.6)), (1, o.look(0.9 * k).big(1.2).pupil(0.6))])
+                .fx([.exclaim, .rings]).shake(0.018),
+            Clip("고개 저어", [(0, o.angry(0.45).lids(0.15).at(-0.12, 0)), (0.25, o.angry(0.45).lids(0.15).at(0.12, 0)),
+                            (0.5, o.angry(0.45).lids(0.15).at(-0.12, 0)), (0.75, o.angry(0.45).lids(0.15).at(0.12, 0)),
+                            (1.2, o.look(0.9 * k).angry(0.45).lids(0.15))]).fx(.exclaim),
+        ].map { $0.tint(red).glow(red, side: s, pulse: true).fixed().noBlink() }
+    }
+
+    // MARK: 비상등
+
+    static let hazard: [Clip] = [
+        Clip("놀람 동심원", [(0, o.big(1.1)), (1.5, o.big(1.12).eyes(0, -0.1))]),
+        Clip("걱정", [(0, o.angry(-0.35).lids(0.2)), (2, o.angry(-0.35).lids(0.25).eyes(0, 0.2))]).fx(.sweat),
+        Clip("주변 경계", [(0, o.look(-0.7)), (1, o.look(0.7)), (2, o.look(0, 0.5)), (3, o)]),
+    ].map { $0.fx(.rings).glow(red, pulse: true).fixed() }
+
+    // MARK: 후진 R
+
+    static let reverse: [Clip] = [
+        Clip("뒤 보기", [(0, o.eyes(0, 0.8).lids(0.2)), (2, o.eyes(0.2, 0.85).lids(0.2)), (4, o.eyes(-0.2, 0.85).lids(0.2))]),
+        Clip("조심조심", [(0, o.lids(0.35).angry(-0.15).eyes(-0.3, 0.4)), (1.5, o.lids(0.35).angry(-0.15).eyes(0.3, 0.4))]).fx(.sweat),
+        Clip("어깨 너머", [(0, o), (1, o.look(-0.85, 0.4)), (2.8, o.look(-0.85, 0.4)), (3.6, o.look(0.85, 0.4)), (5.4, o.look(0.85, 0.4))]),
+    ]
+
+    // MARK: 중립 N
+
+    static let neutral: [Clip] = [
+        Clip("갸웃", [(0, o.tilt(10)), (2, o.tilt(12).eyes(0.2, -0.2))]).fx(.question),
+        Clip("기다림", [(0, o.lids(0.3)), (3, o.lids(0.3).eyes(0.3, 0.1)), (6, o.lids(0.35).eyes(-0.3))]),
+        Clip("멀뚱", [(0, o.pupil(0.8).big(1.05)), (3, o.pupil(0.8).big(1.05).eyes(0, 0.15))]),
+    ]
+
+    // MARK: 주차 P (문 닫힘, 잠기지 않음)
+
+    static let parked: [Clip] = [
+        Clip("편안", [(0, o.lids(0.2).smile(0.2)), (3, o.lids(0.2).smile(0.2).eyes(0.4)), (6, o.lids(0.2).smile(0.2).eyes(-0.4))]),
+        Clip("꾸벅꾸벅", [(0, o.lids(0.5)), (2, o.lids(0.75).at(0, 0.06)), (2.3, o.lids(0.3)), (4.5, o.lids(0.65).at(0, 0.05))]).noBlink(),
+        Clip("두리번", [(0, o), (1.5, o.look(-0.6, -0.2)), (3, o.look(0.6, 0.1)), (4.5, o)]),
+        Clip("반가워", [(0, o.smile(0.5).lids(0.1)), (1.5, o.smile(0.55).lids(0.1).tilt(6)), (3, o.smile(0.5).lids(0.1).tilt(-6))]).fx(.hearts),
+        Clip("음악 감상", [(0, o.lids(0.6).smile(0.3).tilt(-5)), (0.8, o.lids(0.6).smile(0.3).tilt(5))]).fx(.notes).needsMusic().noBlink(),
+    ]
+
+    // MARK: 주차 중 문 열림 — 열린 쪽을 봄 (0 앞왼 1 앞오 2 뒤왼 3 뒤오 4 프렁크 5 트렁크)
+
+    static func door(_ d: Int) -> [Clip] {
+        let dir: (CGFloat, CGFloat)
+        switch d {
+        case 0: dir = (-0.8, -0.3)
+        case 1: dir = (0.8, -0.3)
+        case 2: dir = (-0.8, 0.5)
+        case 3: dir = (0.8, 0.5)
+        case 4: dir = (0, -0.85)
+        default: dir = (0, 0.85)
+        }
+        let (x, y) = dir
+        return [
+            Clip("어? 열렸네", [(0, o.look(x, y).big(1.06)), (2, o.look(x, y).big(1.06).tilt(6))]).fx(.question),
+            Clip("바람 들어와", [(0, o.look(x, y).angry(-0.25).lids(0.2)), (2, o.look(x * 0.9, y).angry(-0.3).lids(0.25))]),
+            Clip("왔다 갔다", [(0, o.look(x, y)), (1.4, o), (2.4, o.look(x, y)), (3.8, o)]),
+        ].map { $0.fixed() }
+    }
+
+    // MARK: 잠김·차 잠듦
+
+    static let asleep: [Clip] = [
+        Clip("새근새근", [(0, o.lids(1).at(0, 0.02)), (1.8, o.lids(1).at(0, -0.02))]).fx(.zzz),
+        Clip("웃으며 잠", [(0, o.lids(1).smile(0.3).at(0, 0.02)), (2, o.lids(1).smile(0.3).at(0, -0.02).tilt(4))]).fx(.zzz),
+        Clip("살짝 실눈", [(0, o.lids(1)), (3, o.lids(1)), (3.4, o.lids(0.75).eyes(0.4)), (4.6, o.lids(0.75).eyes(0.4)), (5, o.lids(1))]).fx(.zzz),
+    ].map { $0.noBlink() }
+
+    // MARK: 연결 없음 (블루투스도 TITA도 안 됨)
+
+    static let lost: [Clip] = [
+        Clip("어디 갔지?", [(0, o.look(-0.6)), (1.5, o.look(0.6)), (3, o.look(0, -0.4))]),
+        Clip("갸웃 물음", [(0, o.tilt(-10).pupil(0.8)), (2, o.tilt(10).pupil(0.8))]),
+        Clip("시무룩", [(0, o.angry(-0.35).lids(0.3).eyes(0, 0.4)), (3, o.angry(-0.35).lids(0.35).eyes(0.2, 0.45))]),
+    ].map { $0.fx(.question) }
+
+    // MARK: 과속 카메라 앞 (아직 안 넘음) — 주황, 왼쪽 카드 쪽을 힐끗
+
+    static let camera: [Clip] = [
+        Clip("카드 힐끗", [(0, o), (1, o.look(-0.8)), (2.5, o.look(-0.8)), (3.2, o), (5, o)]),
+        Clip("조심 땀", [(0, o.lids(0.2).angry(-0.25)), (2, o.lids(0.25).angry(-0.25).eyes(0, 0.2))]).fx(.sweat),
+        Clip("속도 확인", [(0, o), (1, o.eyes(0, 0.75)), (2.2, o.eyes(0, 0.75)), (2.8, o), (4.5, o)]),
+    ].map { $0.halo(amber).glow(amber, side: -1).fixed() }
+
+    // MARK: 과속 — 조금(10km/h 미만) 2개, 많이(10 이상) 2개, 빨강
+
+    static let speedingMild: [Clip] = [
+        Clip("천천히~", [(0, o.angry(0.25).lids(0.25)), (1.2, o.angry(0.25).lids(0.25).eyes(0, 0.6)), (2.4, o.angry(0.25).lids(0.25))]),
+        Clip("흘겨보기", [(0, o.lids(0.45).angry(0.35).eyes(-0.7)), (2, o.lids(0.5).angry(0.35).eyes(-0.75, 0.1))]).fx(.sweat),
+    ].map { $0.tint(red).halo(red).glow(red, side: -1).fixed() }
+
+    static let speedingStrong: [Clip] = [
+        Clip("화났어", [(0, o.angry(0.55).lids(0.15)), (0.5, o.angry(0.6).lids(0.15).big(1.05)), (1, o.angry(0.55).lids(0.15))])
+            .fx(.exclaim).shake(0.012),
+        Clip("브레이크!", [(0, o.big(1.2).pupil(0.6)), (0.6, o.big(1.24).pupil(0.55).at(0, -0.04))]).fx(.rings).shake(0.016),
+    ].map { $0.tint(red).halo(red).glow(red, pulse: true).fixed().noBlink() }
+
+    // MARK: 달리는데 안전벨트 풂
+
+    static let belt: [Clip] = [
+        Clip("벨트!", [(0, o.eyes(-0.6, 0.8).angry(0.2)), (1.2, o.angry(0.2)), (2, o.eyes(-0.6, 0.8).angry(0.2))]).fx(.exclaim),
+        Clip("부탁해요", [(0, o.angry(-0.35).lids(0.1).pupil(1.3)), (2, o.angry(-0.35).lids(0.1).pupil(1.3).eyes(-0.4, 0.5))]).fx([.sweat, .shine]),
+    ].map { $0.glow(amber, pulse: true).fixed() }
+
+    // MARK: 한 번만 하는 반응
+
+    /// P에서 D로
+    static let depart: [Clip] = [
+        Clip("출발!", [(0, o), (0.3, o.big(1.15)), (0.9, o.smile(0.4)), (2.2, o.smile(0.4))]).fx(.sparkle),
+        Clip("신나서 통통", [(0, o.smile(0.5)), (0.25, o.smile(0.5).at(0, -0.12)), (0.5, o.smile(0.5)), (0.75, o.smile(0.5).at(0, -0.12)), (1.6, o)]),
+        Clip("앞으로 각오", [(0, o), (0.5, o.angry(0.2).lids(0.2)), (1.8, o.angry(0.2).lids(0.2).eyes(0, -0.1))]),
+    ].map { $0.once() }
+
+    static let fsdOn: [Clip] = [
+        Clip("맡겨줘", [(0, o), (0.4, o.big(1.1).pupil(1.3)), (1.6, o.smile(0.4)), (2.4, o.smile(0.4))]).fx([.sparkle, .shine]),
+        Clip("윙크 맡김", [(0, o), (0.4, o.smile(0.35).L { $0.top = 0.98 }), (1.4, o.smile(0.35).L { $0.top = 0.98 }), (1.8, o.smile(0.3))]),
+        Clip("파란 빛 한 바퀴", [(0, o.eyes(0, -0.9)), (1.5, o.eyes(0.9, 0)), (3, o.eyes(0, 0.9)), (4.5, o.eyes(-0.9, 0)), (5.4, o)]).fx(.orbit),
+    ].map { $0.halo(blue).once().fixed() }
+
+    static let fsdOff: [Clip] = [
+        Clip("바통 넘김", [(0, o.big(1.08)), (0.6, o.at(0, 0.06)), (1, o), (1.6, o.angry(0.15).lids(0.2))]),
+        Clip("어? 직접", [(0, o.big(1.15).pupil(0.8)), (1.2, o.big(1.1)), (2, o)]).fx(.exclaim),
+        Clip("끄덕", [(0, o), (0.3, o.at(0, 0.08).lids(0.3)), (0.6, o), (0.9, o.at(0, 0.08).lids(0.3)), (1.4, o)]),
+    ].map { $0.once() }
+
+    /// 과속 카메라를 지났거나 과속이 풀림
+    static let relief: [Clip] = [
+        Clip("휴~", [(0, o.lids(0.5).angry(-0.2)), (1, o.lids(0.6).angry(-0.2).at(0, 0.05)), (2, o.smile(0.2))]).fx(.sweat),
+        Clip("잘했어", [(0, o.smile(0.5)), (1.6, o.smile(0.55).tilt(6))]).fx(.sparkle),
+        Clip("한숨 돌림", [(0, o.lids(0.8)), (0.8, o.lids(0.8)), (1.4, o.big(1.05)), (2, o)]),
+    ].map { $0.once() }
+
+    /// 상향등 켬
+    static let dazzle: [Clip] = [
+        Clip("눈부셔", [(0, o.lids(0.75, 0.2).angry(-0.2).pupil(0.6)), (1.5, o.lids(0.7, 0.2).angry(-0.2).pupil(0.6))]).fx(.sparkle),
+        Clip("찡긋", [(0, o.lids(0.6).smile(0.4)), (0.4, o.lids(0.85).smile(0.5)), (1.4, o.lids(0.6).smile(0.4)), (2, o)]),
+    ].map { $0.once().noBlink() }
+}

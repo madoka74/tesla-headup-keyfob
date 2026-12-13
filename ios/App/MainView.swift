@@ -106,10 +106,8 @@ struct ClusterLayout {
 
     /// 차 안 가운데 세로 줄 버튼(음악·창문·캠핑) 자리 — 가로·세로 모두 늘 있음
     /// 가로: 자켓 자리 안 (재생 중엔 자켓이 덮음) / 세로: 차 몸통 안 (위·아래 버튼에 걸친 부분 제외)
-    func cabinArea(theme: Theme) -> (rect: CGRect, circle: Bool) {
-        if theme == .halo { return (HaloView.cabinCircle(self), true) }
-        if land { return (album, false) }
-        return (body.insetBy(dx: 30, dy: Self.pillH / 2 + 2), false)
+    func cabinArea() -> (rect: CGRect, circle: Bool) {
+        (HaloView.cabinCircle(self), true)
     }
 
     /// 지름과 가운데 점들 — 원 안이면 버튼 네 모서리가 원 안에 들어오는 가장 큰 크기
@@ -139,7 +137,6 @@ enum Palette {
     static let bg = Color(red: 0.043, green: 0.047, blue: 0.055)
     static let body = Color(red: 0.082, green: 0.090, blue: 0.106)
     static let line = Color(red: 0.19, green: 0.20, blue: 0.23)
-    static let glass = Color(red: 0.063, green: 0.071, blue: 0.082)
     static let part = Color(red: 0.227, green: 0.247, blue: 0.278)
     static let pill = Color(red: 0.149, green: 0.165, blue: 0.192)
     static let blue = Color(red: 0.298, green: 0.553, blue: 1.0)
@@ -148,9 +145,6 @@ enum Palette {
     static let red = Color(red: 1.0, green: 0.33, blue: 0.33)
     static let card = Color(red: 0.090, green: 0.098, blue: 0.114)
     static let live = Color(white: 0.80)          // 누를 수 있는 문
-    static let neon = Color(red: 0.37, green: 0.91, blue: 1.0)
-    static let neon2 = Color(red: 0.30, green: 0.42, blue: 1.0)
-    static let neonText = Color(red: 0.81, green: 0.96, blue: 1.0)
 }
 
 struct MainView: View {
@@ -163,88 +157,112 @@ struct MainView: View {
             let H = g.size.height + ins.top + ins.bottom
             let L = ClusterLayout(W: W, H: H, ins: ins)
             let camOn = store.guide != .none
+            let onRing = store.page == .ring
+            let fromLeft = store.pageFromLeft
+            // 들어오는 페이지는 fromLeft 쪽에서, 나가는 페이지는 반대쪽으로
+            let slide = AnyTransition.asymmetric(insertion: .move(edge: fromLeft ? .leading : .trailing),
+                                                 removal: .move(edge: fromLeft ? .trailing : .leading))
+            // 왕눈이 화면에 과속 카드가 나와 있으면 얼굴을 그만큼 오른쪽으로
+            let faceInset = camOn && store.camOnFace ? L.leftOpen(height: CameraCard.height(store.guide)).maxX : 0
             ZStack(alignment: .topLeading) {
                 Palette.bg
-                if store.theme == .glass { GlassBackdrop(L: L).transition(.opacity) }
-                let ring = store.theme == .halo && L.land
-                let art = ring ? HaloView.innerAlbum(L) : L.album
                 Group {
-                    switch store.theme {
-                    case .glass: CarView(L: L)
-                    case .halo: HaloView(L: L)
-                    case .neon: NeonCarView(L: L)
+                    if onRing {
+                        ringPage(L)
+                            .frame(width: W, height: H)
+                            .transition(slide)
+                    } else {
+                        facePage(L, inset: faceInset)
+                            .frame(width: W, height: H)
+                            .transition(slide)
                     }
                 }
-                .transition(.opacity)
-                // 차 안 버튼은 가로·세로 늘 있음. 가로에서만 음악 재생 중이면 그 위를 자켓이 덮음 (세로는 자켓이 차 아래에 따로 있음)
-                let showArt = !L.land || store.mediaPlaying
-                let covered = L.land && store.mediaPlaying
-                let cab = L.cabinArea(theme: store.theme)
-                CabinButtons(rect: cab.rect, circle: cab.circle)
-                    .opacity(covered ? 0 : 1)
-                    .allowsHitTesting(!covered)
-                if showArt {
-                    AlbumView(rect: art, big: art.width > 320, circle: ring)
-                        .frame(width: art.width, height: art.height)
-                        .contentShape(ring ? AnyShape(Circle()) : AnyShape(Rectangle()))
-                        .position(x: art.midX, y: art.midY)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+
+                // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴 (링은 늘, 왕눈이는 설정에 따라)
+                if onRing || store.camOnFace {
+                    SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W,
+                             open: camOn, fromRight: false, tab: onRing) {
+                        CameraCard()
+                    }
                 }
 
-                // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴
-                SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W, open: camOn, fromRight: false) {
-                    CameraCard()
+                if onRing {
+                    // 오른쪽 카드: 설정 (바깥을 누르면 닫힘)
+                    if store.showSettings {
+                        Color.black.opacity(0.001).onTapGesture { store.showSettings = false }
+                    }
+                    SideCard(closed: L.rightClosed, openRect: L.rightOpen, screenW: W, open: store.showSettings, fromRight: true) {
+                        SettingsCard()
+                    }
+                    if store.speeding { SpeedingGlow().allowsHitTesting(false) }
                 }
-
-                CabinTemp().frame(width: L.temp.width, height: L.temp.height).position(x: L.temp.midX, y: L.temp.midY)
-                MissedButton().position(L.flag)
-                LinkIcon(state: store.link).position(L.bt)
-                if store.titaLink != .off { TitaIcon(state: store.titaLink).position(L.tita) }
-                Button { store.showSettings.toggle() } label: {
-                    Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("설정")
-                .position(L.gear)
-
-                // 오른쪽 카드: 설정 (바깥을 누르면 닫힘)
-                if store.showSettings {
-                    Color.black.opacity(0.001).onTapGesture { store.showSettings = false }
-                }
-                SideCard(closed: L.rightClosed, openRect: L.rightOpen, screenW: W, open: store.showSettings, fromRight: true) {
-                    SettingsCard()
-                }
-
-                if store.speeding { SpeedingGlow().allowsHitTesting(false) }
                 if let n = store.missedToast {
                     MissedToast(n: n).position(x: W / 2, y: H / 2).allowsHitTesting(false)
                         .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
             .frame(width: W, height: H)
+            .clipped()
             .offset(x: -ins.leading, y: -ins.top)
-            .animation(.spring(response: 0.6, dampingFraction: 0.86), value: L.land)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
-            .animation(.easeInOut(duration: 0.35), value: store.theme)
+            .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.camOnFace)
             .animation(.easeInOut(duration: 0.4), value: store.mediaPlaying)
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: store.missedToast)
-            // 좌우로 밀면 테마가 돌아가며 바뀜 (글래스 → 링 → 네온 → 글래스…, 끝 없음). 설정이 열려 있을 땐 안 함
+            // 좌우로 밀면 왕눈이 ↔ 링 (어느 쪽으로 밀어도 넘어감, 끝 없음). 설정이 열려 있을 땐 안 함
             .simultaneousGesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
                     guard !store.showSettings else { return }
                     let dx = v.translation.width, dy = v.translation.height
                     guard abs(dx) > 80, abs(dx) > abs(dy) * 2 else { return }
-                    let all = Theme.allCases
-                    let i = all.firstIndex(of: store.theme) ?? 0
-                    let n = all.count
-                    store.theme = all[(i + (dx < 0 ? 1 : -1) + n) % n]
+                    store.showPage(store.page == .ring ? .face : .ring, fromLeft: dx > 0, why: "밀어서")
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
             )
         }
         .ignoresSafeArea(.keyboard)
         .background(Palette.bg.ignoresSafeArea())
+    }
+
+    /// 오른쪽 페이지: 링 화면 (v1.0.8까지의 링 테마 그대로)
+    @ViewBuilder private func ringPage(_ L: ClusterLayout) -> some View {
+        let art = HaloView.innerAlbum(L)
+        // 차 안 버튼은 늘 있음. 음악 재생 중이면 그 위를 자켓이 덮음
+        let covered = store.mediaPlaying
+        let cab = L.cabinArea()
+        ZStack(alignment: .topLeading) {
+            HaloView(L: L)
+            CabinButtons(rect: cab.rect, circle: cab.circle)
+                .opacity(covered ? 0 : 1)
+                .allowsHitTesting(!covered)
+            if store.mediaPlaying {
+                AlbumView(rect: art, big: art.width > 320, circle: true)
+                    .frame(width: art.width, height: art.height)
+                    .contentShape(Circle())
+                    .position(x: art.midX, y: art.midY)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+            CabinTemp().frame(width: L.temp.width, height: L.temp.height).position(x: L.temp.midX, y: L.temp.midY)
+            MissedButton().position(L.flag)
+            LinkIcon(state: store.link).position(L.bt)
+            if store.titaLink != .off { TitaIcon(state: store.titaLink).position(L.tita) }
+            Button { store.showSettings.toggle() } label: {
+                Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("설정")
+            .position(L.gear)
+        }
+    }
+
+    /// 왼쪽 페이지: 왕눈이 얼굴만. 표시 버튼은 TITA를 쓸 때(확인 주행 중)만 흐리게
+    @ViewBuilder private func facePage(_ L: ClusterLayout, inset: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            FaceView(leftInset: inset)
+            if store.titaLink != .off {
+                MissedButton().opacity(0.45).position(L.flag)
+            }
+        }
     }
 }
 
@@ -256,6 +274,7 @@ struct SideCard<Content: View>: View {
     let screenW: CGFloat
     let open: Bool
     let fromRight: Bool
+    var tab = true            // 닫혔을 때 끝에 작은 탭을 보일지 (왕눈이 화면은 안 보임)
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -267,7 +286,7 @@ struct SideCard<Content: View>: View {
                 .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 1))
                 .frame(width: closed.width, height: closed.height)
                 .position(x: closed.midX, y: closed.midY)
-                .opacity(open ? 0 : 1)
+                .opacity(open || !tab ? 0 : 1)
                 .allowsHitTesting(false)
             content()
                 .frame(width: openRect.width, height: openRect.height)
@@ -382,160 +401,6 @@ struct LimitSign: View {
 
 // MARK: 차 (앞이 위)
 
-/// 글래스 테마 바탕: 지금 곡 자켓을 크게 흐리게 깔아 유리 뒤로 색이 비치게 (자켓 없으면 색 덩어리)
-struct GlassBackdrop: View {
-    @EnvironmentObject var store: CarStore
-    let L: ClusterLayout
-    var body: some View {
-        ZStack {
-            if let img = store.artwork {
-                Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: L.W, height: L.H).clipped()
-                    .blur(radius: 70).saturation(1.5)
-                    .opacity(0.85)
-                    .transition(.opacity)
-            } else {
-                Circle().fill(Palette.blue).frame(width: L.W * 0.7).position(x: L.W * 0.2, y: L.H * 0.22).blur(radius: 90)
-                Circle().fill(Color(red: 0.55, green: 0.3, blue: 1.0)).frame(width: L.W * 0.6).position(x: L.W * 0.85, y: L.H * 0.5).blur(radius: 100)
-                Circle().fill(Color(red: 0.1, green: 0.8, blue: 0.75)).frame(width: L.W * 0.55).position(x: L.W * 0.3, y: L.H * 0.9).blur(radius: 100)
-            }
-            Color.black.opacity(0.38)
-        }
-        .frame(width: L.W, height: L.H)
-        .position(x: L.W / 2, y: L.H / 2)
-        .animation(.easeInOut(duration: 0.8), value: store.artwork)
-        .allowsHitTesting(false)
-    }
-}
-
-/// 유리 판 꾸밈: 뒤를 흐리는 재질 + 위에서 비치는 광택 + 빛 받는 테두리 + 그림자
-struct GlassSurface<S: InsettableShape>: View {
-    let shape: S
-    var strong = false
-    var body: some View {
-        shape.fill(.ultraThinMaterial)
-            .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(strong ? 0.26 : 0.18), Color.white.opacity(0.03), Color.white.opacity(0.08)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.12), Color.white.opacity(0.45)],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: strong ? 1.6 : 1.2))
-            .shadow(color: .black.opacity(0.35), radius: strong ? 24 : 10, y: strong ? 12 : 4)
-    }
-}
-
-struct CarView: View {
-    @EnvironmentObject var store: CarStore
-    let L: ClusterLayout
-
-    var body: some View {
-        let b = L.body
-        let rTop = min(L.land ? 130 : 96, b.width / 2), rBot = min(L.land ? 96 : 64, b.width / 2)
-        let shape = UnevenRoundedRectangle(topLeadingRadius: rTop, bottomLeadingRadius: rBot,
-                                           bottomTrailingRadius: rBot, topTrailingRadius: rTop, style: .continuous)
-        ZStack(alignment: .topLeading) {
-            // 바퀴 (차 몸통 뒤)
-            ForEach(0..<4, id: \.self) { i in
-                let left = i % 2 == 0
-                GlassSurface(shape: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .frame(width: 16, height: L.wheelH)
-                    .position(x: left ? b.minX - 3 : b.maxX + 3, y: L.wheelCY[i / 2])
-            }
-            // 몸통: 유리
-            GlassSurface(shape: shape, strong: true)
-                .frame(width: b.width, height: b.height)
-                .position(x: b.midX, y: b.midY)
-
-            // 공기압: 바퀴 옆 유리 알약 (크게)
-            ForEach(0..<4, id: \.self) { i in
-                TireLabel(psi: store.psi[i], tint: store.tireTint(i), alert: store.tireAlert(i), big: L.land)
-                    .frame(width: L.tireSize.width, height: L.tireSize.height)
-                    .background(GlassSurface(shape: RoundedRectangle(cornerRadius: L.land ? 20 : 16, style: .continuous)))
-                    .position(L.tireCenter(i))
-            }
-
-            // 문 4개
-            ForEach(0..<4, id: \.self) { i in
-                DoorView(index: i, top: L.doorTop(i), height: L.doorH)
-            }
-
-            // 프렁크(앞) · 트렁크(뒤)
-            FrunkTrunk(L: L, frunkY: b.minY, trunkY: b.maxY, width: L.pillW)
-        }
-        .environment(\.colorScheme, .dark)
-    }
-
-    /// 차 안 유리창: 더 어둡고 반사 줄이 있는 유리
-    private func pane(_ r: CGRect, r radius: CGFloat) -> some View {
-        let s = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return s.fill(Color.black.opacity(0.35))
-            .overlay(s.fill(.ultraThinMaterial).opacity(0.6))
-            .overlay(s.fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0), .init(color: .white.opacity(0.02), location: 0.45),
-                                                   .init(color: .white.opacity(0.10), location: 0.5), .init(color: .clear, location: 0.62)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(s.strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
-            .frame(width: r.width, height: r.height)
-            .position(x: r.midX, y: r.midY)
-    }
-}
-
-/// 문: 차 옆에 붙은 굵은 막대 + 바깥쪽 큰 화살표(누를 수 있을 때). 열리면 파랗게 바깥으로 벌어짐.
-struct DoorView: View {
-    @EnvironmentObject var store: CarStore
-    let index: Int
-    let top: CGPoint
-    let height: CGFloat
-    @State private var blink = false
-
-    var body: some View {
-        let open = store.isOpen(store.doors[index])
-        let busy = store.pendingDoors.contains(index)
-        let enabled = store.operable && !open
-        let left = index % 2 == 0
-        let th = store.theme
-        let neon = th == .neon
-        let w: CGFloat = 18
-        let s = RoundedRectangle(cornerRadius: w / 2, style: .continuous)
-        let live: Color = neon ? Palette.neonText : Color.white.opacity(0.92)
-        ZStack {
-            if enabled {
-                Image(systemName: left ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 22, weight: .heavy))
-                    .foregroundStyle(neon ? Palette.neon : Color.white.opacity(0.85))
-                    .shadow(color: neon ? Palette.neon.opacity(0.9) : .black.opacity(0.4), radius: neon ? 8 : 3)
-                    .offset(x: left ? -30 : 30)
-                    .transition(.opacity)
-            }
-            ZStack {
-                if open {
-                    s.fill(Palette.blue)
-                } else if enabled {
-                    s.fill(live)
-                } else {
-                    s.fill(neon ? Palette.bg : Color.black.opacity(0.45))
-                    if th == .glass { s.fill(.ultraThinMaterial).opacity(0.5) }
-                    s.strokeBorder(neon ? Palette.neon.opacity(0.45) : Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                }
-            }
-            .shadow(color: open ? Palette.blue.opacity(0.85)
-                    : (busy && blink ? Color.white.opacity(0.95) : (neon && enabled ? Palette.neon.opacity(0.9) : .clear)), radius: neon ? 12 : 10)
-            .frame(width: w, height: height)
-            .rotationEffect(.degrees(open ? (left ? 32 : -32) : 0), anchor: .top)
-            .animation(.spring(response: 0.45, dampingFraction: 0.7), value: open)
-        }
-        .frame(width: 96, height: height + 24)
-        .contentShape(Rectangle())
-        .onTapGesture { store.tapDoor(index) }
-        .position(x: top.x, y: top.y + height / 2)
-        .animation(.easeInOut(duration: 0.25), value: enabled)
-        .environment(\.colorScheme, .dark)
-        .accessibilityLabel(["운전석 문", "조수석 문", "뒷좌석 왼쪽 문", "뒷좌석 오른쪽 문"][index] + (open ? " 열림" : (enabled ? " 열기" : " 지금은 열 수 없음")))
-        .accessibilityAddTraits(.isButton)
-        .onChange(of: busy) { _, b in
-            if b { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
-            else { withAnimation(.default) { blink = false } }
-        }
-    }
-}
-
 /// 버튼 상태 규칙 (문·프렁크·트렁크 공통)
 /// - 비활성: 어두운 바탕 + 점선 테두리 + 흐린 글자
 /// - 활성: 밝은 바탕 + 실선 테두리 + 밝은 글자
@@ -559,37 +424,20 @@ struct PillButton: View {
     @State private var blink = false
 
     var body: some View {
-        let neon = store.theme == .neon
-        let glass = store.theme == .glass
         let fill: Color = state == .open ? Palette.blue
-            : (state == .disabled ? Palette.card : (neon ? Palette.bg : Color(red: 0.19, green: 0.21, blue: 0.25)))
+            : (state == .disabled ? Palette.card : Color(red: 0.19, green: 0.21, blue: 0.25))
         let text: Color = state == .open ? Color(red: 0.02, green: 0.07, blue: 0.16)
-            : (state == .disabled ? Color(white: 0.38) : (neon ? Palette.neonText : Color(white: 0.95)))
-        let base: Color = neon ? Palette.neon : Color.white
+            : (state == .disabled ? Color(white: 0.38) : Color(white: 0.95))
         let edge: Color = state == .open ? Palette.blue
-            : (state == .disabled ? (neon ? Palette.neon.opacity(0.3) : Palette.part)
-               : base.opacity(state == .busy && blink ? 0.95 : (neon ? 0.95 : 0.6)))
+            : (state == .disabled ? Palette.part : Color.white.opacity(state == .busy && blink ? 0.95 : 0.6))
         Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
             Image(systemName: icon)
                 .font(.system(size: 27, weight: state == .disabled ? .regular : .semibold))
-                .foregroundStyle(glass && state == .enabled ? .white : text)
+                .foregroundStyle(text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background {
-                    if glass && state != .open {
-                        // 유리: 뒤를 흐리는 재질 + 광택, 비활성은 어둡게
-                        Capsule().fill(.ultraThinMaterial)
-                            .overlay(Capsule().fill(state == .disabled ? Color.black.opacity(0.4)
-                                                    : Color.white.opacity(0.16)))
-                            .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center)))
-                    } else {
-                        Capsule().fill(fill).background(Capsule().fill(Palette.bg))
-                    }
-                }
-                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : (neon ? 2 : 1.6),
+                .background(Capsule().fill(fill).background(Capsule().fill(Palette.bg)))
+                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6,
                                                                    dash: state == .disabled ? [4, 4] : [])))
-                .compositingGroup()
-                .shadow(color: state == .open ? Palette.blue.opacity(neon || glass ? 0.7 : 0) : (neon && state != .disabled ? Palette.neon.opacity(0.75) : .clear), radius: neon ? 12 : 8)
-                .shadow(color: neon && state != .disabled ? Palette.neon2.opacity(0.45) : .clear, radius: 24)
                 .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
@@ -599,27 +447,6 @@ struct PillButton: View {
             else { withAnimation(.default) { blink = false } }
         }
         .accessibilityLabel(title + (state == .open ? " 열림" : "") + (state == .disabled ? ", 지금은 누를 수 없음" : ""))
-    }
-}
-
-struct TireLabel: View {
-    let psi: Int?
-    let tint: Color
-    let alert: Bool        // 경고일 때만 선명하게
-    let big: Bool
-
-    var body: some View {
-        VStack(spacing: -2) {
-            Text(psi.map { String($0) } ?? "--")
-                .font(.system(size: big ? 46 : 32, weight: .bold, design: .rounded))
-                .minimumScaleFactor(0.7).lineLimit(1)
-                .monospacedDigit()
-                .foregroundStyle(alert ? tint : Color.white.opacity(0.45))
-                .shadow(color: alert ? tint.opacity(0.8) : .clear, radius: 8)
-            Text("psi").font(.system(size: big ? 14 : 12, weight: .medium)).foregroundStyle(Color.white.opacity(alert ? 0.7 : 0.3))
-        }
-        .animation(.easeInOut(duration: 0.3), value: psi)
-        .animation(.easeInOut(duration: 0.3), value: alert)
     }
 }
 
@@ -787,9 +614,7 @@ struct AlbumView: View {
         }
         .frame(width: rect.width, height: rect.height)
         .clipShape(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: circle ? rect.width / 2 : 22, style: .continuous)
-            .stroke(store.theme == .neon ? Palette.neon.opacity(0.6) : (store.theme == .glass ? Color.white.opacity(0.35) : .clear), lineWidth: store.theme == .neon ? 1.5 : 1))
-        .shadow(color: store.theme == .neon ? Palette.neon.opacity(0.35) : .black.opacity(0.45), radius: store.theme == .neon ? 26 : 20, y: store.theme == .neon ? 0 : 10)
+        .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
     }
 }
 
