@@ -83,7 +83,8 @@ extension CarStore {
         case .bioweapon: return bioOn
         case .camp: return keeper.map { $0 == "camp" }
         case .dog: return keeper.map { $0 == "dog" }
-        case .windows: return windowsOpen
+        // 창문 값이 20초 넘게 안 왔으면 모름 (예전엔 묵은 값을 그대로 보여 줌)
+        case .windows: return Date().timeIntervalSince(cabinAt) < 20 ? windowsOpen : nil
         case .sentry: return sentryOn
         case .playPause: return Date().timeIntervalSince(mediaAt) < 12 ? mediaPlaying : nil
         }
@@ -97,7 +98,8 @@ extension CarStore {
         guard link == .connected else { return .disabled }
         if a.needsPark && !operable { return .disabled }
         if a.momentary { return Date().timeIntervalSince(mediaAt) < 12 ? .enabled : .disabled }
-        guard let on = isActive(a) else { return .disabled }
+        // 창문은 누를 때 차 값을 다시 읽어 고르므로, 지금 값을 몰라도 누를 수 있음 (v1.0.14)
+        guard let on = isActive(a) else { return a == .windows ? .enabled : .disabled }
         return on ? .open : .enabled
     }
 
@@ -113,11 +115,12 @@ extension CarStore {
         if !a.momentary { cabinTarget[a] = turnOn }
         DriveLog.shared.log("명령 \(a.title) → " + (a.momentary ? "누름" : (turnOn ? "켜기" : "끄기")))
         // 차가 명령을 받으면 바로 새 상태로 표시 (순정 앱처럼), 실패하면 원래대로
-        let done: (Bool) -> Void = { [weak self] ok in
+        let finish: (Bool, Bool) -> Void = { [weak self] ok, turnOn in
             guard let self, self.cabinToken[a] == token else { return }
             self.pendingCabin.remove(a)
             if ok, !a.momentary {
                 self.cabinOverride[a] = (turnOn, Date().addingTimeInterval(15))
+                self.cabinTarget[a] = turnOn
                 self.settleCabin()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 15.2) { [weak self] in
                     guard let self, self.cabinToken[a] == token, self.cabinOverride[a] != nil else { return }
@@ -127,6 +130,7 @@ extension CarStore {
                 }
             } else { self.cabinTarget[a] = nil }
         }
+        let done: (Bool) -> Void = { ok in finish(ok, turnOn) }
         switch a {
         case .none: break
         case .lock: tesla.setLocked(!turnOn, done: done)        // 켜짐 = 풀림
@@ -135,7 +139,13 @@ extension CarStore {
         case .bioweapon: tesla.setBioweapon(turnOn, done: done)
         case .camp: tesla.setKeeper(turnOn ? 2 : 0, done: done)
         case .dog: tesla.setKeeper(turnOn ? 1 : 0, done: done)
-        case .windows: if turnOn { tesla.ventWindows(done: done) } else { tesla.closeWindows(done: done) }
+        case .windows:
+            // v1.0.14: 앱에 남은 값(최대 6초 묵음)으로 고르지 않고, 누른 순간 차 값으로 고름
+            // (예전: 손으로 연 운전석 창문을 앱이 '닫힘'으로 알고 있어 환기를 보냄 → 운전석은 환기 높이로 올라가고 나머지는 열림)
+            tesla.toggleWindows(hint: windowsOpen) { r in
+                if let r { DriveLog.shared.log("명령 창문: \(r.hasPrefix("close") ? "모두 닫기" : "환기") (그때 창문 \(r.split(separator: " ").last ?? ""))") }
+                finish(r != nil, r.map { !$0.hasPrefix("close") } ?? turnOn)
+            }
         case .sentry: tesla.setSentry(turnOn, done: done)
         case .playPause: tesla.toggleMedia(done: done)
         case .prevTrack: tesla.mediaPrev(done: done)

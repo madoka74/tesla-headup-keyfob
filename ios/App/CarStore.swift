@@ -25,6 +25,7 @@ final class CarStore: ObservableObject {
     @Published var insideC: Double?
     @Published var outsideC: Double?
     @Published var windowsOpen: Bool?
+    var winLine = ""                          // 창문 4장 기록 (바뀔 때만 남김)
     @Published var keeper: String?            // off·on·dog·camp
     @Published var climateOn: Bool?
     @Published var bioOn: Bool?
@@ -92,7 +93,7 @@ final class CarStore: ObservableObject {
     @Published var fsd = false
     @Published var hazard = false
     @Published var blind = 0                  // -1 왼쪽 1 오른쪽 2 양쪽 0 없음
-    @Published var belt: Bool?                // 운전석 안전벨트
+    @Published var belt: Bool?                // 안전벨트: false = 누군가 풂(차 경고와 같음), true = 다 맴
     @Published var highBeam = false
     @Published var brake = false
     var steerDeg = 0.0                        // 핸들 각도(도, 음수 = 오른쪽). 자주 바뀌어 화면 갱신은 안 부르고 왕눈이가 매 장면 읽음
@@ -290,6 +291,10 @@ final class CarStore: ObservableObject {
             self[keyPath: kp] = v
         }
         set(\.windowsOpen, j["windows"] as? Bool, "창문 열림")
+        if let w = j["win"] as? [Bool] {
+            let line = w.map { $0 ? "1" : "0" }.joined(separator: ",")
+            if line != winLine { winLine = line; DriveLog.shared.log("창문 4장 \(line) (운전석, 조수석, 운전석 뒤, 조수석 뒤)") }
+        }
         set(\.keeper, j["keeper"] as? String, "공조 유지 모드")
         set(\.climateOn, j["climate"] as? Bool, "공조")
         set(\.bioOn, j["bio"] as? Bool, "생화학 방어")
@@ -406,7 +411,7 @@ final class CarStore: ObservableObject {
             blind = f.blind
             DriveLog.shared.log("사각지대 " + ["왼쪽", "없음", "오른쪽", "양쪽"][f.blind + 1] + " (TITA)")
         }
-        if f.belt != belt { belt = f.belt; DriveLog.shared.log("안전벨트 " + (f.belt ? "맴" : "풂") + " (TITA)") }
+        if f.belt != belt { belt = f.belt; DriveLog.shared.log("안전벨트 경고 " + (f.belt ? "꺼짐(다 맴)" : "켜짐(누군가 풂)") + " (TITA)") }
         if let h = f.highBeam, h != highBeam { highBeam = h; DriveLog.shared.log("상향등 " + (h ? "켜짐" : "꺼짐") + " (TITA)") }
         if f.brake != brake { brake = f.brake }
         steerDeg = f.steer

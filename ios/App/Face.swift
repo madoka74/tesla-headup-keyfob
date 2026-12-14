@@ -159,7 +159,7 @@ struct FaceInput {
     var turn = 0
     var camera = false, speeding = false
     var over = 0.0               // 제한속도보다 빠른 만큼(km/h)
-    var door: Int?               // 주차 중 열린 곳: 0~3 문, 4 프렁크, 5 트렁크
+    var door: Int?               // 주차 중 열린 곳 비트(v1.0.14, 여러 곳 함께): 0 운전석 1 조수석 2 운전석 뒤 3 조수석 뒤 4 프렁크 5 트렁크
     var locked: Bool?
     var asleep = false
     var connected = false
@@ -186,9 +186,11 @@ extension FaceInput {
         case .none: over = 0
         }
         if gear == "P" || gear.isEmpty {
-            if let i = (0..<4).first(where: { s.isOpen(s.doors[$0]) }) { door = i }
-            else if s.isOpen(s.frunk) { door = 4 }
-            else if s.isOpen(s.trunk) { door = 5 }
+            var m = 0
+            for k in 0..<4 where s.isOpen(s.doors[k]) { m |= 1 << k }
+            if s.isOpen(s.frunk) { m |= 16 }
+            if s.isOpen(s.trunk) { m |= 32 }
+            if m != 0 { door = m }
         }
         locked = s.locked
         asleep = s.carAsleep == true
@@ -501,6 +503,7 @@ enum FaceDraw {
 
         let shut = Double(max(0, min(1, (min(p.l.top, p.r.top) - 0.55) / 0.3)))   // 동작에서 두 눈이 감긴 정도
         drawFX(g, c: c, t: f.t, D: D, sep: sep, now: now, W: W, H: H, cx: cx, cy: cy, shut: shut)
+        drawSign(ctx, mood: f.mood, W: W, H: H, D: D, home: CGPoint(x: W / 2 + f.inset / 2, y: H / 2), now: now)
     }
 
     /// 크기 배율을 실제보다 크게: 1에서 벗어난 만큼 2.2배 (0.6~1.6)
@@ -562,6 +565,136 @@ enum FaceDraw {
                 pg.fill(Path(ellipseIn: CGRect(x: pc.x + pr * 0.35 - b, y: pc.y + pr * 0.35 - b, width: b * 2, height: b * 2)), with: .color(.white))
             }
         }
+    }
+
+    // MARK: 상황 표시 (v1.0.14)
+
+    /// 눈 모양과 따로, 상황마다 그 상황에만 나오는 표시를 늘 같이 그림 — 애니만 보고도 어떤 상황인지 알 수 있게.
+    /// 얼굴이 움직여도 표시는 제자리(home = 얼굴 기본 자리)에 있음. docs/face.md '상황 표시' 표와 같음
+    private static func drawSign(_ ctx: GraphicsContext, mood: Mood, W: CGFloat, H: CGFloat, D: CGFloat, home: CGPoint, now: Double) {
+        let below = CGPoint(x: home.x, y: home.y + D * 0.86)
+        let above = CGPoint(x: home.x, y: home.y - D * 0.86)
+        let lw = max(2.4, D * 0.022)
+        let round = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+        func blink(_ speed: Double) -> Double { 0.5 + 0.5 * abs(sin(now * speed)) }
+        switch mood {
+        case .turn(let side):
+            // 깜빡이: 그쪽으로 흘러가는 화살 꺾쇠 세 개 (가장자리 주황 빛과 함께)
+            let k = CGFloat(side)
+            for i in 0..<3 {
+                let ph = CGFloat((now * 1.3 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
+                let x = home.x + k * (W * 0.31 + W * 0.14 * ph)
+                let a = D * 0.07, h = D * 0.13
+                var p = Path()
+                p.move(to: CGPoint(x: x - k * a, y: home.y - h))
+                p.addLine(to: CGPoint(x: x + k * a, y: home.y))
+                p.addLine(to: CGPoint(x: x - k * a, y: home.y + h))
+                ctx.stroke(p, with: .color(Palette.amber.opacity(Double(sin(.pi * ph)))),
+                           style: StrokeStyle(lineWidth: D * 0.05, lineCap: .round, lineJoin: .round))
+            }
+        case .reverse:
+            // 후진: 아래 가장자리 흰 빛(후진등) + 아래로 흘러가는 꺾쇠 세 개
+            ctx.drawLayer { l in
+                l.addFilter(.blur(radius: 30))
+                l.fill(Path(CGRect(x: -40, y: H - 22, width: W + 80, height: 80)), with: .color(.white.opacity(0.4)))
+            }
+            for i in 0..<3 {
+                let ph = CGFloat((now * 1.1 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
+                let y = home.y + D * (0.62 + 0.36 * ph)
+                let a = D * 0.17, h = D * 0.07
+                var p = Path()
+                p.move(to: CGPoint(x: home.x - a, y: y - h))
+                p.addLine(to: CGPoint(x: home.x, y: y + h))
+                p.addLine(to: CGPoint(x: home.x + a, y: y - h))
+                ctx.stroke(p, with: .color(.white.opacity(0.9 * Double(sin(.pi * ph)))),
+                           style: StrokeStyle(lineWidth: D * 0.05, lineCap: .round, lineJoin: .round))
+            }
+        case .waiting:
+            // 신호 대기: 눈 아래 점 세 개가 차례로 켜짐 (기다리는 중)
+            for i in 0..<3 {
+                let a = 0.2 + 0.8 * max(0, sin(now * 3.2 - Double(i) * 0.9))
+                let r = D * 0.045
+                let c = CGPoint(x: below.x + CGFloat(i - 1) * D * 0.2, y: below.y - D * 0.04)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(a)))
+            }
+        case .door(let mask):
+            carIcon(ctx, at: CGPoint(x: below.x, y: below.y - D * 0.04), D: D, mask: mask, lw: lw, alpha: blink(3))
+        case .camera:
+            // 과속 카메라 앞: 눈 위 주황 카메라, 가끔 번쩍
+            let w = D * 0.3, h = D * 0.19
+            let body = CGRect(x: above.x - w / 2, y: above.y - h / 2, width: w, height: h)
+            var p = Path(roundedRect: body, cornerRadius: h * 0.22)
+            p.addRect(CGRect(x: body.minX + w * 0.16, y: body.minY - h * 0.2, width: w * 0.24, height: h * 0.2))
+            let r = h * 0.3
+            p.addEllipse(in: CGRect(x: above.x - r, y: above.y - r, width: r * 2, height: r * 2))
+            ctx.stroke(p, with: .color(Palette.amber), style: round)
+            let ph = now.truncatingRemainder(dividingBy: 2.6)
+            if ph < 0.3 {
+                ctx.drawLayer { l in
+                    l.addFilter(.blur(radius: D * 0.06))
+                    let f = CGRect(x: body.maxX - w * 0.12, y: body.minY - h * 0.5, width: h * 0.6, height: h * 0.6)
+                    l.fill(Path(ellipseIn: f), with: .color(.white.opacity(sin(.pi * ph / 0.3))))
+                }
+            }
+        case .belt:
+            // 안전벨트: 눈 아래 사람 + 어깨에서 허리로 가는 띠, 주황 깜빡임
+            let u = D * 0.13
+            var p = Path()
+            p.addEllipse(in: CGRect(x: below.x - u * 0.42, y: below.y - u * 1.25, width: u * 0.84, height: u * 0.84))
+            p.move(to: CGPoint(x: below.x - u * 1.05, y: below.y + u * 1.0))
+            p.addQuadCurve(to: CGPoint(x: below.x + u * 1.05, y: below.y + u * 1.0), control: CGPoint(x: below.x, y: below.y - u * 0.75))
+            p.move(to: CGPoint(x: below.x - u * 0.55, y: below.y - u * 0.05))
+            p.addLine(to: CGPoint(x: below.x + u * 0.6, y: below.y + u * 1.0))
+            ctx.stroke(p, with: .color(Palette.amber.opacity(blink(4))), style: round)
+        case .lost:
+            // 연결 없음: 눈 위 회색 신호 기호에 빗금
+            var p = Path()
+            for r in [D * 0.075, D * 0.13] {
+                for (from, to) in [(140.0, 220.0), (-40.0, 40.0)] {
+                    for j in 0...12 {
+                        let deg = from + (to - from) * Double(j) / 12
+                        let q = CGPoint(x: above.x + r * CGFloat(cos(deg * .pi / 180)), y: above.y + r * CGFloat(sin(deg * .pi / 180)))
+                        if j == 0 { p.move(to: q) } else { p.addLine(to: q) }
+                    }
+                }
+            }
+            let d = D * 0.024
+            p.addEllipse(in: CGRect(x: above.x - d, y: above.y - d, width: d * 2, height: d * 2))
+            p.move(to: CGPoint(x: above.x - D * 0.15, y: above.y + D * 0.11))
+            p.addLine(to: CGPoint(x: above.x + D * 0.15, y: above.y - D * 0.11))
+            ctx.stroke(p, with: .color(Palette.sub), style: round)
+        default:
+            break
+        }
+    }
+
+    /// 문 열림 표시: 위에서 본 차(앞이 위) — 열린 문은 몸통 옆으로 벌어진 주황 선, 프렁크·트렁크는 앞뒤로 들린 주황 덮개
+    /// mask 비트: 0 운전석, 1 조수석, 2 운전석 뒤, 3 조수석 뒤, 4 프렁크, 5 트렁크
+    private static func carIcon(_ ctx: GraphicsContext, at c: CGPoint, D: CGFloat, mask: Int, lw: CGFloat, alpha: Double) {
+        let cw = D * 0.24, ch = D * 0.42
+        let body = CGRect(x: c.x - cw / 2, y: c.y - ch / 2, width: cw, height: ch)
+        let st = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+        ctx.stroke(Path(roundedRect: body, cornerRadius: cw * 0.4), with: .color(.white.opacity(0.8)), style: st)
+        ctx.stroke(Path(roundedRect: body.insetBy(dx: cw * 0.2, dy: ch * 0.26), cornerRadius: cw * 0.14),
+                   with: .color(.white.opacity(0.4)), style: StrokeStyle(lineWidth: lw * 0.7, lineCap: .round, lineJoin: .round))
+        var p = Path()
+        let len = ch * 0.3, ang = 0.95                 // 문 길이, 벌어진 각도(라디안)
+        for k in 0..<4 where mask & (1 << k) != 0 {
+            let left = k % 2 == 0
+            let x0 = left ? body.minX : body.maxX
+            let y0 = k < 2 ? c.y - ch * 0.2 : c.y + ch * 0.08
+            p.move(to: CGPoint(x: x0, y: y0))
+            p.addLine(to: CGPoint(x: x0 + (left ? -1 : 1) * CGFloat(sin(ang)) * len, y: y0 + CGFloat(cos(ang)) * len))
+        }
+        if mask & 16 != 0 {
+            p.addRoundedRect(in: CGRect(x: body.minX + cw * 0.14, y: body.minY - ch * 0.2, width: cw * 0.72, height: ch * 0.1),
+                             cornerSize: CGSize(width: 3, height: 3))
+        }
+        if mask & 32 != 0 {
+            p.addRoundedRect(in: CGRect(x: body.minX + cw * 0.14, y: body.maxY + ch * 0.1, width: cw * 0.72, height: ch * 0.1),
+                             cornerSize: CGSize(width: 3, height: 3))
+        }
+        ctx.stroke(p, with: .color(Palette.amber.opacity(alpha)), style: StrokeStyle(lineWidth: lw * 1.3, lineCap: .round, lineJoin: .round))
     }
 
     private static func text(_ ctx: GraphicsContext, _ s: String, _ size: CGFloat, _ col: Color, at p: CGPoint, alpha: Double = 1) {

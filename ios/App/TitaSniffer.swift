@@ -15,7 +15,7 @@ struct TitaFrame: Equatable {
     // v1.0.9 왕눈이 화면용 (tita-protocol 2장 확정, 사각지대만 3장 '거의 확정')
     var hazard = false       // 2번 칸 비트4
     var brake = false        // 0번 칸 비트6
-    var belt = false         // 5번 칸 비트4 (1 = 맴)
+    var belt = false         // true = 다 맴. 5번 칸 비트4는 1 = 안전벨트 경고(누군가 풂) → 반대로 씀 (v1.0.14)
     var fsd = false          // 4번 칸 비트2
     var steer = 0.0          // 10~11번 칸: (값 − 8192) × 0.1도, 음수 = 오른쪽
     var blind = 0            // 3번 칸 비트0 왼쪽 · 비트2 오른쪽 → -1 · 1 · 양쪽 2 · 없음 0
@@ -39,7 +39,8 @@ struct TitaFrame: Equatable {
         var f = TitaFrame(gear: g, gearRaw: raw, kmh: Double(p[1]) * 2, turn: turn, doors: nil, frunk: nil, locked: nil)
         f.hazard = b2 & 0x10 != 0
         f.brake = p[0] & 0x40 != 0
-        f.belt = p[5] & 0x10 != 0
+        // v1.0.14: 비트4 = 1이면 안전벨트 경고(운전석이든 사람이 앉은 조수석이든 풂). v1.0.7 표시 5~8도 풀 때 1, 맬 때 0
+        f.belt = p[5] & 0x10 == 0
         f.fsd = p[4] & 0x04 != 0
         f.steer = (Double(Int(p[10]) | Int(p[11]) << 8) - 8192) * 0.1
         let bl = p[3] & 0x01 != 0, br = p[3] & 0x04 != 0

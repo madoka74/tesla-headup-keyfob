@@ -1,12 +1,12 @@
 import SwiftUI
 
 // 왕눈이 동작 미리보기 (v1.0.10) — 설정 → '왕눈이 동작 미리보기'
-// 차 연결 없이 모든 동작(v1.0.11 92개)을 실제 왕눈이 화면 크기 그대로 하나씩 틀어 봄. 번호·이름은 docs/face.md 3장과 같음
+// 차 연결 없이 모든 동작(v1.0.14 95개)을 실제 왕눈이 화면 크기 그대로 하나씩 틀어 봄. 번호·이름은 docs/face.md 3장과 같음
 
 /// 미리보기 목록 한 칸
 struct FacePreviewItem {
     let group: String
-    let mood: Mood           // 속도선 등 상황에 따라 달라지는 것을 실제처럼 그리려고
+    let mood: (Bool) -> Mood // 속도선·상황 표시를 실제처럼 그리려고 (v1.0.14: 왼쪽·오른쪽에 따라 다름, true = 오른쪽)
     let directional: Bool    // 왼쪽·오른쪽이 따로 있는 동작 (깜빡이·사각지대·문)
     let make: (Bool) -> Clip // true = 오른쪽
 }
@@ -16,24 +16,24 @@ enum FaceCatalog {
     static let items: [FacePreviewItem] = {
         var a: [FacePreviewItem] = []
         func add(_ g: String, _ m: Mood, _ list: [Clip]) {
-            for i in list.indices { a.append(FacePreviewItem(group: g, mood: m, directional: false) { _ in list[i] }) }
+            for i in list.indices { a.append(FacePreviewItem(group: g, mood: { _ in m }, directional: false) { _ in list[i] }) }
         }
-        func addSide(_ g: String, _ m: Mood, _ list: @escaping (Int) -> [Clip], count: Int) {
-            for i in 0..<count { a.append(FacePreviewItem(group: g, mood: m, directional: true) { r in list(r ? 1 : -1)[i] }) }
+        func addSide(_ g: String, _ m: @escaping (Int) -> Mood, _ list: @escaping (Int) -> [Clip], count: Int) {
+            for i in 0..<count { a.append(FacePreviewItem(group: g, mood: { r in m(r ? 1 : -1) }, directional: true) { r in list(r ? 1 : -1)[i] }) }
         }
         add("FSD 주행", .fsd, FaceLibrary.fsd)
         add("직접 운전", .drive, FaceLibrary.drive)
         add("신호 대기", .waiting, FaceLibrary.waiting)
-        addSide("깜빡이", .turn(-1), FaceLibrary.turn, count: 3)
-        addSide("사각지대 한쪽", .blind(-1), FaceLibrary.blind, count: 3)
+        addSide("깜빡이", { .turn($0) }, FaceLibrary.turn, count: 3)
+        addSide("사각지대 한쪽", { .blind($0) }, FaceLibrary.blind, count: 3)
         add("사각지대 양쪽", .blind(0), FaceLibrary.blind(0))
-        addSide("사각지대 쪽 깜빡이", .blindTurn(-1), FaceLibrary.blindTurn, count: 2)
+        addSide("사각지대 쪽 깜빡이", { .blindTurn($0) }, FaceLibrary.blindTurn, count: 2)
         add("비상등", .hazard, FaceLibrary.hazard)
         add("후진", .reverse, FaceLibrary.reverse)
         add("중립", .neutral, FaceLibrary.neutral)
         add("주차", .parked, FaceLibrary.parked)
-        // 문은 왼쪽 = 앞왼 문, 오른쪽 = 앞오 문으로 봄
-        addSide("문 열림", .door(0), { FaceLibrary.door($0 < 0 ? 0 : 1) }, count: 3)
+        // 문은 왼쪽 = 운전석 문, 오른쪽 = 조수석 문으로 봄 (mask 1, 2)
+        addSide("문 열림", { .door($0 < 0 ? 1 : 2) }, { FaceLibrary.door($0 < 0 ? 1 : 2) }, count: 3)
         add("잠듦", .asleep, FaceLibrary.asleep)
         add("연결 없음", .lost, FaceLibrary.lost)
         add("과속 카메라 앞", .camera, FaceLibrary.camera)
@@ -52,6 +52,8 @@ enum FaceCatalog {
         add("반응: 충전 끝", .parked, FaceLibrary.chargeOff)
         add("과속 카메라 앞 (카드 안 봄)", .camera, FaceLibrary.cameraMore)
         add("과속 조금 (카드 안 봄)", .speeding(false), FaceLibrary.speedingMildMore)
+        // v1.0.14에 더함 (93번부터): 문이 양쪽 다 열림 — 왼쪽 버튼 = 앞문 둘, 오른쪽 버튼 = 네 문 + 트렁크
+        addSide("문 양쪽 열림", { .door($0 < 0 ? 3 : 47) }, { FaceLibrary.door($0 < 0 ? 3 : 47) }, count: 3)
         return a
     }()
 }
@@ -78,7 +80,7 @@ struct FacePreview: View {
                         // 한 번만 하는 반응은 끝나고 1.2초 쉬었다 다시
                         let ct = clip.loop ? t : t.truncatingRemainder(dividingBy: clip.length + 1.2)
                         let f = FaceDirector.Frame(pose: clip.pose(ct), clip: clip, t: ct,
-                                                   blink: blink(t, clip.blink), mood: item.mood, inset: 0)
+                                                   blink: blink(t, clip.blink), mood: item.mood(right), inset: 0)
                         FaceDraw.draw(ctx, size: size, f: f, kmh: lines ? 60 : 0, now: tl.date.timeIntervalSinceReferenceDate)
                     }
                 }

@@ -509,6 +509,15 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func toggleMedia(done: ((Bool) -> Void)? = nil) { command("음악", done: done) { try $0.toggleMedia() } }
     func ventWindows(done: ((Bool) -> Void)? = nil) { command("창문 환기", done: done) { try $0.ventWindows() } }
     func closeWindows(done: ((Bool) -> Void)? = nil) { command("창문 닫기", done: done) { try $0.closeWindows() } }
+    /// 창문 버튼 (v1.0.14): 누른 순간 차에 창문 상태를 다시 물어 하나라도 열려 있으면 모두 닫고, 모두 닫혀 있으면 환기.
+    /// done(nil) = 실패, 아니면 "close …" / "vent …" (고른 동작과 그때 창문 4장)
+    func toggleWindows(hint: Bool?, done: @escaping (String?) -> Void) {
+        final class Box { var r = "" }
+        let b = Box()
+        command("창문", done: { ok in done(ok ? b.r : nil) }) { c in
+            b.r = try c.toggleWindows(hint.map { $0 ? 1 : 0 } ?? -1)
+        }
+    }
     func setKeeper(_ m: Int, done: ((Bool) -> Void)? = nil) { command("공조 유지 모드", done: done) { try $0.setKeeper(m) } }
     func setLocked(_ l: Bool, done: ((Bool) -> Void)? = nil) { command(l ? "잠금" : "잠금 해제", done: done) { try $0.setLocked(l) } }
     func setChargePort(_ o: Bool, done: ((Bool) -> Void)? = nil) { command("충전 포트", done: done) { try $0.setChargePort(o) } }

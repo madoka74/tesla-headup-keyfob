@@ -491,6 +491,7 @@ type cabinJSON struct {
 	Climate *bool    `json:"climate"` // 공조 켜짐
 	Bio     *bool    `json:"bio"`     // 생화학 방어 모드
 	Windows *bool    `json:"windows"` // 창문 하나라도 열림
+	Win     []bool   `json:"win"`     // 창문 4장 [운전석, 조수석, 운전석 뒤, 조수석 뒤] (v1.0.14, 기록용)
 	Sentry  *bool    `json:"sentry"`  // 센트리 모드
 }
 
@@ -560,9 +561,10 @@ func closuresInto(d *carserver.VehicleData, j *cabinJSON) bool {
 	if c == nil {
 		return false
 	}
-	open := c.GetWindowOpenDriverFront() || c.GetWindowOpenPassengerFront() ||
-		c.GetWindowOpenDriverRear() || c.GetWindowOpenPassengerRear()
+	w := windowsOf(c)
+	open := w[0] || w[1] || w[2] || w[3]
 	j.Windows = &open
+	j.Win = w
 	if sm := c.GetSentryModeState(); sm != nil && sm.GetType() != nil {
 		on := sm.GetOff() == nil
 		j.Sentry = &on
@@ -636,6 +638,46 @@ func (cl *Client) VentWindows() error {
 	ctx, cancel := ctxSec(6)
 	defer cancel()
 	return cl.v.VentWindows(ctx)
+}
+
+func windowsOf(c *carserver.ClosuresState) []bool {
+	return []bool{c.GetWindowOpenDriverFront(), c.GetWindowOpenPassengerFront(),
+		c.GetWindowOpenDriverRear(), c.GetWindowOpenPassengerRear()}
+}
+
+// ToggleWindows는 누른 순간의 창문 상태를 차에 다시 물어서, 하나라도 열려 있으면 모두 닫고
+// 모두 닫혀 있으면 모두 환기 위치로 엽니다 (v1.0.14). 앱에 남은 예전 값으로 고르지 않음.
+// 차에 못 물으면 hint(앱이 아는 값: 1 열림, 0 닫힘, -1 모름)로 고르고, 그것도 모르면 오류.
+// 돌려주는 값: "close 1,0,0,0" 또는 "vent 0,0,0,0" (고른 동작 + 그때 창문 4장, 1 = 열림, ? = 못 읽음)
+func (cl *Client) ToggleWindows(hint int) (string, error) {
+	ctx, cancel := ctxSec(4)
+	defer cancel()
+	state := "?,?,?,?"
+	open := hint == 1
+	known := hint == 0 || hint == 1
+	if d, err := cl.v.GetState(ctx, vehicle.StateCategoryClosures); err == nil {
+		if c := d.GetClosuresState(); c != nil {
+			w := windowsOf(c)
+			b := func(x bool) string {
+				if x {
+					return "1"
+				}
+				return "0"
+			}
+			state = b(w[0]) + "," + b(w[1]) + "," + b(w[2]) + "," + b(w[3])
+			open = w[0] || w[1] || w[2] || w[3]
+			known = true
+		}
+	}
+	if !known {
+		return "", errors.New("창문 상태를 못 읽음")
+	}
+	ctx2, cancel2 := ctxSec(6)
+	defer cancel2()
+	if open {
+		return "close " + state, cl.v.CloseWindows(ctx2)
+	}
+	return "vent " + state, cl.v.VentWindows(ctx2)
 }
 
 // CloseWindows는 창문을 모두 닫습니다.
