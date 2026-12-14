@@ -5,6 +5,7 @@ struct SettingsCard: View {
     @EnvironmentObject var store: CarStore
     @State private var vinInput = ""
     @State private var keyMsg = ""
+    @State private var showFacePreview = false
     @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
     @FocusState private var vinFocus: Bool
 
@@ -90,6 +91,15 @@ struct SettingsCard: View {
             }
             .tint(Palette.blue)
 
+            // 왕눈이 동작 80개를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
+            Button { showFacePreview = true } label: {
+                Text("왕눈이 동작 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
+                    .foregroundStyle(Color.white)
+            }
+            .buttonStyle(.plain)
+
             // 차 안 버튼 1~3: 누르면 기능 목록, 다른 버튼에 이미 할당된 기능은 고를 수 없음
             VStack(alignment: .leading, spacing: 6) {
                 Text("버튼 설정").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -172,6 +182,7 @@ struct SettingsCard: View {
         .padding(16)
         }
         .onAppear { vinInput = store.vin }
+        .fullScreenCover(isPresented: $showFacePreview) { FacePreview() }
     }
 
     private func row<V: View>(_ title: String, @ViewBuilder _ value: () -> V) -> some View {
