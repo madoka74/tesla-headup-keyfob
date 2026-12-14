@@ -91,7 +91,7 @@ struct SettingsCard: View {
             }
             .tint(Palette.blue)
 
-            // 왕눈이 동작 80개를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
+            // 왕눈이 동작 전부(v1.0.11 92개)를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
             Button { showFacePreview = true } label: {
                 Text("왕눈이 동작 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)

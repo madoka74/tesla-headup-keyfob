@@ -1,7 +1,7 @@
 import SwiftUI
 
 // 왕눈이 동작 미리보기 (v1.0.10) — 설정 → '왕눈이 동작 미리보기'
-// 차 연결 없이 80개 동작을 실제 왕눈이 화면 크기 그대로 하나씩 틀어 봄. 번호·이름은 docs/face.md 3장과 같음
+// 차 연결 없이 모든 동작(v1.0.11 92개)을 실제 왕눈이 화면 크기 그대로 하나씩 틀어 봄. 번호·이름은 docs/face.md 3장과 같음
 
 /// 미리보기 목록 한 칸
 struct FacePreviewItem {
@@ -45,6 +45,13 @@ enum FaceCatalog {
         add("반응: FSD 끔", .drive, FaceLibrary.fsdOff)
         add("반응: 안도", .drive, FaceLibrary.relief)
         add("반응: 눈부심", .drive, FaceLibrary.dazzle)
+        // v1.0.11에 더함 (81번부터)
+        add("전방 주시 경고", .attention, FaceLibrary.attention)
+        add("충전 중", .charging, FaceLibrary.charging)
+        add("반응: 충전 시작", .charging, FaceLibrary.chargeOn)
+        add("반응: 충전 끝", .parked, FaceLibrary.chargeOff)
+        add("과속 카메라 앞 (카드 안 봄)", .camera, FaceLibrary.cameraMore)
+        add("과속 조금 (카드 안 봄)", .speeding(false), FaceLibrary.speedingMildMore)
         return a
     }()
 }
