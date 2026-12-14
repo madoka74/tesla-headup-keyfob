@@ -515,7 +515,9 @@ final class TeslaLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         final class Box { var r = "" }
         let b = Box()
         command("창문", done: { ok in done(ok ? b.r : nil) }) { c in
-            b.r = try c.toggleWindows(hint.map { $0 ? 1 : 0 } ?? -1)
+            var err: NSError?
+            b.r = c.toggleWindows(hint.map { $0 ? 1 : 0 } ?? -1, error: &err)   // gomobile: 문자열+오류는 NSErrorPointer로 옴
+            if let err { throw err }
         }
     }
     func setKeeper(_ m: Int, done: ((Bool) -> Void)? = nil) { command("공조 유지 모드", done: done) { try $0.setKeeper(m) } }
