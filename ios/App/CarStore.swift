@@ -96,7 +96,9 @@ final class CarStore: ObservableObject {
     @Published var highBeam = false
     @Published var brake = false
     var steerDeg = 0.0                        // 핸들 각도(도, 음수 = 오른쪽). 자주 바뀌어 화면 갱신은 안 부르고 왕눈이가 매 장면 읽음
-    @Published var titaLink: TitaLink = .off   // 화면 TITA 아이콘 (블루투스 아이콘과 따로)
+    @Published var titaLink: TitaLink = .searching   // 화면 TITA 아이콘 (블루투스 아이콘과 따로)
+    /// 설정 'TITA 신호 기록' — 해석용 기록 줄과 왕눈이 화면 표시 버튼만 켜고 끔 (TITA 값은 늘 씀)
+    @Published var titaLogOn = TitaSniffer.shared.logOn { didSet { TitaSniffer.shared.setLog(titaLogOn) } }
     private var titaKmh: Double?, titaAt = Date.distantPast
     private var titaGearAt = Date.distantPast, titaDoorsAt = Date.distantPast
     private var titaWasLive = false
@@ -221,7 +223,7 @@ final class CarStore: ObservableObject {
     /// 차 값이 오래되면(차가 잠듦·연결 끊김) 모름으로 — 틀린 상태를 보여 주지 않게
     private func expireStale() {
         let now = Date()
-        let tl: TitaLink = !TitaSniffer.shared.enabled ? .off : (now.timeIntervalSince(titaAt) < 2 ? .live : .searching)
+        let tl: TitaLink = now.timeIntervalSince(titaAt) < 2 ? .live : .searching   // v1.0.12: 기록 설정과 상관없이 받으면 켜짐
         if tl != titaLink { titaLink = tl }
         if titaWasLive && !titaGear {
             titaWasLive = false
@@ -363,7 +365,7 @@ final class CarStore: ObservableObject {
     func applyTita(_ f: TitaFrame) {
         let now = Date()
         titaKmh = f.kmh; titaAt = now
-        if titaLink != .live && TitaSniffer.shared.enabled { titaLink = .live }
+        if titaLink != .live { titaLink = .live }
         if let g = f.gear {
             if !titaWasLive { titaWasLive = true; DriveLog.shared.log("TITA 받음 → 기어·속도·문·잠금을 TITA 값으로") }
             titaGearAt = now

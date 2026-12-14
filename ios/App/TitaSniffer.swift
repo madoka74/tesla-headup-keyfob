@@ -86,32 +86,30 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
     /// 최근 2초 안에 TITA에서 확정 기어를 받았는지 — 받는 동안은 차에 기어를 덜 물음
     var isLive: Bool { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(_gearAt) < 2 }
 
-    var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
-
-    func setEnabled(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: Self.key)
-        DriveLog.shared.log("TITA 신호 " + (on ? "켬" : "끔"))
-        q.async { on ? self.start() : self.stop() }
+    /// v1.0.12: 설정과 상관없이 늘 들음 (값은 늘 씀). 설정은 해석용 'TITA ..' 기록 줄만 켜고 끔
+    var enabled: Bool { true }
+    private static let logKey = "titaLog"
+    /// 예전 설정 'TITA 신호'를 켜 두었으면 기록도 켠 채로 시작
+    var logOn: Bool {
+        let d = UserDefaults.standard
+        return d.object(forKey: Self.logKey) as? Bool ?? (d.object(forKey: Self.key) as? Bool ?? true)
     }
 
-    /// 앱이 켜질 때 부름 (설정이 켜져 있으면 시작)
-    func resume() { q.async { if self.enabled { self.start() } } }
+    func setLog(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Self.logKey)
+        DriveLog.shared.log("TITA 기록 " + (on ? "켬" : "끔"))
+    }
+
+    /// 앱이 켜질 때 부름
+    func resume() { q.async { self.start() } }
 
     private func start() {
         if cm == nil { cm = CBCentralManager(delegate: self, queue: q); return }
         if cm?.state == .poweredOn { scan() }
     }
 
-    private func stop() {
-        if cm?.isScanning == true { cm?.stopScan() }
-        last = [:]
-        sent = nil
-        idLogged = false
-        lock.lock(); _gearAt = .distantPast; lock.unlock()
-    }
-
     private func scan() {
-        guard enabled, let cm, !cm.isScanning else { return }
+        guard let cm, !cm.isScanning else { return }
         cm.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
 
@@ -125,7 +123,6 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
         let name = (ad[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
         // 회사 번호 54 E7 (캡처에서 본 값) 또는 이름 TITA
         guard (b[0] == 0x54 && b[1] == 0xE7) || name.uppercased().hasPrefix("TITA") else { return }
-        guard enabled else { return }   // 끈 직후 남은 알림은 쓰지 않음
         let now = Date()
 
         // 받은 묶음의 앞 2바이트(회사 번호)를 켤 때마다 한 번 남김 — v1.0.7은 54 E7만 풀어서 실제 차에서 한 번도 안 풀렸음
@@ -144,7 +141,8 @@ final class TitaSniffer: NSObject, CBCentralManagerDelegate {
             }
         }
 
-        // 2) 해석용 기록 (예전과 같음)
+        // 2) 해석용 기록 (설정 'TITA 신호 기록'이 켜져 있을 때만)
+        guard logOn else { return }
         let kind = b[2]
         if let (d, t) = last[kind], d == m || now.timeIntervalSince(t) < 0.3 { return }
         last[kind] = (m, now)

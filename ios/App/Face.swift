@@ -80,6 +80,7 @@ struct FX: OptionSet {
     static let hazardRings = FX(rawValue: 1024) // 티타 비상등처럼 가는 붉은 원이 눈 둘레 ↔ 화면 가장자리로 번갈아
     static let roll = FX(rawValue: 2048)      // 두 눈동자가 서로 다른 방향으로 빙글빙글
     static let bolt = FX(rawValue: 4096)      // 번개(충전)
+    static let dozeZ = FX(rawValue: 8192)     // 눈이 거의 감겼을 때만 z가 떠오름 (하품)
 }
 
 // MARK: 동작
@@ -479,21 +480,14 @@ enum FaceDraw {
 
         // 티타 비상등: 가는 붉은 원이 눈 둘레 하나 ↔ 화면 가장자리 여러 겹으로 번갈아 나옴
         if c.fx.contains(.hazardRings) {
+            // v1.0.12: 다른 비상등(35·37)과 같은 빨간 동그란 원. 눈 둘레 한 겹 ↔ 바깥 세 겹이 1.6초마다 번갈아
             let ph = (now / 1.6).truncatingRemainder(dividingBy: 1)
-            let col = Color(red: 0.62, green: 0.12, blue: 0.12)
             let inner = ph < 0.5
             let a = sin(.pi * (inner ? ph : ph - 0.5) * 2)
-            if inner {
-                let rx = sep + D * 0.72, ry = D * 0.8
-                g.stroke(Path(ellipseIn: CGRect(x: -rx, y: -ry + D * 0.1, width: rx * 2, height: ry * 2)),
-                         with: .color(col.opacity(0.95 * a)), lineWidth: 3)
-            } else {
-                // 화면 가장자리를 따라 여러 겹 (얼굴 좌표에서 화면 좌표로 되돌림)
-                for k in 0..<3 {
-                    let ix = W * (0.02 + 0.018 * CGFloat(k)), iy = H * (0.03 + 0.035 * CGFloat(k))
-                    g.stroke(Path(ellipseIn: CGRect(x: ix - cx, y: iy - cy, width: W - ix * 2, height: H - iy * 2)),
-                             with: .color(col.opacity(0.95 * a)), lineWidth: 2.5)
-                }
+            let radii: [CGFloat] = inner ? [sep + D * 0.62] : [D * 1.75, D * 1.98, D * 2.21]
+            for r in radii {
+                g.stroke(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)),
+                         with: .color(Palette.red.opacity(0.8 * a)), lineWidth: 3)
             }
         }
         // 퍼지는 동심원 (경고)
@@ -518,7 +512,8 @@ enum FaceDraw {
             drawEye(g, center: center, e: e, D: D, left: left, clip: c)
         }
 
-        drawFX(g, c: c, t: f.t, D: D, sep: sep, now: now, W: W, H: H, cx: cx, cy: cy)
+        let shut = Double(max(0, min(1, (min(p.l.top, p.r.top) - 0.55) / 0.3)))   // 동작에서 두 눈이 감긴 정도
+        drawFX(g, c: c, t: f.t, D: D, sep: sep, now: now, W: W, H: H, cx: cx, cy: cy, shut: shut)
     }
 
     /// 크기 배율을 실제보다 크게: 1에서 벗어난 만큼 2.2배 (0.6~1.6)
@@ -589,7 +584,7 @@ enum FaceDraw {
     }
 
     private static func drawFX(_ g: GraphicsContext, c: Clip, t: Double, D: CGFloat, sep: CGFloat, now: Double,
-                               W: CGFloat, H: CGFloat, cx: CGFloat, cy: CGFloat) {
+                               W: CGFloat, H: CGFloat, cx: CGFloat, cy: CGFloat, shut: Double) {
         let fx = c.fx
         if fx.contains(.question) {
             let bob = CGFloat(sin(now * 2.4)) * D * 0.04
@@ -599,11 +594,12 @@ enum FaceDraw {
             let pop = 1 + 0.12 * CGFloat(abs(sin(now * 5)))
             text(g, "!", D * 0.55 * pop, Palette.amber, at: CGPoint(x: sep + D * 0.68, y: -D * 0.6))
         }
-        if fx.contains(.zzz) {
+        if fx.contains(.zzz) || (fx.contains(.dozeZ) && shut > 0) {
+            let zk = fx.contains(.zzz) ? 1 : shut
             for k in 0..<3 {
                 let ph = (now * 0.35 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
                 text(g, "z", D * CGFloat(0.16 + 0.14 * ph), .white,
-                     at: CGPoint(x: sep + D * (0.5 + 0.5 * CGFloat(ph)), y: -D * (0.35 + 0.8 * CGFloat(ph))), alpha: sin(.pi * ph))
+                     at: CGPoint(x: sep + D * (0.5 + 0.5 * CGFloat(ph)), y: -D * (0.35 + 0.8 * CGFloat(ph))), alpha: sin(.pi * ph) * zk)
             }
         }
         if fx.contains(.notes) {

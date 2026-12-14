@@ -58,8 +58,8 @@ enum FaceLibrary {
 
     static let fsd: [Clip] = [
         Clip("편안히 앞", [(0, o.lids(0.3)), (2.5, o.lids(0.3).eyes(0.15)), (5, o.lids(0.3).eyes(-0.12, 0.05))]),
-        Clip("콧노래", [(0, o.lids(0.3).smile(0.8).tilt(-6).at(0, -0.04)), (0.6, o.lids(0.3).smile(0.8).tilt(6).at(0, 0.03)),
-                       (1.2, o.lids(0.3).smile(0.8).tilt(-6).at(0, -0.04)), (1.8, o.lids(0.3).smile(0.8).tilt(6).at(0, 0.03))])
+        Clip("콧노래", [(0, o.smile(0.8).tilt(-6).at(0, -0.04)), (0.6, o.smile(0.8).tilt(6).at(0, 0.03)),
+                       (1.2, o.smile(0.8).tilt(-6).at(0, -0.04)), (1.8, o.smile(0.8).tilt(6).at(0, 0.03))])
             .fx(.notes).needsMusic(),
         Clip("창밖 구경", [(0, o), (1, o.look(-0.8)), (3.5, o.look(-0.8, -0.1)), (4.5, o), (6, o.look(0.8)), (8.5, o.look(0.8, 0.1)), (9.5, o)]),
         Clip("여유 반쯤", [(0, o.lids(0.45)), (3, o.lids(0.45).eyes(0.3)), (6, o.lids(0.5).eyes(-0.2, 0.1))]),
@@ -77,7 +77,7 @@ enum FaceLibrary {
                          (1.2, o.smile(1)), (3, o.smile(0.85))]).fx(.sparkle),
         Clip("하늘 보기", [(0, o), (1, o.look(0.1, -0.85)), (4, o.look(-0.2, -0.8)), (5, o)]),
         Clip("멍", [(0, o.pupil(0.75).gap(1.05)), (4, o.pupil(0.75).gap(1.05).eyes(0.05, 0.1))]).noBlink(),
-        Clip("윙크", [(0, o), (1.5, o), (1.7, o.smile(0.9).L { $0.top = 1 }), (2.4, o.smile(0.9).L { $0.top = 1 }), (2.6, o), (4, o)])
+        Clip("윙크", [(0, o), (1.5, o), (1.7, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (2.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (2.6, o), (4, o)])
             .fx(.sparkle),
     ].map { $0.halo(blue) }
 
@@ -87,7 +87,7 @@ enum FaceLibrary {
         Clip("집중", [(0, o.lids(0.3).angry(0.15)), (3, o.lids(0.3).angry(0.15).eyes(0.1)), (6, o.lids(0.3).angry(0.15).eyes(-0.1))]),
         Clip("좌우 살피기", [(0, o), (1.5, o.look(-0.5)), (3, o), (4.5, o.look(0.5)), (6, o)]),
         Clip("거울 확인", [(0, o), (2.5, o), (2.8, o.eyes(0, -0.85)), (3.6, o.eyes(0, -0.85)), (3.9, o), (6, o)]),
-        Clip("즐거운 드라이브", [(0, o.lids(0.3).smile(0.8).tilt(-3)), (2, o.lids(0.3).smile(0.8).tilt(3)), (4, o.lids(0.3).smile(0.8).tilt(-3))]),
+        Clip("즐거운 드라이브", [(0, o.smile(0.8).tilt(-3)), (2, o.smile(0.8).tilt(3)), (4, o.smile(0.8).tilt(-3))]),
     ]
 
     // MARK: 신호 대기 (D에서 3초 넘게 멈춤)
@@ -96,7 +96,7 @@ enum FaceLibrary {
         Clip("두리번", [(0, o), (1.2, o.look(-0.7)), (2.6, o.look(-0.7)), (3.2, o.look(0.7)), (4.6, o.look(0.7)), (5.4, o)]),
         Clip("심심 톡톡", [(0, o.lids(0.4).eyes(0.6, 0.3)), (0.5, o.lids(0.4).eyes(0.6, 0.3).at(0, 0.03)),
                         (1, o.lids(0.4).eyes(0.6, 0.3)), (1.5, o.lids(0.4).eyes(0.6, 0.3).at(0, 0.03))]),
-        Clip("기다리며 하품", [(0, o), (1.5, o.lids(0.6, 0.3)), (2.8, o.lids(0.9, 0.4).tilt(5)), (3.6, o), (6, o.lids(0.3))]),
+        Clip("기다리며 하품", [(0, o), (1.5, o.lids(0.6, 0.3)), (2.8, o.lids(0.9, 0.4).tilt(5)), (3.6, o), (6, o.lids(0.3))]).fx(.dozeZ),
         Clip("신호 보기", [(0, o.eyes(0, -0.6)), (2, o.eyes(0.1, -0.7).big(1.04)), (4, o.eyes(-0.1, -0.6))]),
     ]
 
@@ -145,8 +145,8 @@ enum FaceLibrary {
 
     static let hazard: [Clip] = [
         Clip("놀람 동심원", [(0, o.big(1.1)), (1.5, o.big(1.12).eyes(0, -0.1))]).fx(.rings).glow(red, pulse: true),
-        // 36번: 티타 비상등 화면처럼 — 동그란 눈, 눈동자가 따로 빙글, 가는 붉은 원이 눈 둘레 ↔ 가장자리로 번갈아
-        Clip("티타 비상등", [(0, o)]).fx([.roll, .hazardRings]).noBlink(),
+        // 36번: 티타 비상등 화면처럼 — 동그란 눈, 눈동자가 따로 빙글, 빨간 동그란 원이 눈 둘레 ↔ 바깥 세 겹으로 번갈아 (테두리 빛은 35·37과 같음)
+        Clip("티타 비상등", [(0, o)]).fx([.roll, .hazardRings]).glow(red, pulse: true).noBlink(),
         Clip("주변 경계", [(0, o.look(-0.7)), (1, o.look(0.7)), (2, o.look(0, 0.5)), (3, o)]).fx(.rings).glow(red, pulse: true),
     ].map { $0.fixed() }
 
@@ -169,11 +169,11 @@ enum FaceLibrary {
     // MARK: 주차 P (문 닫힘, 잠기지 않음)
 
     static let parked: [Clip] = [
-        Clip("편안", [(0, o.lids(0.3).smile(0.8)), (3, o.lids(0.3).smile(0.8).eyes(0.4)), (6, o.lids(0.3).smile(0.8).eyes(-0.4))]),
+        Clip("편안", [(0, o.smile(0.8)), (3, o.smile(0.8).eyes(0.4)), (6, o.smile(0.8).eyes(-0.4))]),
         Clip("꾸벅꾸벅", [(0, o.lids(0.5)), (2, o.lids(0.75).at(0, 0.06)), (2.3, o.lids(0.3)), (4.5, o.lids(0.65).at(0, 0.05))]).noBlink(),
         Clip("두리번", [(0, o), (1.5, o.look(-0.6, -0.2)), (3, o.look(0.6, 0.1)), (4.5, o)]),
         Clip("반가워", [(0, o.smile(1).big(1.06)), (1.5, o.smile(1).big(1.06).tilt(6)), (3, o.smile(1).big(1.06).tilt(-6))]).fx(.hearts),
-        Clip("음악 감상", [(0, o.lids(0.5).smile(0.85).tilt(-5)), (0.8, o.lids(0.5).smile(0.85).tilt(5))]).fx(.notes).needsMusic().noBlink(),
+        Clip("음악 감상", [(0, o.smile(0.9).eyes(-0.2, -0.25).tilt(-8)), (0.8, o.smile(0.9).eyes(0.2, -0.25).tilt(8))]).fx(.notes).needsMusic(),
     ]
 
     // MARK: 주차 중 문 열림 — 열린 쪽을 봄 (0 앞왼 1 앞오 2 뒤왼 3 뒤오 4 프렁크 5 트렁크)
@@ -199,10 +199,11 @@ enum FaceLibrary {
     // MARK: 잠김·차 잠듦
 
     static let asleep: [Clip] = [
-        Clip("새근새근", [(0, o.lids(1).at(0, 0.02)), (1.8, o.lids(1).at(0, -0.02))]).fx(.zzz),
-        Clip("웃으며 잠", [(0, o.lids(1).at(0, 0.02)), (2.5, o.lids(1).at(0, -0.02).tilt(4)), (3, o.lids(0.62).smile(1).tilt(4)),
-                        (4.2, o.lids(0.62).smile(1).tilt(-4)), (4.7, o.lids(1).at(0, 0.02))]).fx(.zzz),
-        Clip("살짝 실눈", [(0, o.lids(1)), (3, o.lids(1)), (3.4, o.lids(0.75).eyes(0.4)), (4.6, o.lids(0.75).eyes(0.4)), (5, o.lids(1))]).fx(.zzz),
+        // v1.0.12: 셋이 확실히 다르게 — 52 아래로 늘어져 숨쉬며 z / 53 고개 기울여 꿈(하트) / 54 한쪽 눈만 번쩍 떠서 둘러봄
+        Clip("새근새근", [(0, o.lids(1).at(0, 0.18)), (1.8, o.lids(1).at(0, 0.1).big(1.06))]).fx(.zzz),
+        Clip("행복한 꿈", [(0, o.lids(1).tilt(-14).at(-0.05, -0.05)), (2.4, o.lids(1).tilt(14).at(0.05, -0.05))]).fx(.hearts),
+        Clip("한쪽 실눈", [(0, o.lids(1)), (2.5, o.lids(1)), (2.9, o.lids(1).R { $0.top = 0; $0.w = 1.12; $0.h = 1.12; $0.px = -0.6 }),
+                        (3.9, o.lids(1).R { $0.top = 0; $0.w = 1.12; $0.h = 1.12; $0.px = 0.6 }), (4.4, o.lids(1))]).fx(.dozeZ),
     ].map { $0.noBlink() }
 
     // MARK: 연결 없음 (블루투스도 TITA도 안 됨)
@@ -252,7 +253,7 @@ enum FaceLibrary {
 
     static let fsdOn: [Clip] = [
         Clip("맡겨줘", [(0, o), (0.4, o.big(1.1).pupil(1.3)), (1.6, o.smile(0.9)), (2.4, o.smile(0.9))]).fx([.sparkle, .shine]),
-        Clip("윙크 맡김", [(0, o), (0.4, o.smile(0.9).L { $0.top = 1 }), (1.4, o.smile(0.9).L { $0.top = 1 }), (1.8, o.smile(0.85))]),
+        Clip("윙크 맡김", [(0, o), (0.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (1.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (1.8, o.smile(0.85))]),
         Clip("파란 빛 한 바퀴", [(0, o.eyes(0, -0.9)), (1.5, o.eyes(0.9, 0)), (3, o.eyes(0, 0.9)), (4.5, o.eyes(-0.9, 0)), (5.4, o)]).fx(.orbit),
     ].map { $0.halo(blue).once().fixed() }
 
@@ -272,7 +273,7 @@ enum FaceLibrary {
     /// 상향등 켬
     static let dazzle: [Clip] = [
         Clip("눈부셔", [(0, o.lids(0.72, 0.28).angry(-0.2).pupil(0.6)), (1.5, o.lids(0.68, 0.28).angry(-0.2).pupil(0.6))]).fx(.sparkle),
-        Clip("찡긋", [(0, o.lids(0.55).smile(0.9)), (0.4, o.lids(0.85)), (1.4, o.lids(0.55).smile(0.9)), (2, o)]),
+        Clip("찡긋", [(0, o.smile(0.9)), (0.4, o.lids(0.85)), (1.4, o.smile(0.9)), (2, o)]),
     ].map { $0.once().noBlink() }
 
     // MARK: v1.0.11에 더한 것 (81번부터) — 전방 주시 경고·충전은 신호를 찾기 전이라 지금은 미리보기에서만
@@ -289,7 +290,7 @@ enum FaceLibrary {
 
     /// 충전 중 (P) — 초록, 번개
     static let charging: [Clip] = [
-        Clip("냠냠 충전", [(0, o.lids(0.3).smile(0.85).at(0, -0.03)), (0.7, o.lids(0.3).smile(0.85).at(0, 0.03))]),
+        Clip("냠냠 충전", [(0, o.smile(0.85).at(0, -0.03)), (0.7, o.smile(0.85).at(0, 0.03))]),
         Clip("꽉 차는 중", [(0, o.pupil(0.85).eyes(0, 0.2)), (3, o.pupil(1.35).big(1.08).eyes(0, -0.3)), (4, o.pupil(1.35).big(1.08).eyes(0, -0.3))])
             .fx(.shine),
         Clip("충전하며 꾸벅", [(0, o.lids(0.55)), (2, o.lids(0.8).at(0, 0.05)), (2.4, o.lids(0.45)), (4, o.lids(0.6))]).noBlink(),
@@ -298,7 +299,7 @@ enum FaceLibrary {
     /// 충전 시작
     static let chargeOn: [Clip] = [
         Clip("찌릿!", [(0, o), (0.2, o.big(1.25).pupil(0.7)), (1.2, o.big(1.2)), (2, o.smile(0.9))]).fx(.sparkle),
-        Clip("맛있다", [(0, o), (0.5, o.lids(0.3).smile(0.9)), (1.2, o.lids(0.3).smile(0.9).tilt(6)), (2, o.lids(0.3).smile(0.9).tilt(-6))]),
+        Clip("맛있다", [(0, o), (0.5, o.smile(0.9)), (1.2, o.smile(0.9).tilt(6)), (2, o.smile(0.9).tilt(-6))]),
     ].map { $0.halo(green).fx(.bolt).once() }
 
     /// 충전 끝 (케이블 뺌)
@@ -309,7 +310,7 @@ enum FaceLibrary {
 
     /// 과속 카메라 앞 — 카드를 안 보는 동작 하나 더 (91번)
     static let cameraMore: [Clip] = [
-        Clip("숨 죽이기", [(0, o.lids(0.3).pupil(0.8).size(0.95, 0.92)), (2, o.lids(0.3).pupil(0.8).size(0.95, 0.92).eyes(0, 0.3))]),
+        Clip("숨 죽이기", [(0, o.lids(0.3).pupil(0.8)), (2, o.lids(0.3).pupil(0.8).eyes(0, 0.3))]),
     ].map { $0.halo(amber).glow(amber, side: -1).fixed() }
 
     /// 과속 조금 — 카드를 안 보는 동작 하나 더 (92번)
