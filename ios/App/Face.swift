@@ -77,7 +77,6 @@ struct FX: OptionSet {
     static let rings = FX(rawValue: 128)      // 퍼지는 동심원
     static let shine = FX(rawValue: 256)      // 눈동자 안 반짝임
     static let orbit = FX(rawValue: 512)      // 화면 가장자리를 도는 빛
-    static let hazardRings = FX(rawValue: 1024) // 티타 비상등처럼 가는 붉은 원이 눈 둘레 ↔ 화면 가장자리로 번갈아
     static let roll = FX(rawValue: 2048)      // 두 눈동자가 서로 다른 방향으로 빙글빙글
     static let bolt = FX(rawValue: 4096)      // 번개(충전)
     static let dozeZ = FX(rawValue: 8192)     // 눈이 거의 감겼을 때만 z가 떠오름 (하품)
@@ -478,18 +477,6 @@ enum FaceDraw {
         let wmax = max(amp(p.l.w), amp(p.r.w))
         let sep = D * max(0.56 * p.gap, 0.5 * wmax + 0.07)
 
-        // 티타 비상등: 가는 붉은 원이 눈 둘레 하나 ↔ 화면 가장자리 여러 겹으로 번갈아 나옴
-        if c.fx.contains(.hazardRings) {
-            // v1.0.12: 다른 비상등(35·37)과 같은 빨간 동그란 원. 눈 둘레 한 겹 ↔ 바깥 세 겹이 1.6초마다 번갈아
-            let ph = (now / 1.6).truncatingRemainder(dividingBy: 1)
-            let inner = ph < 0.5
-            let a = sin(.pi * (inner ? ph : ph - 0.5) * 2)
-            let radii: [CGFloat] = inner ? [sep + D * 0.62] : [D * 1.75, D * 1.98, D * 2.21]
-            for r in radii {
-                g.stroke(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)),
-                         with: .color(Palette.red.opacity(0.8 * a)), lineWidth: 3)
-            }
-        }
         // 퍼지는 동심원 (경고)
         if c.fx.contains(.rings) {
             for k in 0..<3 {

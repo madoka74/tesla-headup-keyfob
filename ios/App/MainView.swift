@@ -25,6 +25,7 @@ struct ClusterLayout {
     static let edge: CGFloat = 14       // 화면 끝에서 내용까지 최소 여백
     static let pillH: CGFloat = 44      // 프렁크·트렁크 버튼 높이 (차 위·아래 끝에 반쯤 걸침)
     static let iconRow: CGFloat = 44    // 블루투스·설정 아이콘 줄
+    static let iconGap: CGFloat = 40    // 설정·블루투스·TITA·표시 아이콘 가운데끼리 같은 간격 (v1.0.13)
 
     init(W: CGFloat, H: CGFloat, ins: EdgeInsets) {
         self.W = W; self.H = H
@@ -42,9 +43,9 @@ struct ClusterLayout {
             album = CGRect(x: (W - size) / 2, y: body.maxY + Self.pillH / 2 + gap, width: size, height: size)
             let iconY = top + Self.iconRow / 2
             gear = CGPoint(x: W - 34, y: iconY)
-            bt = CGPoint(x: W - 76, y: iconY)
-            tita = CGPoint(x: W - 116, y: iconY)
-            flag = CGPoint(x: W - 152, y: iconY)
+            bt = CGPoint(x: gear.x - Self.iconGap, y: iconY)
+            tita = CGPoint(x: gear.x - Self.iconGap * 2, y: iconY)
+            flag = CGPoint(x: gear.x - Self.iconGap * 3, y: iconY)
             temp = CGRect(x: 12, y: iconY - 22, width: 96, height: 44)
             // 좌우 카드는 가로와 같은 모양·크기, 위쪽에만 배치
             let cardTop = top + 8
@@ -63,9 +64,9 @@ struct ClusterLayout {
             body = CGRect(x: (W - bw) / 2, y: m + Self.pillH / 2, width: bw, height: bh)
             album = CGRect(x: (W - a) / 2, y: body.minY + 30, width: a, height: a)
             gear = CGPoint(x: W - ins.trailing - 22, y: 22)
-            bt = CGPoint(x: W - ins.trailing - 56, y: 22)
-            tita = CGPoint(x: W - ins.trailing - 94, y: 22)
-            flag = CGPoint(x: W - ins.trailing - 124, y: 22)
+            bt = CGPoint(x: gear.x - Self.iconGap, y: 22)
+            tita = CGPoint(x: gear.x - Self.iconGap * 2, y: 22)
+            flag = CGPoint(x: gear.x - Self.iconGap * 3, y: 22)
             temp = CGRect(x: ins.leading + 2, y: 0, width: 96, height: 44)
             let mid = H / 2
             leftClosed = CGRect(x: peek - 112, y: mid - 70, width: 112, height: 140)   // 화면 끝에서 살짝
@@ -247,7 +248,7 @@ struct MainView: View {
             LinkIcon(state: store.link).position(L.bt)
             if store.titaLink != .off { TitaIcon(state: store.titaLink).position(L.tita) }
             Button { store.showSettings.toggle() } label: {
-                Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(Palette.sub)
+                Image(systemName: "gearshape").font(TopIcon.font).foregroundStyle(Palette.sub)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("설정")
@@ -450,18 +451,48 @@ struct PillButton: View {
     }
 }
 
+/// 상단 아이콘 공통: 설정·블루투스·TITA·표시가 같은 크기·같은 굵기의 선 기호로 보이게 (v1.0.13)
+enum TopIcon {
+    static let font = Font.system(size: 19, weight: .medium)
+    static let stroke: CGFloat = 1.8      // SF 기호 19pt medium 선 굵기와 비슷하게
+}
+
+/// 블루투스 기호 (SF Symbols에 없어서 직접 그림). 위아래 끝이 세로선, 오른쪽 두 꼭짓점에서 꺾이는 한 붓 그리기
+struct BluetoothGlyph: Shape {
+    func path(in r: CGRect) -> Path {
+        let h = r.height, cx = r.midX, a = h * 0.25
+        var p = Path()
+        p.move(to: CGPoint(x: cx - a, y: r.minY + h * 0.28))
+        p.addLine(to: CGPoint(x: cx + a, y: r.minY + h * 0.72))
+        p.addLine(to: CGPoint(x: cx, y: r.maxY))
+        p.addLine(to: CGPoint(x: cx, y: r.minY))
+        p.addLine(to: CGPoint(x: cx + a, y: r.minY + h * 0.28))
+        p.addLine(to: CGPoint(x: cx - a, y: r.minY + h * 0.72))
+        return p
+    }
+}
+
+/// 차 블루투스 아이콘: 블루투스 기호. 연결됨 파랑, 찾는 중 회색 깜빡임, 키 미등록 주황 열쇠
 struct LinkIcon: View {
     let state: LinkState
     @State private var pulse = false
     var body: some View {
         let searching = state == .searching || state == .connecting
-        // v1.0.12: 차 블루투스는 자동차 모양(파랑), TITA는 'T' 글자 상자(청록)로 한눈에 구분
-        Image(systemName: state == .unpaired ? "key.slash" : "car.fill")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(state == .connected ? Palette.blue : (state == .unpaired ? Palette.amber : Palette.sub))
-            .opacity(searching ? (pulse ? 0.3 : 1) : 1)
-            .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true } }
-            .accessibilityLabel(LinkIcon.label(state))
+        let col = state == .connected ? Palette.blue : (state == .unpaired ? Palette.amber : Palette.sub)
+        Group {
+            if state == .unpaired {
+                Image(systemName: "key.slash").font(TopIcon.font)
+            } else {
+                BluetoothGlyph()
+                    .stroke(style: StrokeStyle(lineWidth: TopIcon.stroke, lineCap: .round, lineJoin: .round))
+                    .frame(width: 11, height: 19)
+            }
+        }
+        .foregroundStyle(col)
+        .frame(width: 22, height: 22)
+        .opacity(searching ? (pulse ? 0.3 : 1) : 1)
+        .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true } }
+        .accessibilityLabel(LinkIcon.label(state))
     }
 
     static func label(_ s: LinkState) -> String {
@@ -476,19 +507,14 @@ struct LinkIcon: View {
     }
 }
 
-/// TITA 신호 아이콘 — 차 블루투스(자동차 모양·파랑)와 따로. 'T' 글자 상자, 받는 중 청록, 못 받으면 회색 깜빡임
+/// TITA 신호 아이콘: 신호 발신 기호 (•)). 받는 중 파랑(블루투스 연결과 같은 색), 찾는 중 회색 깜빡임 (v1.0.13)
 struct TitaIcon: View {
     let state: TitaLink
     @State private var pulse = false
-    static let teal = Color(red: 0.2, green: 0.85, blue: 0.75)
     var body: some View {
-        let col = state == .live ? TitaIcon.teal : Palette.sub
-        Text("T")
-            .font(.system(size: 13, weight: .heavy, design: .rounded))
-            .foregroundStyle(state == .live ? Color.black : col)
-            .frame(width: 20, height: 20)
-            .background(RoundedRectangle(cornerRadius: 5).fill(state == .live ? col : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(col, lineWidth: 1.5))
+        Image(systemName: "dot.radiowaves.left.and.right")
+            .font(TopIcon.font)
+            .foregroundStyle(state == .live ? Palette.blue : Palette.sub)
             .opacity(state == .searching ? (pulse ? 0.3 : 1) : 1)
             .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true } }
             .accessibilityLabel(state == .live ? "TITA 받는 중" : "TITA 찾는 중")
@@ -502,14 +528,16 @@ struct MissedButton: View {
     @EnvironmentObject var store: CarStore
     var body: some View {
         Button { store.markMissed() } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "flag.fill").font(.system(size: 17, weight: .semibold))
-                if store.missedCount > 0 {
-                    Text("\(store.missedCount)").font(.system(size: 15, weight: .heavy, design: .rounded)).monospacedDigit()
+            // v1.0.13: 다른 상단 아이콘과 같은 크기·선 기호. 누른 횟수는 깃발 오른쪽 위 작은 숫자라 깃발 자리가 안 움직임
+            Image(systemName: "flag").font(TopIcon.font)
+                .overlay(alignment: .topTrailing) {
+                    if store.missedCount > 0 {
+                        Text("\(store.missedCount)").font(.system(size: 11, weight: .heavy, design: .rounded)).monospacedDigit()
+                            .fixedSize().offset(x: 12, y: -7)
+                    }
                 }
-            }
             .foregroundStyle(Palette.amber)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())          // 깃발 그림만이 아니라 44pt 칸 전체가 눌리게 (예전엔 그림만 눌려 대부분 빗나감)
         }
         .buttonStyle(.plain)

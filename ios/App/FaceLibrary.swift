@@ -11,6 +11,8 @@ enum FaceLibrary {
     static let amber = Palette.amber
 
     private static let o = Pose()
+    /// 윙크한 모양: 왼쪽 눈만 위 눈꺼풀이 끝까지 내려와 감김, 얼굴은 그쪽으로 살짝 기울고 살짝 올라감 (뒤집으면 오른쪽 눈)
+    private static let wink = Pose().tilt(-4).at(0, -0.03).L { $0.top = 1 }
 
     // MARK: 고르기
 
@@ -77,8 +79,8 @@ enum FaceLibrary {
                          (1.2, o.smile(1)), (3, o.smile(0.85))]).fx(.sparkle),
         Clip("하늘 보기", [(0, o), (1, o.look(0.1, -0.85)), (4, o.look(-0.2, -0.8)), (5, o)]),
         Clip("멍", [(0, o.pupil(0.75).gap(1.05)), (4, o.pupil(0.75).gap(1.05).eyes(0.05, 0.1))]).noBlink(),
-        Clip("윙크", [(0, o), (1.5, o), (1.7, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (2.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (2.6, o), (4, o)])
-            .fx(.sparkle),
+        // v1.0.13: 한쪽 눈만 위 눈꺼풀이 끝까지 내려와 감았다 뜸. 뜬 눈과 눈동자 모양은 그대로, 저절로 깜빡임 없음
+        Clip("윙크", [(0, o), (1.6, o), (1.75, wink), (2.35, wink), (2.6, o), (4, o)]).fx(.sparkle).noBlink(),
     ].map { $0.halo(blue) }
 
     // MARK: 직접 운전
@@ -145,8 +147,8 @@ enum FaceLibrary {
 
     static let hazard: [Clip] = [
         Clip("놀람 동심원", [(0, o.big(1.1)), (1.5, o.big(1.12).eyes(0, -0.1))]).fx(.rings).glow(red, pulse: true),
-        // 36번: 티타 비상등 화면처럼 — 동그란 눈, 눈동자가 따로 빙글, 빨간 동그란 원이 눈 둘레 ↔ 바깥 세 겹으로 번갈아 (테두리 빛은 35·37과 같음)
-        Clip("티타 비상등", [(0, o)]).fx([.roll, .hazardRings]).glow(red, pulse: true).noBlink(),
+        // 36번: 동그란 눈, 눈동자가 따로 빙글. 동심원·테두리 빛은 35·37과 같은 것 (v1.0.13)
+        Clip("티타 비상등", [(0, o)]).fx([.roll, .rings]).glow(red, pulse: true).noBlink(),
         Clip("주변 경계", [(0, o.look(-0.7)), (1, o.look(0.7)), (2, o.look(0, 0.5)), (3, o)]).fx(.rings).glow(red, pulse: true),
     ].map { $0.fixed() }
 
@@ -253,7 +255,7 @@ enum FaceLibrary {
 
     static let fsdOn: [Clip] = [
         Clip("맡겨줘", [(0, o), (0.4, o.big(1.1).pupil(1.3)), (1.6, o.smile(0.9)), (2.4, o.smile(0.9))]).fx([.sparkle, .shine]),
-        Clip("윙크 맡김", [(0, o), (0.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (1.4, o.R { $0.smile = 1 }.L { $0.top = 0.45; $0.bot = 0.45 }), (1.8, o.smile(0.85))]),
+        Clip("윙크 맡김", [(0, o), (0.35, o), (0.5, wink), (1.1, wink), (1.35, o), (2.2, o)]).noBlink(),
         Clip("파란 빛 한 바퀴", [(0, o.eyes(0, -0.9)), (1.5, o.eyes(0.9, 0)), (3, o.eyes(0, 0.9)), (4.5, o.eyes(-0.9, 0)), (5.4, o)]).fx(.orbit),
     ].map { $0.halo(blue).once().fixed() }
 
