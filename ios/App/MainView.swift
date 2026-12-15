@@ -163,8 +163,8 @@ struct MainView: View {
             // 들어오는 페이지는 fromLeft 쪽에서, 나가는 페이지는 반대쪽으로
             let slide = AnyTransition.asymmetric(insertion: .move(edge: fromLeft ? .leading : .trailing),
                                                  removal: .move(edge: fromLeft ? .trailing : .leading))
-            // 왕눈이 화면에 과속 카드가 나와 있으면 얼굴을 그만큼 오른쪽으로
-            let faceInset = camOn && store.camOnFace ? L.leftOpen(height: CameraCard.height(store.guide)).maxX : 0
+            // 과속 카드가 나와 있으면 얼굴을 그만큼 오른쪽으로
+            let faceInset = camOn ? L.leftOpen(height: CameraCard.height(store.guide)).maxX : 0
             ZStack(alignment: .topLeading) {
                 Palette.bg
                 Group {
@@ -179,12 +179,10 @@ struct MainView: View {
                     }
                 }
 
-                // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴 (링은 늘, 왕눈이는 설정에 따라)
-                if onRing || store.camOnFace {
-                    SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W,
-                             open: camOn, fromRight: false, tab: onRing) {
-                        CameraCard()
-                    }
+                // 왼쪽 카드: 앞쪽 과속 카메라가 있을 때만 필요한 만큼 나옴 (링·왕눈이 둘 다 늘)
+                SideCard(closed: L.leftClosed, openRect: L.leftOpen(height: CameraCard.height(store.guide)), screenW: W,
+                         open: camOn, fromRight: false, tab: onRing) {
+                    CameraCard()
                 }
 
                 if onRing {
@@ -207,7 +205,6 @@ struct MainView: View {
             .offset(x: -ins.leading, y: -ins.top)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: camOn)
             .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.showSettings)
-            .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.camOnFace)
             .animation(.easeInOut(duration: 0.4), value: store.mediaPlaying)
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: store.missedToast)
             // 좌우로 밀면 왕눈이 ↔ 링 (어느 쪽으로 밀어도 넘어감, 끝 없음). 설정이 열려 있을 땐 안 함

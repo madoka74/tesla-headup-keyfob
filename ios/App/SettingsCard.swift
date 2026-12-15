@@ -81,16 +81,7 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            // 과속 카메라 카드: 링 화면은 늘 보임, 왕눈이 화면은 이 설정에 따름
-            Toggle(isOn: $store.camOnFace) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("과속 카드 왕눈이에서도").font(.system(size: 14, weight: .medium))
-                    Text("끄면 왕눈이 표정으로만 알려 줌").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-            }
-            .tint(Palette.blue)
-
-            // 왕눈이 동작 전부(v1.0.11 92개)를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
+            // 왕눈이 동작 전부(v1.0.17 105개)를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
             Button { showFacePreview = true } label: {
                 Text("왕눈이 동작 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)

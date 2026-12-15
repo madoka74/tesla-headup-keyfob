@@ -1,12 +1,13 @@
 import SwiftUI
 
-// 왕눈이 화면 (v1.0.9, v1.0.11 눈 모양 손봄) — 설계와 상황별 동작 목록은 docs/face.md
-// 구조: 차 상태(FaceInput) → 상황(Mood) 고르기 → 그 상황의 동작(Clip) 중 무작위 하나 → 매 장면 눈 모양(Pose)을 그림
+// 왕눈이 화면 (v1.0.9, v1.0.17 새로 만듦) — 설계와 상황별 동작 목록은 docs/face.md
+// 구조: 차 상태(FaceInput) → 상황(Mood) 고르기 → 그 상황의 동작(Clip) 중 무작위 하나 → 매 장면 얼굴 모양(Pose)을 그림
+// v1.0.17: 눈에 더해 입·눈썹·볼·손·소품. 상황 색은 눈 둘레가 아니라 화면 테두리(Mood.border)로만 냄
 
 /// 화면 페이지: 왼쪽 왕눈이 · 오른쪽 링
 enum Page { case face, ring }
 
-// MARK: 눈 모양
+// MARK: 얼굴 모양
 
 /// 눈 하나. 크기·위치는 눈 지름(D) 비율
 struct Eye {
@@ -17,26 +18,71 @@ struct Eye {
     var smile: CGFloat = 0                   // 웃는 눈: 눈동자 아래가 파여 반달(∩) 모양이 됨 0~1
     var px: CGFloat = 0, py: CGFloat = 0     // 눈동자 위치 −1~1
     var ps: CGFloat = 1                      // 눈동자 크기 배율
+    var arc: CGFloat = 0                     // 감은 웃음 눈 (∩ 선) 0~1 (v1.0.17)
+    var sq: CGFloat = 0                      // 질끈 감은 눈 (> < 선) 0~1
+    var brow: CGFloat = 0                    // 눈썹 보임 0~1
+    var bt: CGFloat = 0                      // 눈썹 기울기: + 안쪽이 내려감(화남), − 안쪽이 올라감(걱정)
+    var by: CGFloat = 0                      // 눈썹 올라감
 
     static func mix(_ a: Eye, _ b: Eye, _ t: CGFloat) -> Eye {
         func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
         return Eye(dx: m(a.dx, b.dx), dy: m(a.dy, b.dy), w: m(a.w, b.w), h: m(a.h, b.h),
                    top: m(a.top, b.top), bot: m(a.bot, b.bot), tilt: m(a.tilt, b.tilt), smile: m(a.smile, b.smile),
-                   px: m(a.px, b.px), py: m(a.py, b.py), ps: m(a.ps, b.ps))
+                   px: m(a.px, b.px), py: m(a.py, b.py), ps: m(a.ps, b.ps), arc: m(a.arc, b.arc), sq: m(a.sq, b.sq),
+                   brow: m(a.brow, b.brow), bt: m(a.bt, b.bt), by: m(a.by, b.by))
     }
 }
 
-/// 두 눈 + 얼굴 전체 움직임
+/// 입 (v1.0.17). 크기·위치는 눈 지름(D) 비율
+struct Mouth {
+    var a: CGFloat = 1                       // 보임 0~1
+    var w: CGFloat = 1                       // 너비 배율
+    var curve: CGFloat = 0.35                // + 웃음, − 시무룩
+    var open: CGFloat = 0                    // 벌림
+    var round: CGFloat = 0                   // 둥근 입(오)
+    var teeth: CGFloat = 0, tongue: CGFloat = 0, wave: CGFloat = 0
+    var x: CGFloat = 0, y: CGFloat = 0
+
+    static func mix(_ a: Mouth, _ b: Mouth, _ t: CGFloat) -> Mouth {
+        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
+        return Mouth(a: m(a.a, b.a), w: m(a.w, b.w), curve: m(a.curve, b.curve), open: m(a.open, b.open), round: m(a.round, b.round),
+                     teeth: m(a.teeth, b.teeth), tongue: m(a.tongue, b.tongue), wave: m(a.wave, b.wave), x: m(a.x, b.x), y: m(a.y, b.y))
+    }
+}
+
+/// 손 하나 (v1.0.17): 동그란 손바닥 + 손가락
+struct Hand {
+    enum Kind { case palm, wave, stop, point, thumb, fist, peace }
+    var a: CGFloat = 0                       // 보임 0~1
+    var x: CGFloat = 0, y: CGFloat = 0       // 얼굴 가운데 기준 (D 비율)
+    var r: CGFloat = 0                       // 돌림(도). 0 = 손가락이 위
+    var k: Kind = .palm
+
+    static func mix(_ a: Hand, _ b: Hand, _ t: CGFloat) -> Hand {
+        // 한쪽이 안 보이면 보이는 쪽 자리에서 나타나고 사라짐
+        if a.a == 0 && b.a == 0 { return a }
+        if a.a == 0 { var o = b; o.a = b.a * t; return o }
+        if b.a == 0 { var o = a; o.a = a.a * (1 - t); return o }
+        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
+        return Hand(a: m(a.a, b.a), x: m(a.x, b.x), y: m(a.y, b.y), r: m(a.r, b.r), k: t < 0.5 ? a.k : b.k)
+    }
+}
+
+/// 얼굴 전체
 struct Pose {
     var l = Eye(), r = Eye()
     var x: CGFloat = 0, y: CGFloat = 0       // 얼굴 전체 이동 (−1~1)
     var rot: CGFloat = 0                     // 얼굴 기울기(도, + 시계 방향)
     var gap: CGFloat = 1                     // 두 눈 사이 배율
+    var m = Mouth()
+    var hl = Hand(), hr = Hand()             // 왼손·오른손
+    var cheek: CGFloat = 0                   // 볼 빨개짐
 
     static func mix(_ a: Pose, _ b: Pose, _ t: CGFloat) -> Pose {
         func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
         return Pose(l: Eye.mix(a.l, b.l, t), r: Eye.mix(a.r, b.r, t), x: m(a.x, b.x), y: m(a.y, b.y),
-                    rot: m(a.rot, b.rot), gap: m(a.gap, b.gap))
+                    rot: m(a.rot, b.rot), gap: m(a.gap, b.gap), m: Mouth.mix(a.m, b.m, t),
+                    hl: Hand.mix(a.hl, b.hl, t), hr: Hand.mix(a.hr, b.hr, t), cheek: m(a.cheek, b.cheek))
     }
 
     /// 좌우 뒤집기 (같은 동작을 반대 방향으로 써서 덜 반복돼 보이게)
@@ -45,14 +91,20 @@ struct Pose {
         var nl = r, nr = l
         nl.dx = -nl.dx; nr.dx = -nr.dx; nl.px = -nl.px; nr.px = -nr.px
         p.l = nl; p.r = nr; p.x = -x; p.rot = -rot
+        var hl2 = hr, hr2 = hl
+        hl2.x = -hl2.x; hl2.r = -hl2.r; hr2.x = -hr2.x; hr2.r = -hr2.r
+        p.hl = hl2; p.hr = hr2
+        p.m.x = -m.x
         return p
     }
 
-    // 동작 만들기용 짧은 말
+    // 동작 만들기용 짧은 말 — 눈
     func look(_ x: CGFloat, _ y: CGFloat = 0) -> Pose { var p = eyes(x, y); p.x = x * 0.22; p.y = y * 0.18; return p }
     func eyes(_ x: CGFloat, _ y: CGFloat = 0) -> Pose { var p = self; p.l.px = x; p.r.px = x; p.l.py = y; p.r.py = y; return p }
     func at(_ x: CGFloat, _ y: CGFloat = 0) -> Pose { var p = self; p.x = x; p.y = y; return p }
     func lids(_ t: CGFloat, _ b: CGFloat = 0) -> Pose { var p = self; p.l.top = t; p.r.top = t; p.l.bot = b; p.r.bot = b; return p }
+    func lidL(_ t: CGFloat) -> Pose { var p = self; p.l.top = t; return p }
+    func lidR(_ t: CGFloat) -> Pose { var p = self; p.r.top = t; return p }
     func angry(_ a: CGFloat) -> Pose { var p = self; p.l.tilt = a; p.r.tilt = a; return p }
     func smile(_ s: CGFloat) -> Pose { var p = self; p.l.smile = s; p.r.smile = s; return p }
     func size(_ w: CGFloat, _ h: CGFloat) -> Pose { var p = self; p.l.w = w; p.r.w = w; p.l.h = h; p.r.h = h; return p }
@@ -60,46 +112,84 @@ struct Pose {
     func pupil(_ s: CGFloat) -> Pose { var p = self; p.l.ps = s; p.r.ps = s; return p }
     func tilt(_ d: CGFloat) -> Pose { var p = self; p.rot = d; return p }
     func gap(_ g: CGFloat) -> Pose { var p = self; p.gap = g; return p }
+    func arc(_ v: CGFloat) -> Pose { var p = self; p.l.arc = v; p.r.arc = v; return p }
+    func sq(_ v: CGFloat) -> Pose { var p = self; p.l.sq = v; p.r.sq = v; return p }
+    func brows(_ t: CGFloat, _ up: CGFloat = 0) -> Pose {
+        var p = self; p.l.brow = 1; p.r.brow = 1; p.l.bt = t; p.r.bt = t; p.l.by = up; p.r.by = up; return p
+    }
+    func blush(_ v: CGFloat) -> Pose { var p = self; p.cheek = v; return p }
     func L(_ f: (inout Eye) -> Void) -> Pose { var p = self; f(&p.l); return p }
     func R(_ f: (inout Eye) -> Void) -> Pose { var p = self; f(&p.r); return p }
+    /// 고개를 k쪽(−1 왼쪽, 1 오른쪽)으로 돌려 어깨 너머 뒤를 봄: 얼굴이 그쪽으로 가고 먼 눈이 작아짐 (후진)
+    func back(_ k: CGFloat) -> Pose {
+        var p = self
+        p.x = 0.42 * k; p.rot = 9 * k; p.gap = 0.82
+        p.l.px = k; p.r.px = k; p.l.py = -0.15; p.r.py = -0.15; p.l.dx = 0.06 * k; p.r.dx = 0.06 * k
+        if k > 0 { p.r.w = 0.84; p.r.h = 0.92 } else { p.l.w = 0.84; p.l.h = 0.92 }
+        p.m.x = 0.22 * k
+        return p
+    }
+
+    // 입
+    func mouth(_ curve: CGFloat, _ open: CGFloat = 0, w: CGFloat = 1) -> Pose {
+        var p = self; p.m = Mouth(a: 1, w: w, curve: curve, open: open, x: m.x, y: m.y); return p
+    }
+    func oh(_ s: CGFloat) -> Pose { var p = mouth(0, s, w: 0.5); p.m.round = 1; return p }
+    func grin(_ s: CGFloat = 1) -> Pose { var p = mouth(0.15, 0.45 * s, w: 1.15); p.m.teeth = 1; return p }
+    func laugh(_ s: CGFloat = 1) -> Pose { var p = mouth(1, s, w: 1.1); p.m.tongue = 1; return p }
+    func wavy(_ w: CGFloat = 1.1) -> Pose { var p = mouth(0, 0, w: w); p.m.wave = 1; return p }
+    func tongue(_ v: CGFloat) -> Pose { var p = self; p.m.tongue = v; return p }
+    func mouthAt(_ x: CGFloat, _ y: CGFloat) -> Pose { var p = self; p.m.x = x; p.m.y = y; return p }
+
+    // 손: k −1 왼손(자리·돌림이 좌우로 뒤집힘), 1 오른손
+    func hand(_ k: CGFloat, _ kind: Hand.Kind, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat = 0) -> Pose {
+        var p = self
+        if k >= 0 { p.hr = Hand(a: 1, x: x, y: y, r: r, k: kind) } else { p.hl = Hand(a: 1, x: -x, y: y, r: -r, k: kind) }
+        return p
+    }
+    func hands(_ kind: Hand.Kind, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat = 0) -> Pose {
+        hand(1, kind, x, y, r).hand(-1, kind, x, y, r)
+    }
 }
 
-/// 눈 말고 덧그리는 것
+/// 얼굴에 덧그리는 것 (떠다니는 것·쓰는 소품). 고정된 상황 아이콘은 안 씀 (v1.0.17)
 struct FX: OptionSet {
     let rawValue: Int
-    static let question = FX(rawValue: 1)     // 물음표
-    static let exclaim = FX(rawValue: 2)      // 느낌표
-    static let zzz = FX(rawValue: 4)          // 잠
-    static let notes = FX(rawValue: 8)        // 음표
-    static let sweat = FX(rawValue: 16)       // 땀방울
-    static let sparkle = FX(rawValue: 32)     // 반짝이
-    static let hearts = FX(rawValue: 64)
-    static let rings = FX(rawValue: 128)      // 퍼지는 동심원
-    static let shine = FX(rawValue: 256)      // 눈동자 안 반짝임
-    static let orbit = FX(rawValue: 512)      // 화면 가장자리를 도는 빛
-    static let roll = FX(rawValue: 2048)      // 두 눈동자가 서로 다른 방향으로 빙글빙글
-    static let bolt = FX(rawValue: 4096)      // 번개(충전)
-    static let dozeZ = FX(rawValue: 8192)     // 눈이 거의 감겼을 때만 z가 떠오름 (하품)
+    static let question = FX(rawValue: 1 << 0)    // 물음표
+    static let exclaim = FX(rawValue: 1 << 1)     // 느낌표
+    static let zzz = FX(rawValue: 1 << 2)         // 잠
+    static let notes = FX(rawValue: 1 << 3)       // 음표
+    static let sweat = FX(rawValue: 1 << 4)       // 땀방울
+    static let sparkle = FX(rawValue: 1 << 5)     // 반짝이
+    static let hearts = FX(rawValue: 1 << 6)
+    static let shine = FX(rawValue: 1 << 7)       // 눈동자 안 반짝임
+    static let roll = FX(rawValue: 1 << 8)        // 두 눈동자가 서로 다른 방향으로 빙글빙글
+    static let dozeZ = FX(rawValue: 1 << 9)       // 눈이 거의 감겼을 때만 z가 떠오름 (하품)
+    static let tears = FX(rawValue: 1 << 10)      // 눈물
+    static let anger = FX(rawValue: 1 << 11)      // 화남 표시
+    static let steam = FX(rawValue: 1 << 12)      // 머리 위 김
+    static let snot = FX(rawValue: 1 << 13)       // 코 풍선
+    static let starEye = FX(rawValue: 1 << 14)    // 별 눈동자
+    static let spiral = FX(rawValue: 1 << 15)     // 빙글 눈동자
+    static let cup = FX(rawValue: 1 << 16)        // 김 나는 컵
+    static let shades = FX(rawValue: 1 << 17)     // 선글라스
+    static let phones = FX(rawValue: 1 << 18)     // 헤드폰
+    static let glass = FX(rawValue: 1 << 19)      // 돋보기
 }
 
 // MARK: 동작
 
-/// 동작 하나: 시각(초)별 눈 모양. 사이는 부드럽게 이어짐
+/// 동작 하나: 시각(초)별 얼굴 모양. 사이는 부드럽게 이어짐
 struct Clip {
     let name: String
     let keys: [(t: Double, p: Pose)]
     var loop = true
     var blink = true                 // 저절로 깜빡임
     var fx: FX = []
-    var tint: Color?                 // 눈동자 색 (없으면 검정)
-    var halo: Color?                 // 눈 둘레 빛
-    var glow: Color?                 // 화면 가장자리 빛
-    var glowSide = 0                 // −1 왼쪽만, 1 오른쪽만, 0 전체
-    var pulse = false                // 가장자리 빛이 깜빡임
+    var tint: Color?                 // 눈동자 색 (없으면 검정) — 표정의 일부
     var shake: CGFloat = 0           // 떨림
     var mirror = true                // 좌우 뒤집어 써도 됨
     var music = false                // 음악 재생 중에만
-    var card = false                 // 왼쪽 과속 카드 쪽을 봄 → 카드가 왕눈이 화면에 나올 때만 씀
 
     init(_ name: String, _ k: [(Double, Pose)]) {
         self.name = name
@@ -132,19 +222,13 @@ struct Clip {
     func noBlink() -> Clip { var c = self; c.blink = false; return c }
     func fx(_ f: FX) -> Clip { var c = self; c.fx.formUnion(f); return c }
     func tint(_ col: Color) -> Clip { var c = self; c.tint = col; return c }
-    func halo(_ col: Color) -> Clip { var c = self; c.halo = col; return c }
-    func glow(_ col: Color, side: Int = 0, pulse: Bool = false) -> Clip { var c = self; c.glow = col; c.glowSide = side; c.pulse = pulse; return c }
     func shake(_ a: CGFloat) -> Clip { var c = self; c.shake = a; return c }
     func fixed() -> Clip { var c = self; c.mirror = false; return c }
     func needsMusic() -> Clip { var c = self; c.music = true; return c }
-    func looksAtCard() -> Clip { var c = self; c.card = true; return c }
-    /// 카드가 없을 때: 왼쪽 가장자리 빛을 화면 전체로
-    func noSide() -> Clip { var c = self; if c.glowSide == -1 { c.glowSide = 0 }; return c }
 
     private init(name: String, keys: [(t: Double, p: Pose)], from o: Clip) {
         self.name = name; self.keys = keys
-        loop = o.loop; blink = o.blink; fx = o.fx; tint = o.tint; halo = o.halo; glow = o.glow
-        glowSide = o.glowSide; pulse = o.pulse; shake = o.shake; mirror = o.mirror; music = o.music; card = o.card
+        loop = o.loop; blink = o.blink; fx = o.fx; tint = o.tint; shake = o.shake; mirror = o.mirror; music = o.music
     }
 }
 
@@ -167,7 +251,6 @@ struct FaceInput {
     var highBeam = false
     var music = false
     var steer = 0.0
-    var cardOnFace = true        // 설정 '과속 카드 왕눈이에서도'
     // v1.0.15: TITA에서 찾아 이음 (docs/tita-protocol.md 2장)
     var attention = false        // 전방 주시 경고 (신호 뒤 6초)
     var charging = false         // 충전 중 (TITA 충전 상태 3)
@@ -201,14 +284,13 @@ extension FaceInput {
         steer = s.steerDeg
         attention = s.attention
         charging = s.charging
-        cardOnFace = s.camOnFace
         self.leftInset = leftInset
     }
 }
 
 /// 상황 (위에 있을수록 먼저)
 enum Mood: Equatable {
-    case blindTurn(Int), blind(Int), attention, speeding(Bool), hazard, camera, turn(Int), belt
+    case blindTurn(Int), blind(Int), attention, speeding(Bool), hazard, camera, turn(Int), belt(Int)
     case reverse, waiting, fsd, drive, neutral, door(Int), charging, asleep, parked, lost
 
     /// 이벤트 동작(출발·FSD 켬 등)을 끼워도 되는 느긋한 상황
@@ -244,7 +326,8 @@ enum Mood: Equatable {
         if i.hazard { return .hazard }
         if i.camera { return .camera }
         if i.turn != 0 && moving { return .turn(i.turn) }
-        if i.belt == false && i.kmh > 5 { return .belt }
+        // 벨트: TITA 값은 '누군가 안 맴' 한 비트라 자리를 모름 → 0 (자리 비트가 생기면 1 운전석 2 조수석 4 뒷자리)
+        if i.belt == false && i.kmh > 5 { return .belt(0) }
         switch i.gear {
         case "R": return .reverse
         case "D": return waiting ? .waiting : (i.fsd ? .fsd : .drive)
@@ -255,6 +338,63 @@ enum Mood: Equatable {
             if i.locked == true || i.asleep { return .asleep }
             return .parked
         }
+    }
+
+    /// 화면 테두리 (v1.0.17): 색으로 상황 종류, 변으로 방향, 깜빡임 빠르기로 급한 정도.
+    /// 파랑 FSD, 노랑 주의, 빨강 경고, 초록 충전. 방향이 없으면 전체(네 변 모두), 있으면 그 변들만.
+    /// 문·벨트 자리: 운전석 왼쪽, 조수석 오른쪽, 뒤쪽 아래, 프렁크 위. docs/face.md '테두리' 표와 같음
+    var border: Border? {
+        let y = FaceLibrary.yellow, r = FaceLibrary.red
+        func side(_ s: Int) -> Border.Sides { s == 0 ? [.left, .right] : (s < 0 ? .left : .right) }
+        switch self {
+        case .fsd: return Border(sides: .all, color: FaceLibrary.blue, period: 4, blink: false, low: 0.3, high: 0.65)
+        case .charging: return Border(sides: .all, color: FaceLibrary.green, period: 3, blink: false, low: 0.3, high: 0.7)
+        case .camera: return Border(sides: .all, color: y, period: 2, blink: false, low: 0.3, high: 0.75)
+        case .speeding(let strong):
+            return strong ? Border(sides: .all, color: r, period: 0.5, blink: true, low: 0.15, high: 1)
+                          : Border(sides: .all, color: r, period: 1.6, blink: false, low: 0.3, high: 0.75)
+        case .hazard: return Border(sides: .all, color: r, period: 0.74, blink: true, low: 0, high: 0.9)
+        case .turn(let s): return Border(sides: side(s), color: y, period: 0.74, blink: true, low: 0, high: 0.9)
+        case .blind(let s): return Border(sides: side(s), color: r, period: 0.5, blink: true, low: 0.2, high: 0.95)
+        case .blindTurn(let s): return Border(sides: side(s), color: r, period: 0.3, blink: true, low: 0.2, high: 1)
+        case .attention: return Border(sides: .top, color: y, period: 0.5, blink: true, low: 0.15, high: 1)
+        case .reverse: return Border(sides: .bottom, color: r, period: 1.4, blink: false, low: 0.35, high: 0.85)
+        case .belt(let s):
+            var b: Border.Sides = []
+            if s & 1 != 0 { b.insert(.left) }
+            if s & 2 != 0 { b.insert(.right) }
+            if s & 4 != 0 { b.insert(.bottom) }
+            return Border(sides: s == 0 ? .all : b, color: y, period: 1, blink: true, low: 0.2, high: 0.9)
+        case .door(let m):
+            var b: Border.Sides = []
+            if m & 1 != 0 { b.insert(.left) }
+            if m & 2 != 0 { b.insert(.right) }
+            if m & 16 != 0 { b.insert(.top) }
+            if m & (4 | 8 | 32) != 0 { b.insert(.bottom) }
+            return Border(sides: b, color: y, period: 2.2, blink: false, low: 0.35, high: 0.8)
+        default: return nil
+        }
+    }
+}
+
+/// 화면 테두리 빛: 두께는 늘 같고 밝기만 바뀜
+struct Border {
+    struct Sides: OptionSet {
+        let rawValue: Int
+        static let left = Sides(rawValue: 1), right = Sides(rawValue: 2), top = Sides(rawValue: 4), bottom = Sides(rawValue: 8)
+        static let all: Sides = [.left, .right, .top, .bottom]
+    }
+    var sides: Sides
+    var color: Color
+    var period: Double          // 한 번 밝아졌다 어두워지는 데 걸리는 초 (짧을수록 급함)
+    var blink: Bool             // true 깜빡임(켜짐·꺼짐이 또렷), false 숨쉬듯 부드럽게
+    var low: Double, high: Double
+
+    func level(_ now: Double) -> Double {
+        let u = now.truncatingRemainder(dividingBy: period) / period
+        var v = 0.5 - 0.5 * cos(2 * .pi * u)
+        if blink { v = min(1, max(0, (v - 0.25) / 0.5)); v = v * v * (3 - 2 * v) }
+        return low + (high - low) * v
     }
 }
 
@@ -329,7 +469,7 @@ final class FaceDirector {
             } else if r.clip.loop {
                 if playPending(now, i, m) {
                 } else if now >= swapAt {
-                    let all = FaceLibrary.clips(m, music: i.music, card: i.cardOnFace)
+                    let all = FaceLibrary.clips(m, music: i.music)
                     if all.count > 1 { start(pick(m, i), now, m) } else { swapAt = now.addingTimeInterval(10) }
                 }
             }
@@ -374,7 +514,7 @@ final class FaceDirector {
     }
 
     private func pick(_ m: Mood, _ i: FaceInput) -> Clip {
-        let all = FaceLibrary.clips(m, music: i.music, card: i.cardOnFace)
+        let all = FaceLibrary.clips(m, music: i.music)
         let keep = m == .fsd ? 3 : 1                  // FSD는 최근 3개, 그 밖은 바로 앞 것만 다시 안 고름
         let fresh = all.filter { !recent.suffix(min(keep, max(0, all.count - 1))).contains($0.name) }
         return (fresh.randomElement() ?? all.randomElement()) ?? Clip("기본", [(0, Pose())])
@@ -434,25 +574,23 @@ struct FaceView: View {
 }
 
 enum FaceDraw {
+    static let mint = Color(red: 0.42, green: 0.93, blue: 0.84)      // 입·손
+    static let mouthIn = Color(red: 0.07, green: 0.2, blue: 0.2)
+    static let pink = Color(red: 1.0, green: 0.45, blue: 0.62)
+    static let tongue = Color(red: 1.0, green: 0.42, blue: 0.52)
+    static let sky = Color(red: 0.45, green: 0.75, blue: 1.0)        // 땀·눈물
+    static let gold = Color(red: 1.0, green: 0.85, blue: 0.35)
+    /// 테두리 빛 두께 (v1.0.17: 예전 가장 넓을 때의 2/3쯤, 늘 같음)
+    static let band: CGFloat = 56
+
     static func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, kmh: Double, now: Double) {
         let W = size.width, H = size.height
-        let D = min(H * 0.44, W * 0.21)                // 눈 지름
+        let D = min(H * 0.42, W * 0.20)                // 눈 지름 (입·손 자리를 위해 v1.0.17에서 조금 줄이고 얼굴을 위로)
         let c = f.clip
         let p = f.pose
 
-        // 화면 가장자리 빛
-        if let g = c.glow {
-            let a = c.pulse ? 0.45 + 0.45 * (0.5 + 0.5 * sin(now * 7)) : 0.6
-            ctx.drawLayer { l in
-                l.addFilter(.blur(radius: 34))
-                let w: CGFloat = 44
-                switch c.glowSide {
-                case -1: l.fill(Path(CGRect(x: -w, y: -w, width: w * 2.2, height: H + w * 2)), with: .color(g.opacity(a)))
-                case 1: l.fill(Path(CGRect(x: W - w * 1.2, y: -w, width: w * 2.2, height: H + w * 2)), with: .color(g.opacity(a)))
-                default: l.stroke(Path(CGRect(x: 0, y: 0, width: W, height: H)), with: .color(g.opacity(a)), lineWidth: w * 2)
-                }
-            }
-        }
+        if let b = f.mood.border { drawBorder(ctx, b, W: W, H: H, now: now) }
+
         // 속도선: 달릴 때 화면 양쪽에서 바깥으로 흘러감, 빠를수록 길고 진함
         if f.mood.driving && kmh > 15 {
             let k = min(1, kmh / 130)
@@ -473,7 +611,7 @@ enum FaceDraw {
 
         // 얼굴 자리
         let cx = W / 2 + f.inset / 2 + p.x * W * 0.30
-        let cy = H / 2 + p.y * H * 0.22
+        let cy = H * 0.42 + p.y * H * 0.22
         var g = ctx
         g.translateBy(x: cx, y: cy)
         g.rotate(by: .degrees(Double(p.rot)))
@@ -481,37 +619,63 @@ enum FaceDraw {
         let wmax = max(amp(p.l.w), amp(p.r.w))
         let sep = D * max(0.56 * p.gap, 0.5 * wmax + 0.07)
 
-        // 퍼지는 동심원 (경고)
-        if c.fx.contains(.rings) {
-            for k in 0..<3 {
-                let ph = (now * 0.8 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                let r = D * CGFloat(0.9 + 1.8 * ph)
-                g.stroke(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)),
-                         with: .color(Palette.red.opacity(0.7 * (1 - ph))), lineWidth: 3)
-            }
-        }
-
+        var bottom: CGFloat = 0
         for left in [true, false] {
             var e = left ? p.l : p.r
-            if f.blink > 0 { e.top = e.top + (1 - e.top) * f.blink }
+            if f.blink > 0 { e.top = e.top + (1 - e.top) * f.blink * (1 - max(e.arc, e.sq)) }
             if c.fx.contains(.roll) {
                 // 눈동자가 각자 다른 쪽으로 빙글
                 let a = now * (left ? 4.2 : -3.4) + (left ? 0 : 2.2)
                 e.px = 0.75 * CGFloat(cos(a)); e.py = 0.75 * CGFloat(sin(a))
             }
             let center = CGPoint(x: left ? -sep : sep, y: 0)
-            drawEye(g, center: center, e: e, D: D, left: left, clip: c)
+            bottom = max(bottom, drawEye(g, center: center, e: e, D: D, left: left, clip: c, now: now))
         }
-
+        // 볼
+        if p.cheek > 0.01 {
+            for s in [CGFloat(-1), 1] {
+                var b = g
+                b.translateBy(x: s * (sep + D * 0.12), y: D * 0.5)
+                b.scaleBy(x: 1, y: 0.6)
+                let r = D * 0.2
+                b.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)),
+                       with: .radialGradient(Gradient(colors: [pink.opacity(0.75 * Double(min(1, p.cheek))), pink.opacity(0)]),
+                                             center: .zero, startRadius: 0, endRadius: r))
+            }
+        }
+        drawMouth(g, p.m, D: D, eyeBottom: bottom, now: now)
         let shut = Double(max(0, min(1, (min(p.l.top, p.r.top) - 0.55) / 0.3)))   // 동작에서 두 눈이 감긴 정도
-        drawFX(g, c: c, t: f.t, D: D, sep: sep, now: now, W: W, H: H, cx: cx, cy: cy, shut: shut)
-        drawSign(ctx, mood: f.mood, W: W, H: H, D: D, home: CGPoint(x: W / 2 + f.inset / 2, y: H / 2), now: now)
+        drawFX(g, c: c, p: p, D: D, sep: sep, now: now, shut: shut)
+        drawHand(g, p.hl, D: D, left: true, now: now)
+        drawHand(g, p.hr, D: D, left: false, now: now)
     }
 
     /// 크기 배율을 실제보다 크게: 1에서 벗어난 만큼 2.2배 (0.6~1.6)
     static func amp(_ v: CGFloat) -> CGFloat { max(0.6, min(1.6, 1 + (v - 1) * 2.2)) }
 
-    private static func drawEye(_ ctx: GraphicsContext, center: CGPoint, e: Eye, D: CGFloat, left: Bool, clip c: Clip) {
+    // MARK: 테두리
+
+    /// 정해진 변마다 가장자리에서 안쪽으로 옅어지는 띠. 두께는 그대로, 밝기만 깜빡임
+    private static func drawBorder(_ ctx: GraphicsContext, _ b: Border, W: CGFloat, H: CGFloat, now: Double) {
+        let a = b.level(now)
+        guard a > 0.01 else { return }
+        let stops: [Gradient.Stop] = [.init(color: b.color.opacity(a), location: 0), .init(color: b.color.opacity(a * 0.55), location: 0.25),
+                                      .init(color: b.color.opacity(a * 0.15), location: 0.6), .init(color: b.color.opacity(0), location: 1)]
+        let gr = Gradient(stops: stops)
+        let w = band
+        func strip(_ r: CGRect, _ from: CGPoint, _ to: CGPoint) {
+            ctx.fill(Path(r), with: .linearGradient(gr, startPoint: from, endPoint: to))
+        }
+        if b.sides.contains(.left) { strip(CGRect(x: 0, y: 0, width: w, height: H), .zero, CGPoint(x: w, y: 0)) }
+        if b.sides.contains(.right) { strip(CGRect(x: W - w, y: 0, width: w, height: H), CGPoint(x: W, y: 0), CGPoint(x: W - w, y: 0)) }
+        if b.sides.contains(.top) { strip(CGRect(x: 0, y: 0, width: W, height: w), .zero, CGPoint(x: 0, y: w)) }
+        if b.sides.contains(.bottom) { strip(CGRect(x: 0, y: H - w, width: W, height: w), CGPoint(x: 0, y: H), CGPoint(x: 0, y: H - w)) }
+    }
+
+    // MARK: 눈
+
+    /// 눈 하나를 그리고, 입 자리를 정하려고 눈 아래 끝 y를 돌려줌
+    private static func drawEye(_ ctx: GraphicsContext, center: CGPoint, e: Eye, D: CGFloat, left: Bool, clip c: Clip, now: Double) -> CGFloat {
         let w = D * amp(e.w), h = D * amp(e.h)
         let cc = CGPoint(x: center.x + e.dx * D, y: center.y + e.dy * D)
         let rect = CGRect(x: cc.x - w / 2, y: cc.y - h / 2, width: w, height: h)
@@ -523,181 +687,222 @@ enum FaceDraw {
         let yL = min(left ? top - tl : top + tl, floorY)
         let yR = min(left ? top + tl : top - tl, floorY)
         let open = (bot - max(yL, yR)) / h      // 0.1 = 다 감김
-        // 눈 둘레 빛 (FSD 파랑 등): 번진 빛 + 또렷한 테두리
-        if let halo = c.halo {
-            let ring = Path(ellipseIn: rect.insetBy(dx: -D * 0.06, dy: -D * 0.06))
-            let k = min(1, max(0, (open - 0.1) / 0.3))
-            ctx.drawLayer { l in
-                l.addFilter(.blur(radius: D * 0.07))
-                l.stroke(ring, with: .color(halo.opacity(0.95 * k)), lineWidth: D * 0.09)
-            }
-            ctx.stroke(ring, with: .color(halo.opacity(k)), lineWidth: max(2, D * 0.028))
-        }
-        var lid = Path()
-        lid.move(to: CGPoint(x: rect.minX - 4, y: yL))
-        lid.addLine(to: CGPoint(x: rect.maxX + 4, y: yR))
-        lid.addLine(to: CGPoint(x: rect.maxX + 4, y: bot))
-        lid.addLine(to: CGPoint(x: rect.minX - 4, y: bot))
-        lid.closeSubpath()
-        var g = ctx
-        g.clip(to: lid)
-        g.clip(to: Path(ellipseIn: rect))
-        g.fill(Path(ellipseIn: rect), with: .color(.white))
-        // 눈동자: 거의 감기면 흐려지며 사라짐
-        let alpha = Double(min(1, max(0, (open - 0.14) / 0.16)))
-        guard alpha > 0 else { return }
-        let s = min(1, max(0, e.smile))
-        let ps = max(0.4, min(2, 1 + (e.ps - 1) * 1.5))
-        let pr = D * 0.14 * ps * (1 + 0.45 * s)
-        let pc = CGPoint(x: cc.x + e.px * max(0, w / 2 - pr * 1.35),
-                         y: cc.y + e.py * max(0, h / 2 - pr * 1.35) - s * pr * 0.25)
-        var pg = g
-        pg.opacity = alpha
-        if s > 0.01 {
-            // 웃는 눈: 눈동자 아래를 흰 원으로 파서 반달(∩)
-            let off = pr * (2.0 - 1.1 * s)
-            let cut = Path(ellipseIn: CGRect(x: pc.x - pr * 0.95, y: pc.y + off - pr * 0.95, width: pr * 1.9, height: pr * 1.9))
-            pg.clip(to: cut, options: .inverse)
-        }
-        pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(c.tint ?? .black))
-        if c.fx.contains(.shine) {
-            let a = pr * 0.34, b = pr * 0.16
-            pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr * 0.45 - a, y: pc.y - pr * 0.45 - a, width: a * 2, height: a * 2)), with: .color(.white))
-            if s < 0.3 {
-                pg.fill(Path(ellipseIn: CGRect(x: pc.x + pr * 0.35 - b, y: pc.y + pr * 0.35 - b, width: b * 2, height: b * 2)), with: .color(.white))
-            }
-        }
-    }
+        let vis = Double(1 - min(1, max(e.arc, e.sq)))   // 감은 웃음 눈·질끈 감은 눈으로 바뀌는 만큼 흰 눈이 사라짐
 
-    // MARK: 상황 표시 (v1.0.14)
-
-    /// 눈 모양과 따로, 상황마다 그 상황에만 나오는 표시를 늘 같이 그림 — 애니만 보고도 어떤 상황인지 알 수 있게.
-    /// 얼굴이 움직여도 표시는 제자리(home = 얼굴 기본 자리)에 있음. docs/face.md '상황 표시' 표와 같음
-    private static func drawSign(_ ctx: GraphicsContext, mood: Mood, W: CGFloat, H: CGFloat, D: CGFloat, home: CGPoint, now: Double) {
-        let below = CGPoint(x: home.x, y: home.y + D * 0.86)
-        let above = CGPoint(x: home.x, y: home.y - D * 0.86)
-        let lw = max(2.4, D * 0.022)
-        let round = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-        func blink(_ speed: Double) -> Double { 0.5 + 0.5 * abs(sin(now * speed)) }
-        switch mood {
-        case .turn(let side):
-            // 깜빡이: 그쪽으로 흘러가는 화살 꺾쇠 세 개 (가장자리 주황 빛과 함께)
-            let k = CGFloat(side)
-            for i in 0..<3 {
-                let ph = CGFloat((now * 1.3 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
-                let x = home.x + k * (W * 0.31 + W * 0.14 * ph)
-                let a = D * 0.07, h = D * 0.13
-                var p = Path()
-                p.move(to: CGPoint(x: x - k * a, y: home.y - h))
-                p.addLine(to: CGPoint(x: x + k * a, y: home.y))
-                p.addLine(to: CGPoint(x: x - k * a, y: home.y + h))
-                ctx.stroke(p, with: .color(Palette.amber.opacity(Double(sin(.pi * ph)))),
-                           style: StrokeStyle(lineWidth: D * 0.05, lineCap: .round, lineJoin: .round))
-            }
-        case .reverse:
-            // 후진: 아래 가장자리 흰 빛(후진등) + 아래로 흘러가는 꺾쇠 세 개
-            ctx.drawLayer { l in
-                l.addFilter(.blur(radius: 30))
-                l.fill(Path(CGRect(x: -40, y: H - 22, width: W + 80, height: 80)), with: .color(.white.opacity(0.4)))
-            }
-            for i in 0..<3 {
-                let ph = CGFloat((now * 1.1 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
-                let y = home.y + D * (0.62 + 0.36 * ph)
-                let a = D * 0.17, h = D * 0.07
-                var p = Path()
-                p.move(to: CGPoint(x: home.x - a, y: y - h))
-                p.addLine(to: CGPoint(x: home.x, y: y + h))
-                p.addLine(to: CGPoint(x: home.x + a, y: y - h))
-                ctx.stroke(p, with: .color(.white.opacity(0.9 * Double(sin(.pi * ph)))),
-                           style: StrokeStyle(lineWidth: D * 0.05, lineCap: .round, lineJoin: .round))
-            }
-        case .waiting:
-            // 신호 대기: 눈 아래 점 세 개가 차례로 켜짐 (기다리는 중)
-            for i in 0..<3 {
-                let a = 0.2 + 0.8 * max(0, sin(now * 3.2 - Double(i) * 0.9))
-                let r = D * 0.045
-                let c = CGPoint(x: below.x + CGFloat(i - 1) * D * 0.2, y: below.y - D * 0.04)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(a)))
-            }
-        case .door(let mask):
-            carIcon(ctx, at: CGPoint(x: below.x, y: below.y - D * 0.04), D: D, mask: mask, lw: lw, alpha: blink(3))
-        case .camera:
-            // 과속 카메라 앞: 눈 위 주황 카메라, 가끔 번쩍
-            let w = D * 0.3, h = D * 0.19
-            let body = CGRect(x: above.x - w / 2, y: above.y - h / 2, width: w, height: h)
-            var p = Path(roundedRect: body, cornerRadius: h * 0.22)
-            p.addRect(CGRect(x: body.minX + w * 0.16, y: body.minY - h * 0.2, width: w * 0.24, height: h * 0.2))
-            let r = h * 0.3
-            p.addEllipse(in: CGRect(x: above.x - r, y: above.y - r, width: r * 2, height: r * 2))
-            ctx.stroke(p, with: .color(Palette.amber), style: round)
-            let ph = now.truncatingRemainder(dividingBy: 2.6)
-            if ph < 0.3 {
-                ctx.drawLayer { l in
-                    l.addFilter(.blur(radius: D * 0.06))
-                    let f = CGRect(x: body.maxX - w * 0.12, y: body.minY - h * 0.5, width: h * 0.6, height: h * 0.6)
-                    l.fill(Path(ellipseIn: f), with: .color(.white.opacity(sin(.pi * ph / 0.3))))
-                }
-            }
-        case .belt:
-            // 안전벨트: 눈 아래 사람 + 어깨에서 허리로 가는 띠, 주황 깜빡임
-            let u = D * 0.13
-            var p = Path()
-            p.addEllipse(in: CGRect(x: below.x - u * 0.42, y: below.y - u * 1.25, width: u * 0.84, height: u * 0.84))
-            p.move(to: CGPoint(x: below.x - u * 1.05, y: below.y + u * 1.0))
-            p.addQuadCurve(to: CGPoint(x: below.x + u * 1.05, y: below.y + u * 1.0), control: CGPoint(x: below.x, y: below.y - u * 0.75))
-            p.move(to: CGPoint(x: below.x - u * 0.55, y: below.y - u * 0.05))
-            p.addLine(to: CGPoint(x: below.x + u * 0.6, y: below.y + u * 1.0))
-            ctx.stroke(p, with: .color(Palette.amber.opacity(blink(4))), style: round)
-        case .lost:
-            // 연결 없음: 눈 위 회색 신호 기호에 빗금
-            var p = Path()
-            for r in [D * 0.075, D * 0.13] {
-                for (from, to) in [(140.0, 220.0), (-40.0, 40.0)] {
-                    for j in 0...12 {
-                        let deg = from + (to - from) * Double(j) / 12
-                        let q = CGPoint(x: above.x + r * CGFloat(cos(deg * .pi / 180)), y: above.y + r * CGFloat(sin(deg * .pi / 180)))
-                        if j == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        if vis > 0.01 {
+            var lid = Path()
+            lid.move(to: CGPoint(x: rect.minX - 4, y: yL))
+            lid.addLine(to: CGPoint(x: rect.maxX + 4, y: yR))
+            lid.addLine(to: CGPoint(x: rect.maxX + 4, y: bot))
+            lid.addLine(to: CGPoint(x: rect.minX - 4, y: bot))
+            lid.closeSubpath()
+            var outer = ctx
+            outer.opacity = vis
+            outer.drawLayer { g in
+                g.clip(to: lid)
+                g.clip(to: Path(ellipseIn: rect))
+                g.fill(Path(ellipseIn: rect), with: .color(.white))
+                // 눈동자: 거의 감기면 흐려지며 사라짐
+                let alpha = Double(min(1, max(0, (open - 0.14) / 0.16)))
+                guard alpha > 0 else { return }
+                let s = min(1, max(0, e.smile))
+                let ps = max(0.4, min(2, 1 + (e.ps - 1) * 1.5))
+                let pr = D * 0.14 * ps * (1 + 0.45 * s)
+                let pc = CGPoint(x: cc.x + e.px * max(0, w / 2 - pr * 1.35),
+                                 y: cc.y + e.py * max(0, h / 2 - pr * 1.35) - s * pr * 0.25)
+                var pg = g
+                pg.opacity = alpha
+                if c.fx.contains(.starEye) {
+                    pg.fill(star(pc, pr * 1.7, now), with: .color(gold))
+                } else if c.fx.contains(.spiral) {
+                    pg.stroke(spiral(pc, pr * 1.5, now * (left ? 5 : -5)), with: .color(c.tint ?? .black),
+                              style: StrokeStyle(lineWidth: pr * 0.28, lineCap: .round))
+                } else {
+                    if s > 0.01 {
+                        // 웃는 눈: 눈동자 아래를 흰 원으로 파서 반달(∩)
+                        let off = pr * (2.0 - 1.1 * s)
+                        let cut = Path(ellipseIn: CGRect(x: pc.x - pr * 0.95, y: pc.y + off - pr * 0.95, width: pr * 1.9, height: pr * 1.9))
+                        pg.clip(to: cut, options: .inverse)
+                    }
+                    pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(c.tint ?? .black))
+                    if c.fx.contains(.shine) {
+                        let a = pr * 0.34, b = pr * 0.16
+                        pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr * 0.45 - a, y: pc.y - pr * 0.45 - a, width: a * 2, height: a * 2)), with: .color(.white))
+                        if s < 0.3 {
+                            pg.fill(Path(ellipseIn: CGRect(x: pc.x + pr * 0.35 - b, y: pc.y + pr * 0.35 - b, width: b * 2, height: b * 2)), with: .color(.white))
+                        }
                     }
                 }
             }
-            let d = D * 0.024
-            p.addEllipse(in: CGRect(x: above.x - d, y: above.y - d, width: d * 2, height: d * 2))
-            p.move(to: CGPoint(x: above.x - D * 0.15, y: above.y + D * 0.11))
-            p.addLine(to: CGPoint(x: above.x + D * 0.15, y: above.y - D * 0.11))
-            ctx.stroke(p, with: .color(Palette.sub), style: round)
-        default:
-            break
+        }
+        let lw = D * 0.1
+        let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+        if e.arc > 0.01 {
+            // 감은 웃음 눈 ∩
+            var a = Path()
+            a.move(to: CGPoint(x: cc.x - w * 0.36, y: cc.y + h * 0.1))
+            a.addQuadCurve(to: CGPoint(x: cc.x + w * 0.36, y: cc.y + h * 0.1), control: CGPoint(x: cc.x, y: cc.y - h * 0.42))
+            ctx.stroke(a, with: .color(.white.opacity(Double(min(1, e.arc)))), style: line)
+        }
+        if e.sq > 0.01 {
+            // 질끈 감은 눈: 안쪽을 가리키는 > <
+            let k: CGFloat = left ? 1 : -1
+            var a = Path()
+            a.move(to: CGPoint(x: cc.x - k * w * 0.28, y: cc.y - h * 0.26))
+            a.addLine(to: CGPoint(x: cc.x + k * w * 0.24, y: cc.y))
+            a.addLine(to: CGPoint(x: cc.x - k * w * 0.28, y: cc.y + h * 0.26))
+            ctx.stroke(a, with: .color(.white.opacity(Double(min(1, e.sq)))), style: line)
+        }
+        if e.brow > 0.01 {
+            let k: CGFloat = left ? 1 : -1          // 안쪽 방향
+            let bx = cc.x
+            let by = rect.minY + min(1, max(0, e.top)) * h * 0.3 - D * 0.16 - e.by * D * 0.22
+            let hw = w * 0.34, d = e.bt * D * 0.12
+            var a = Path()
+            a.move(to: CGPoint(x: bx - k * hw, y: by - d))
+            a.addQuadCurve(to: CGPoint(x: bx + k * hw, y: by + d), control: CGPoint(x: bx, y: by - D * 0.05))
+            ctx.stroke(a, with: .color(.white.opacity(Double(min(1, e.brow)))), style: StrokeStyle(lineWidth: D * 0.075, lineCap: .round))
+        }
+        return vis > 0.5 ? cc.y + h / 2 : cc.y + h * 0.2
+    }
+
+    private static func star(_ c: CGPoint, _ r: CGFloat, _ now: Double) -> Path {
+        var p = Path()
+        for i in 0..<10 {
+            let a = -Double.pi / 2 + Double(i) * .pi / 5 + sin(now * 3) * 0.15
+            let rr = i % 2 == 0 ? r : r * 0.45
+            let q = CGPoint(x: c.x + rr * CGFloat(cos(a)), y: c.y + rr * CGFloat(sin(a)))
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    private static func spiral(_ c: CGPoint, _ r: CGFloat, _ rot: Double) -> Path {
+        var p = Path()
+        for i in 0...60 {
+            let a = Double(i) / 60 * 4 * .pi, rr = r * CGFloat(i) / 60
+            let q = CGPoint(x: c.x + rr * CGFloat(cos(a + rot)), y: c.y + rr * CGFloat(sin(a + rot)))
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        return p
+    }
+
+    private static func heart(_ x: CGFloat, _ y: CGFloat, _ s: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: x, y: y + s * 0.45))
+        p.addCurve(to: CGPoint(x: x, y: y - s * 0.3), control1: CGPoint(x: x - s * 0.9, y: y - s * 0.15), control2: CGPoint(x: x - s * 0.45, y: y - s * 0.75))
+        p.addCurve(to: CGPoint(x: x, y: y + s * 0.45), control1: CGPoint(x: x + s * 0.45, y: y - s * 0.75), control2: CGPoint(x: x + s * 0.9, y: y - s * 0.15))
+        p.closeSubpath()
+        return p
+    }
+
+    private static func drop(_ x: CGFloat, _ y: CGFloat, _ s: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: x, y: y - s))
+        p.addCurve(to: CGPoint(x: x + s * 0.6, y: y + s * 0.25), control1: CGPoint(x: x + s * 0.2, y: y - s * 0.5), control2: CGPoint(x: x + s * 0.65, y: y - s * 0.1))
+        p.addCurve(to: CGPoint(x: x - s * 0.6, y: y + s * 0.25), control1: CGPoint(x: x + s * 0.55, y: y + s * 0.65), control2: CGPoint(x: x - s * 0.55, y: y + s * 0.65))
+        p.addCurve(to: CGPoint(x: x, y: y - s), control1: CGPoint(x: x - s * 0.65, y: y - s * 0.1), control2: CGPoint(x: x - s * 0.2, y: y - s * 0.5))
+        p.closeSubpath()
+        return p
+    }
+
+    // MARK: 입
+
+    private static func drawMouth(_ ctx: GraphicsContext, _ m: Mouth, D: CGFloat, eyeBottom: CGFloat, now: Double) {
+        guard m.a > 0.01 else { return }
+        let my = max(D * 0.82, eyeBottom + D * 0.16) + m.y * D
+        let mx = m.x * D
+        let hw = D * 0.25 * m.w
+        let cy0 = my - m.curve * D * 0.07                                      // 입꼬리
+        let ctl = my + m.curve * D * 0.09 * (1 - 0.5 * m.open) - m.round * m.open * D * 0.3
+        let st = StrokeStyle(lineWidth: D * 0.065, lineCap: .round, lineJoin: .round)
+        var outer = ctx
+        outer.opacity = Double(min(1, m.a))
+        outer.drawLayer { g in
+            if m.open > 0.02 {
+                let bctl = my + m.curve * D * 0.04 + m.open * D * 0.5
+                var shape = Path()
+                shape.move(to: CGPoint(x: mx - hw, y: cy0))
+                shape.addQuadCurve(to: CGPoint(x: mx + hw, y: cy0), control: CGPoint(x: mx, y: ctl))
+                shape.addQuadCurve(to: CGPoint(x: mx - hw, y: cy0), control: CGPoint(x: mx, y: bctl))
+                shape.closeSubpath()
+                g.fill(shape, with: .color(mouthIn))
+                var inner = g
+                inner.clip(to: shape)
+                if m.tongue > 0.01 {
+                    inner.fill(Path(ellipseIn: CGRect(x: mx - hw * 0.55, y: bctl * 0.5 + my * 0.5 - D * 0.02, width: hw * 1.1, height: (bctl - my) * 0.9 + D * 0.06)),
+                               with: .color(tongue.opacity(Double(min(1, m.tongue)))))
+                }
+                if m.teeth > 0.01 {
+                    let y0 = min(ctl, cy0) - D
+                    inner.fill(Path(CGRect(x: mx - hw, y: y0, width: hw * 2, height: D + abs(ctl - cy0) + m.open * D * 0.13)),
+                               with: .color(.white.opacity(Double(min(1, m.teeth)))))
+                }
+                g.stroke(shape, with: .color(mint), style: st)
+            } else if m.wave > 0.01 {
+                var w = Path()
+                for i in 0...24 {
+                    let u = CGFloat(i) / 24
+                    let x = mx - hw + 2 * hw * u
+                    let y = cy0 + (ctl - cy0) * (1 - (2 * u - 1) * (2 * u - 1)) + CGFloat(sin(Double(u) * .pi * 4 + now * 6)) * D * 0.03 * m.wave
+                    if i == 0 { w.move(to: CGPoint(x: x, y: y)) } else { w.addLine(to: CGPoint(x: x, y: y)) }
+                }
+                g.stroke(w, with: .color(mint), style: st)
+            } else {
+                var a = Path()
+                a.move(to: CGPoint(x: mx - hw, y: cy0))
+                a.addQuadCurve(to: CGPoint(x: mx + hw, y: cy0), control: CGPoint(x: mx, y: ctl))
+                g.stroke(a, with: .color(mint), style: st)
+            }
         }
     }
 
-    /// 문 열림 표시: 위에서 본 차(앞이 위) — 열린 문은 몸통 옆으로 벌어진 주황 선, 프렁크·트렁크는 앞뒤로 들린 주황 덮개
-    /// mask 비트: 0 운전석, 1 조수석, 2 운전석 뒤, 3 조수석 뒤, 4 프렁크, 5 트렁크
-    private static func carIcon(_ ctx: GraphicsContext, at c: CGPoint, D: CGFloat, mask: Int, lw: CGFloat, alpha: Double) {
-        let cw = D * 0.24, ch = D * 0.42
-        let body = CGRect(x: c.x - cw / 2, y: c.y - ch / 2, width: cw, height: ch)
-        let st = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-        ctx.stroke(Path(roundedRect: body, cornerRadius: cw * 0.4), with: .color(.white.opacity(0.8)), style: st)
-        ctx.stroke(Path(roundedRect: body.insetBy(dx: cw * 0.2, dy: ch * 0.26), cornerRadius: cw * 0.14),
-                   with: .color(.white.opacity(0.4)), style: StrokeStyle(lineWidth: lw * 0.7, lineCap: .round, lineJoin: .round))
-        var p = Path()
-        let len = ch * 0.3, ang = 0.95                 // 문 길이, 벌어진 각도(라디안)
-        for k in 0..<4 where mask & (1 << k) != 0 {
-            let left = k % 2 == 0
-            let x0 = left ? body.minX : body.maxX
-            let y0 = k < 2 ? c.y - ch * 0.2 : c.y + ch * 0.08
-            p.move(to: CGPoint(x: x0, y: y0))
-            p.addLine(to: CGPoint(x: x0 + (left ? -1 : 1) * CGFloat(sin(ang)) * len, y: y0 + CGFloat(cos(ang)) * len))
+    // MARK: 손
+
+    /// 손가락 (각도, 길이) — 오른손 기준, 엄지는 안쪽(왼쪽)
+    private static func fingers(_ k: Hand.Kind) -> [(Double, CGFloat)] {
+        switch k {
+        case .palm, .wave: return [(-34, 1.55), (-12, 1.75), (10, 1.7), (32, 1.45), (-82, 1.15)]
+        case .stop: return [(-14, 1.7), (-4, 1.85), (6, 1.8), (16, 1.6), (-70, 1.1)]
+        case .point: return [(0, 2.1), (-62, 0.85)]
+        case .thumb: return [(0, 1.6)]
+        case .fist: return [(-60, 0.75)]
+        case .peace: return [(-14, 1.85), (14, 1.85), (-62, 0.85)]
         }
-        if mask & 16 != 0 {
-            p.addRoundedRect(in: CGRect(x: body.minX + cw * 0.14, y: body.minY - ch * 0.2, width: cw * 0.72, height: ch * 0.1),
-                             cornerSize: CGSize(width: 3, height: 3))
-        }
-        if mask & 32 != 0 {
-            p.addRoundedRect(in: CGRect(x: body.minX + cw * 0.14, y: body.maxY + ch * 0.1, width: cw * 0.72, height: ch * 0.1),
-                             cornerSize: CGSize(width: 3, height: 3))
-        }
-        ctx.stroke(p, with: .color(Palette.amber.opacity(alpha)), style: StrokeStyle(lineWidth: lw * 1.3, lineCap: .round, lineJoin: .round))
     }
+
+    private static func drawHand(_ ctx: GraphicsContext, _ h: Hand, D: CGFloat, left: Bool, now: Double) {
+        guard h.a > 0.01 else { return }
+        let pr = D * 0.15 * (0.6 + 0.4 * h.a)
+        let r = Double(h.r) + (h.k == .wave ? sin(now * 9) * 18 : 0)
+        var outer = ctx
+        outer.opacity = Double(min(1, h.a))
+        outer.translateBy(x: h.x * D, y: h.y * D)
+        outer.rotate(by: .degrees(r))
+        if left { outer.scaleBy(x: -1, y: 1) }
+        outer.drawLayer { g in
+            let st = StrokeStyle(lineWidth: pr * 0.6, lineCap: .round)
+            for (ang, ln) in fingers(h.k) {
+                let a = ang * .pi / 180
+                var f = Path()
+                f.move(to: .zero)
+                f.addLine(to: CGPoint(x: CGFloat(sin(a)) * ln * pr, y: -CGFloat(cos(a)) * ln * pr))
+                g.stroke(f, with: .color(mint), style: st)
+            }
+            g.fill(Path(ellipseIn: CGRect(x: -pr, y: -pr, width: pr * 2, height: pr * 2)), with: .color(mint))
+            if h.k == .fist || h.k == .thumb || h.k == .point {
+                var l = Path()
+                for i in 0..<3 {
+                    l.move(to: CGPoint(x: pr * 0.25, y: -pr * 0.5 + CGFloat(i) * pr * 0.42))
+                    l.addLine(to: CGPoint(x: pr * 0.75, y: -pr * 0.5 + CGFloat(i) * pr * 0.42))
+                }
+                g.stroke(l, with: .color(Color(red: 0.2, green: 0.55, blue: 0.5)), style: StrokeStyle(lineWidth: pr * 0.12, lineCap: .round))
+            }
+        }
+    }
+
+    // MARK: 떠다니는 것·소품
 
     private static func text(_ ctx: GraphicsContext, _ s: String, _ size: CGFloat, _ col: Color, at p: CGPoint, alpha: Double = 1) {
         var g = ctx
@@ -705,67 +910,151 @@ enum FaceDraw {
         g.draw(Text(s).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundColor(col), at: p)
     }
 
-    private static func drawFX(_ g: GraphicsContext, c: Clip, t: Double, D: CGFloat, sep: CGFloat, now: Double,
-                               W: CGFloat, H: CGFloat, cx: CGFloat, cy: CGFloat, shut: Double) {
+    private static func drawFX(_ g: GraphicsContext, c: Clip, p: Pose, D: CGFloat, sep: CGFloat, now: Double, shut: Double) {
         let fx = c.fx
+        func ph(_ speed: Double, _ off: Double = 0) -> Double { (now * speed + off).truncatingRemainder(dividingBy: 1) }
         if fx.contains(.question) {
             let bob = CGFloat(sin(now * 2.4)) * D * 0.04
-            text(g, "?", D * 0.5, .white, at: CGPoint(x: -sep - D * 0.62, y: -D * 0.62 + bob))
+            text(g, "?", D * 0.5, .white, at: CGPoint(x: -sep - D * 0.68, y: -D * 0.62 + bob))
         }
         if fx.contains(.exclaim) {
             let pop = 1 + 0.12 * CGFloat(abs(sin(now * 5)))
-            text(g, "!", D * 0.55 * pop, Palette.amber, at: CGPoint(x: sep + D * 0.68, y: -D * 0.6))
+            text(g, "!", D * 0.55 * pop, Palette.amber, at: CGPoint(x: sep + D * 0.72, y: -D * 0.6))
         }
         if fx.contains(.zzz) || (fx.contains(.dozeZ) && shut > 0) {
             let zk = fx.contains(.zzz) ? 1 : shut
             for k in 0..<3 {
-                let ph = (now * 0.35 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                text(g, "z", D * CGFloat(0.16 + 0.14 * ph), .white,
-                     at: CGPoint(x: sep + D * (0.5 + 0.5 * CGFloat(ph)), y: -D * (0.35 + 0.8 * CGFloat(ph))), alpha: sin(.pi * ph) * zk)
+                let u = ph(0.35, Double(k) / 3)
+                text(g, "z", D * CGFloat(0.16 + 0.14 * u), .white,
+                     at: CGPoint(x: sep + D * (0.5 + 0.5 * CGFloat(u)), y: -D * (0.35 + 0.8 * CGFloat(u))), alpha: sin(.pi * u) * zk)
             }
         }
         if fx.contains(.notes) {
             for k in 0..<2 {
-                let ph = (now * 0.4 + Double(k) / 2).truncatingRemainder(dividingBy: 1)
+                let u = ph(0.4, Double(k) / 2)
                 let side: CGFloat = k == 0 ? -1 : 1
                 text(g, k == 0 ? "♪" : "♫", D * 0.22, .white,
-                     at: CGPoint(x: side * (sep + D * (0.55 + 0.2 * CGFloat(sin(ph * 6)))), y: -D * (0.2 + 0.7 * CGFloat(ph))),
-                     alpha: sin(.pi * ph) * 0.9)
+                     at: CGPoint(x: side * (sep + D * (0.6 + 0.2 * CGFloat(sin(u * 6)))), y: -D * (0.2 + 0.7 * CGFloat(u))), alpha: sin(.pi * u) * 0.9)
             }
         }
         if fx.contains(.sweat) {
-            let ph = (now * 0.5).truncatingRemainder(dividingBy: 1)
-            text(g, "💧", D * 0.2, .white, at: CGPoint(x: sep + D * 0.55, y: -D * 0.4 + D * 0.35 * CGFloat(ph)), alpha: 1 - ph * 0.7)
+            let u = ph(0.5)
+            g.fill(drop(sep + D * 0.6, -D * 0.35 + D * 0.35 * CGFloat(u), D * 0.09), with: .color(sky.opacity(1 - u * 0.7)))
+        }
+        if fx.contains(.tears) {
+            for s in [CGFloat(-1), 1] {
+                for k in 0..<2 {
+                    let u = ph(0.9, Double(k) * 0.5 + (s > 0 ? 0.25 : 0))
+                    g.fill(drop(s * (sep - D * 0.05), D * (0.4 + 0.5 * CGFloat(u)), D * 0.06), with: .color(sky.opacity(1 - u)))
+                }
+            }
         }
         if fx.contains(.sparkle) {
-            let spots: [CGPoint] = [CGPoint(x: -sep - D * 0.6, y: -D * 0.5), CGPoint(x: sep + D * 0.62, y: -D * 0.45),
-                                    CGPoint(x: -sep - D * 0.45, y: D * 0.5), CGPoint(x: sep + D * 0.5, y: D * 0.55)]
-            for (k, s) in spots.enumerated() {
-                let a = abs(sin(now * 3 + Double(k) * 1.3))
-                text(g, "✦", D * 0.16 * CGFloat(0.6 + 0.6 * a), Color(red: 1, green: 0.92, blue: 0.6), at: s, alpha: a)
+            let spots = [CGPoint(x: -sep - D * 0.62, y: -D * 0.5), CGPoint(x: sep + D * 0.64, y: -D * 0.45),
+                         CGPoint(x: -sep - D * 0.5, y: D * 0.45), CGPoint(x: sep + D * 0.55, y: D * 0.5)]
+            for (k, q) in spots.enumerated() {
+                let a = abs(sin(now * 3 + Double(k) * 1.3)), s = D * 0.08 * CGFloat(0.6 + 0.6 * a)
+                var st = Path()
+                st.move(to: CGPoint(x: q.x, y: q.y - s))
+                st.addQuadCurve(to: CGPoint(x: q.x + s, y: q.y), control: q)
+                st.addQuadCurve(to: CGPoint(x: q.x, y: q.y + s), control: q)
+                st.addQuadCurve(to: CGPoint(x: q.x - s, y: q.y), control: q)
+                st.addQuadCurve(to: CGPoint(x: q.x, y: q.y - s), control: q)
+                g.fill(st, with: .color(Color(red: 1, green: 0.92, blue: 0.6).opacity(a)))
             }
         }
         if fx.contains(.hearts) {
             for k in 0..<2 {
-                let ph = (now * 0.45 + Double(k) / 2).truncatingRemainder(dividingBy: 1)
-                text(g, "♥", D * 0.2, Color(red: 1, green: 0.45, blue: 0.6),
-                     at: CGPoint(x: (k == 0 ? -1 : 1) * (sep + D * 0.5), y: -D * (0.3 + 0.7 * CGFloat(ph))), alpha: sin(.pi * ph))
+                let u = ph(0.45, Double(k) / 2)
+                g.fill(heart((k == 0 ? -1 : 1) * (sep + D * 0.55), -D * (0.3 + 0.7 * CGFloat(u)), D * 0.12),
+                       with: .color(Color(red: 1, green: 0.45, blue: 0.6).opacity(sin(.pi * u))))
             }
         }
-        if fx.contains(.bolt) {
-            let a = 0.55 + 0.45 * abs(sin(now * 2.2))
-            text(g, "⚡", D * CGFloat(0.3 + 0.06 * a), FaceLibrary.green, at: CGPoint(x: 0, y: -D * 0.78), alpha: a)
-        }
-        if fx.contains(.orbit) {
-            // 동작 시각에 맞춰 화면 가장자리를 한 바퀴 (눈동자도 같은 속도로 돎) — 얼굴 기준 좌표라 화면 좌표로 되돌려 그림
-            let ph = (t / 6).truncatingRemainder(dividingBy: 1)
-            let a = ph * 2 * .pi - .pi / 2
-            let px = W / 2 + (W / 2 - 24) * CGFloat(cos(a)) - cx
-            let py = H / 2 + (H / 2 - 24) * CGFloat(sin(a)) - cy
-            g.drawLayer { l in
-                l.addFilter(.blur(radius: 14))
-                l.fill(Path(ellipseIn: CGRect(x: px - 22, y: py - 22, width: 44, height: 44)), with: .color(FaceLibrary.blue.opacity(0.9)))
+        if fx.contains(.anger) {
+            let x = sep + D * 0.62, y = -D * 0.62, s = D * 0.13 * CGFloat(1 + 0.12 * abs(sin(now * 6)))
+            var a = Path()
+            for (qx, qy) in [(CGFloat(-1), CGFloat(-1)), (1, -1), (1, 1), (-1, 1)] {
+                a.move(to: CGPoint(x: x + qx * s * 0.25, y: y + qy * s))
+                a.addQuadCurve(to: CGPoint(x: x + qx * s, y: y + qy * s * 0.25), control: CGPoint(x: x + qx * s * 0.25, y: y + qy * s * 0.25))
             }
+            g.stroke(a, with: .color(Palette.red), style: StrokeStyle(lineWidth: D * 0.045, lineCap: .round))
+        }
+        if fx.contains(.steam) {
+            for s in [CGFloat(-1), 1] {
+                for k in 0..<3 {
+                    let u = CGFloat(ph(0.9, Double(k) / 3)), r = D * (0.05 + 0.08 * u)
+                    g.fill(Path(ellipseIn: CGRect(x: s * (sep + D * 0.45 + D * 0.25 * u) - r, y: -D * (0.5 + 0.5 * u) - r, width: r * 2, height: r * 2)),
+                           with: .color(.white.opacity(0.7 * Double(1 - u))))
+                }
+            }
+        }
+        if fx.contains(.snot) {
+            let k = CGFloat(0.5 + 0.5 * sin(now * 1.6)), r = D * (0.05 + 0.13 * k)
+            let b = Path(ellipseIn: CGRect(x: sep * 0.45 - r, y: D * 0.62 - r, width: r * 2, height: r * 2))
+            g.fill(b, with: .color(sky.opacity(0.25)))
+            g.stroke(b, with: .color(sky.opacity(0.8)), lineWidth: 2)
+        }
+        if fx.contains(.shades) {
+            let y = min(p.l.dy, p.r.dy) * D - D * 0.02
+            let frame = Color(red: 0.7, green: 0.75, blue: 0.8)
+            for s in [CGFloat(-1), 1] {
+                let w = D * 1.05, h = D * 0.52, x = s * sep
+                var lens = Path()
+                lens.move(to: CGPoint(x: x - w / 2, y: y - h / 2))
+                lens.addLine(to: CGPoint(x: x + w / 2, y: y - h / 2))
+                lens.addCurve(to: CGPoint(x: x, y: y + h / 2), control1: CGPoint(x: x + w / 2, y: y + h * 0.4), control2: CGPoint(x: x + w * 0.2, y: y + h / 2))
+                lens.addCurve(to: CGPoint(x: x - w / 2, y: y - h / 2), control1: CGPoint(x: x - w * 0.2, y: y + h / 2), control2: CGPoint(x: x - w / 2, y: y + h * 0.4))
+                lens.closeSubpath()
+                g.fill(lens, with: .color(Color(red: 0.06, green: 0.07, blue: 0.09)))
+                g.stroke(lens, with: .color(frame), lineWidth: D * 0.03)
+                var hi = Path()
+                hi.move(to: CGPoint(x: x - w * 0.25, y: y - h * 0.2))
+                hi.addLine(to: CGPoint(x: x - w * 0.05, y: y - h * 0.35))
+                g.stroke(hi, with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: D * 0.035, lineCap: .round))
+            }
+            var br = Path()
+            br.move(to: CGPoint(x: -sep + D * 0.52, y: y - D * 0.2))
+            br.addQuadCurve(to: CGPoint(x: sep - D * 0.52, y: y - D * 0.2), control: CGPoint(x: 0, y: y - D * 0.3))
+            g.stroke(br, with: .color(frame), style: StrokeStyle(lineWidth: D * 0.04, lineCap: .round))
+        }
+        if fx.contains(.phones) {
+            let R = sep + D * 0.62
+            var arch = Path()
+            arch.move(to: CGPoint(x: -R, y: -D * 0.05))
+            arch.addCurve(to: CGPoint(x: R, y: -D * 0.05), control1: CGPoint(x: -R, y: -D * 1.25), control2: CGPoint(x: R, y: -D * 1.25))
+            g.stroke(arch, with: .color(Color(red: 0.75, green: 0.78, blue: 0.85)), style: StrokeStyle(lineWidth: D * 0.07, lineCap: .round))
+            for s in [CGFloat(-1), 1] {
+                g.fill(Path(roundedRect: CGRect(x: s * R - D * 0.13, y: -D * 0.25, width: D * 0.26, height: D * 0.5), cornerRadius: D * 0.1), with: .color(mint))
+            }
+        }
+        if fx.contains(.cup) {
+            let x = sep + D * 0.95, y = D * 0.62, w = D * 0.32, h = D * 0.34
+            g.fill(Path(roundedRect: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h), cornerRadius: D * 0.06), with: .color(.white))
+            var hd = Path()
+            hd.addArc(center: CGPoint(x: x + w / 2, y: y), radius: h * 0.22, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+            g.stroke(hd, with: .color(.white), lineWidth: D * 0.04)
+            g.fill(Path(ellipseIn: CGRect(x: x - w / 2 + 3, y: y - h / 2 - h * 0.02, width: w - 6, height: h * 0.14)), with: .color(Color(red: 0.45, green: 0.28, blue: 0.18)))
+            for k in 0..<2 {
+                let u = ph(0.6, Double(k) / 2), sx = x + CGFloat(Double(k) - 0.5) * w * 0.4
+                var s = Path()
+                s.move(to: CGPoint(x: sx, y: y - h * 0.6))
+                for i in 1...8 {
+                    let v = CGFloat(i) / 8
+                    s.addLine(to: CGPoint(x: sx + CGFloat(sin(Double(v) * 6 + now * 3)) * D * 0.025, y: y - h * 0.6 - v * D * 0.28))
+                }
+                g.stroke(s, with: .color(.white.opacity(0.5 * sin(.pi * u) + 0.15)), style: StrokeStyle(lineWidth: D * 0.025, lineCap: .round))
+            }
+        }
+        if fx.contains(.glass) {
+            let a = now * 1.3
+            let gx = CGFloat(cos(a)) * D * 0.55, gy = CGFloat(sin(a * 1.7)) * D * 0.25 - D * 0.1
+            var hd = Path()
+            hd.move(to: CGPoint(x: gx + D * 0.18, y: gy + D * 0.18))
+            hd.addLine(to: CGPoint(x: gx + D * 0.42, y: gy + D * 0.42))
+            g.stroke(hd, with: .color(Color(red: 0.55, green: 0.4, blue: 0.3)), style: StrokeStyle(lineWidth: D * 0.08, lineCap: .round))
+            let lens = Path(ellipseIn: CGRect(x: gx - D * 0.26, y: gy - D * 0.26, width: D * 0.52, height: D * 0.52))
+            g.fill(lens, with: .color(sky.opacity(0.18)))
+            g.stroke(lens, with: .color(Color(red: 0.85, green: 0.88, blue: 0.92)), lineWidth: D * 0.05)
         }
     }
 }

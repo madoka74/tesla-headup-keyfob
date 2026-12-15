@@ -53,10 +53,6 @@ final class CarStore: ObservableObject {
     @Published var showSettings = false
     // 설정
     @Published var vin: String = UserDefaults.standard.string(forKey: "vin") ?? ""
-    /// 왕눈이 화면에서도 과속 카메라 카드를 보일지 (링 화면은 늘 보임). 처음엔 켬
-    @Published var camOnFace: Bool = UserDefaults.standard.object(forKey: "camOnFace") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(camOnFace, forKey: "camOnFace") }
-    }
     /// 지금 보이는 페이지 (왼쪽 왕눈이, 오른쪽 링). 기어가 P로 바뀌면 링, P가 아닌 기어로 바뀌면 왕눈이로 저절로.
     /// 손으로 넘긴 페이지는 다음 기어 바뀜까지 그대로.
     @Published var page: Page = .ring {
