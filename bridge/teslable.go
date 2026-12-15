@@ -672,12 +672,23 @@ func (cl *Client) ToggleWindows(hint int) (string, error) {
 	if !known {
 		return "", errors.New("창문 상태를 못 읽음")
 	}
-	ctx2, cancel2 := ctxSec(6)
-	defer cancel2()
+	// v1.0.15: 12/15 기록에서 내린 직후(구동 꺼짐) 닫기·환기가 6초 안에 답이 없어 실패한 적이 여러 번 →
+	// 10초 기다리고, 실패하면 같은 동작을 한 번 더 (닫기·환기는 같은 걸 두 번 보내도 결과가 같음)
+	act := "vent "
+	run := cl.v.VentWindows
 	if open {
-		return "close " + state, cl.v.CloseWindows(ctx2)
+		act, run = "close ", cl.v.CloseWindows
 	}
-	return "vent " + state, cl.v.VentWindows(ctx2)
+	var err error
+	for try := 0; try < 2; try++ {
+		ctx2, cancel2 := ctxSec(10)
+		err = run(ctx2)
+		cancel2()
+		if err == nil {
+			break
+		}
+	}
+	return act + state, err
 }
 
 // CloseWindows는 창문을 모두 닫습니다.

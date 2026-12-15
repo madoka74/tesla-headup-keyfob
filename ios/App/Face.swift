@@ -168,9 +168,9 @@ struct FaceInput {
     var music = false
     var steer = 0.0
     var cardOnFace = true        // 설정 '과속 카드 왕눈이에서도'
-    // 아직 신호를 못 찾아 늘 꺼짐 — 찾으면 여기에 연결 (docs/face.md 6장)
-    var attention = false        // 전방 주시 경고
-    var charging = false         // 충전 중
+    // v1.0.15: TITA에서 찾아 이음 (docs/tita-protocol.md 2장)
+    var attention = false        // 전방 주시 경고 (신호 뒤 6초)
+    var charging = false         // 충전 중 (TITA 충전 상태 3)
     var leftInset: CGFloat = 0   // 왼쪽에 과속 카드가 나와 있으면 그만큼 얼굴을 오른쪽으로
 }
 
@@ -199,6 +199,8 @@ extension FaceInput {
         highBeam = s.highBeam
         music = s.mediaPlaying
         steer = s.steerDeg
+        attention = s.attention
+        charging = s.charging
         cardOnFace = s.camOnFace
         self.leftInset = leftInset
     }

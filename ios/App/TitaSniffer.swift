@@ -20,6 +20,9 @@ struct TitaFrame: Equatable {
     var steer = 0.0          // 10~11번 칸: (값 − 8192) × 0.1도, 음수 = 오른쪽
     var blind = 0            // 3번 칸 비트0 왼쪽 · 비트2 오른쪽 → -1 · 1 · 양쪽 2 · 없음 0
     var highBeam: Bool?      // 21번 칸 비트2 — 순번 0·2·4·6 묶음에만 있음 (그 밖 묶음은 nil)
+    // v1.0.15 (12/15 v1.0.13 주행 기록 표시로 찾음, tita-protocol 2장)
+    var attention = false    // 4번 칸 비트6: 전방 주시 경고 때 1초쯤 1 (주행 내내 두 번, 표시와 맞음)
+    var charge = 0           // 12번 칸 아래 3비트: 0 없음, 1 꽂음, 2 시작 중, 3 충전 중, 5 멈춤 (충전 한 번 기록)
 
     /// p: 회사 번호 2바이트 뒤 24바이트
     static func decode(_ p: [UInt8]) -> TitaFrame? {
@@ -42,6 +45,8 @@ struct TitaFrame: Equatable {
         // v1.0.14: 비트4 = 1이면 안전벨트 경고(운전석이든 사람이 앉은 조수석이든 풂). v1.0.7 표시 5~8도 풀 때 1, 맬 때 0
         f.belt = p[5] & 0x10 == 0
         f.fsd = p[4] & 0x04 != 0
+        f.attention = p[4] & 0x40 != 0
+        f.charge = Int(p[12] & 0x07)
         f.steer = (Double(Int(p[10]) | Int(p[11]) << 8) - 8192) * 0.1
         let bl = p[3] & 0x01 != 0, br = p[3] & 0x04 != 0
         f.blind = bl && br ? 2 : (bl ? -1 : (br ? 1 : 0))

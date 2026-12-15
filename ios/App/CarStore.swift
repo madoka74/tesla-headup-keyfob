@@ -95,6 +95,10 @@ final class CarStore: ObservableObject {
     @Published var blind = 0                  // -1 왼쪽 1 오른쪽 2 양쪽 0 없음
     @Published var belt: Bool?                // 안전벨트: false = 누군가 풂(차 경고와 같음), true = 다 맴
     @Published var highBeam = false
+    @Published var attention = false          // 전방 주시 경고 (TITA 4번 칸 비트6이 1초쯤 켜짐 → 6초 동안 경고로 봄, v1.0.15)
+    private var attentionAt: Date?
+    @Published var titaCharge = 0             // TITA 충전 상태: 0 없음, 1 꽂음, 2 시작 중, 3 충전 중, 5 멈춤 (v1.0.15)
+    var charging: Bool { titaCharge == 3 }
     @Published var brake = false
     var steerDeg = 0.0                        // 핸들 각도(도, 음수 = 오른쪽). 자주 바뀌어 화면 갱신은 안 부르고 왕눈이가 매 장면 읽음
     @Published var titaLink: TitaLink = .searching   // 화면 TITA 아이콘 (블루투스 아이콘과 따로)
@@ -367,6 +371,10 @@ final class CarStore: ObservableObject {
     }
 
     /// TITA에서 푼 값 (확정된 것만: 기어 P·R·D, 속도, 깜빡이, P일 때 문·프렁크)
+    private func expireAttention() {
+        if attention, let a = attentionAt, Date().timeIntervalSince(a) >= 6 { attention = false }
+    }
+
     func applyTita(_ f: TitaFrame) {
         let now = Date()
         titaKmh = f.kmh; titaAt = now
@@ -414,6 +422,17 @@ final class CarStore: ObservableObject {
         if f.belt != belt { belt = f.belt; DriveLog.shared.log("안전벨트 경고 " + (f.belt ? "꺼짐(다 맴)" : "켜짐(누군가 풂)") + " (TITA)") }
         if let h = f.highBeam, h != highBeam { highBeam = h; DriveLog.shared.log("상향등 " + (h ? "켜짐" : "꺼짐") + " (TITA)") }
         if f.brake != brake { brake = f.brake }
+        // 전방 주시 경고: 신호는 1초쯤만 켜지므로 마지막으로 켜진 뒤 6초까지 경고로 둠
+        if f.attention {
+            if attentionAt == nil || now.timeIntervalSince(attentionAt!) > 1.5 { DriveLog.shared.log("전방 주시 경고 (TITA)") }
+            attentionAt = now
+            if !attention { attention = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.2) { [weak self] in self?.expireAttention() }
+        } else { expireAttention() }
+        if f.charge != titaCharge {
+            titaCharge = f.charge
+            DriveLog.shared.log("충전 상태 \(f.charge) " + (["없음", "꽂음", "시작 중", "충전 중", "?", "멈춤"][safe: f.charge] ?? "?") + " (TITA)")
+        }
         steerDeg = f.steer
         refreshOperable()
         evaluateSpeed()
