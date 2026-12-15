@@ -302,9 +302,9 @@ final class FaceDirector {
         lastNow = now
         // 링 화면에 있다 돌아오면 그사이 바뀐 것은 반응하지 않음 (돌아오자마자 엉뚱한 반응 방지)
         if gapSec > 1 { prev = nil }
-        // 신호 대기: D에서 3초 넘게 멈춤 (TITA에서 신호등 신호를 못 찾아 멈춘 시간으로 봄)
+        // 신호 대기: D에서 1초 넘게 멈춤 (v1.0.16, TITA에 신호등 신호가 없어 멈춘 시간으로 봄)
         if i.gear == "D" && i.kmh < 1 { if stoppedSince == nil { stoppedSince = now } } else { stoppedSince = nil }
-        let waiting = stoppedSince.map { now.timeIntervalSince($0) > 3 } ?? false
+        let waiting = stoppedSince.map { now.timeIntervalSince($0) > 1 } ?? false
         let m = Mood.of(i, waiting: waiting)
 
         if let p = prev {

@@ -92,7 +92,7 @@ enum FaceLibrary {
         Clip("즐거운 드라이브", [(0, o.smile(0.8).tilt(-3)), (2, o.smile(0.8).tilt(3)), (4, o.smile(0.8).tilt(-3))]),
     ]
 
-    // MARK: 신호 대기 (D에서 3초 넘게 멈춤)
+    // MARK: 신호 대기 (D에서 1초 넘게 멈춤, v1.0.16)
 
     static let waiting: [Clip] = [
         Clip("두리번", [(0, o), (1.2, o.look(-0.7)), (2.6, o.look(-0.7)), (3.2, o.look(0.7)), (4.6, o.look(0.7)), (5.4, o)]),
