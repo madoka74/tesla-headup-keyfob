@@ -6,7 +6,9 @@ final class CarStore: ObservableObject {
     // 연결
     @Published var link: LinkState = .off
     // 문: 0 운전석 1 조수석 2 뒤 왼쪽 3 뒤 오른쪽 / 값: 0 닫힘 1 열림 2 덜 닫힘 3 모름 5 여는 중 6 닫는 중
-    @Published var doors: [Int] = [3, 3, 3, 3]
+    @Published var doors: [Int] = [3, 3, 3, 3] { didSet { latchDriverOut() } }
+    /// v1.0.20: P에서 운전석 문이 한 번 열리면(내리는 중) P를 벗어날 때까지 링 화면은 자켓 대신 차 안 버튼을 보여 줌
+    @Published private(set) var driverOut = false
     @Published var trunk = 3
     @Published var frunk = 3
     @Published var pendingDoors: Set<Int> = []
@@ -60,7 +62,7 @@ final class CarStore: ObservableObject {
     }
     @Published private(set) var pageFromLeft = false   // 들어오는 페이지가 왼쪽에서 오는지 (손으로 민 방향을 따라감)
     /// 화면용 기어 (P·R·N·D, 모르면 빈 값)
-    @Published private(set) var gear = ""
+    @Published private(set) var gear = "" { didSet { latchDriverOut() } }
 
     let tesla = TeslaLink()
     private let cameras = CameraWatcher()
@@ -73,6 +75,7 @@ final class CarStore: ObservableObject {
     private var appStartAt = Date()
     private var notPlayingSince: Date?
     private var emptyTitleSince: Date?
+    private var lastCarPlaying: Bool?
     private var tempAt = Date.distantPast
     private var lastShiftAt = Date.distantPast
     private var enableSince: Date?             // 켜질 조건이 처음 맞은 때 (1.5초 이어져야 켬)
@@ -304,13 +307,22 @@ final class CarStore: ObservableObject {
 
     func applyMedia(_ j: [String: Any]) {
         mediaAt = Date()
-        let playing = (j["playing"] as? Bool) ?? false
+        let carPlaying = (j["playing"] as? Bool) ?? false
+        if carPlaying != lastCarPlaying { lastCarPlaying = carPlaying; DriveLog.shared.log("차 재생 상태 \(carPlaying ? "재생" : "멈춤")") }
+        // v1.0.20: 차가 '재생'이라고 해도 제목이 8초 넘게 비어 있으면 멈춘 것으로 봄
+        // (주차 후 차가 미디어를 끄면 제목만 비우고 재생 표시는 그대로 두는 일이 있어, 빈 자켓이 버튼을 계속 가렸음)
+        let rawTitle = (j["title"] as? String) ?? ""
+        let titleGone = rawTitle.isEmpty && (title.isEmpty || (emptyTitleSince.map { Date().timeIntervalSince($0) >= 8 } ?? false))
+        let playing = carPlaying && !titleGone
         if playing {
             notPlayingSince = nil
             if !mediaPlaying { mediaPlaying = true; DriveLog.shared.log("음악 재생") }
         } else if mediaPlaying {
-            if notPlayingSince == nil { notPlayingSince = Date() }
-            if Date().timeIntervalSince(notPlayingSince!) >= 6 { mediaPlaying = false; DriveLog.shared.log("음악 멈춤") }
+            if titleGone { mediaPlaying = false; DriveLog.shared.log("음악 멈춤 (제목 없음)") }
+            else {
+                if notPlayingSince == nil { notPlayingSince = Date() }
+                if Date().timeIntervalSince(notPlayingSince!) >= 6 { mediaPlaying = false; DriveLog.shared.log("음악 멈춤") }
+            }
         }
         settleCabin()
         let t = (j["title"] as? String) ?? ""
@@ -501,6 +513,11 @@ final class CarStore: ObservableObject {
         if carAsleep == true { return (true, "차 잠듦(주차)") }
         if carAsleep == false && now.timeIntervalSince(appStartAt) < 25 && lastShift.isEmpty { return (false, "기어 기다리는 중") }
         return (true, "기어 모름(주차로 봄) 마지막 \(lastShift.isEmpty ? "-" : lastShift)")
+    }
+
+    private func latchDriverOut() {
+        if gear != "P" { if driverOut { driverOut = false } ; return }
+        if !driverOut, isOpen(doors[0]) { driverOut = true; DriveLog.shared.log("운전석 내림(P에서 문 열림) → 링 화면은 버튼 먼저") }
     }
 
     func isOpen(_ s: Int) -> Bool { s == 1 || s == 2 || s == 5 }

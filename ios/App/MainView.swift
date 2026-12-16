@@ -226,14 +226,15 @@ struct MainView: View {
     @ViewBuilder private func ringPage(_ L: ClusterLayout) -> some View {
         let art = HaloView.innerAlbum(L)
         // 차 안 버튼은 늘 있음. 음악 재생 중이면 그 위를 자켓이 덮음
-        let covered = store.mediaPlaying
+        // v1.0.20: 제목이 없거나(빈 자켓) P에서 운전석이 내리면 자켓을 치우고 버튼을 보여 줌
+        let covered = store.mediaPlaying && !store.title.isEmpty && !store.driverOut
         let cab = L.cabinArea()
         ZStack(alignment: .topLeading) {
             HaloView(L: L)
             CabinButtons(rect: cab.rect, circle: cab.circle)
                 .opacity(covered ? 0 : 1)
                 .allowsHitTesting(!covered)
-            if store.mediaPlaying {
+            if covered {
                 AlbumView(rect: art, big: art.width > 320, circle: true)
                     .frame(width: art.width, height: art.height)
                     .contentShape(Circle())

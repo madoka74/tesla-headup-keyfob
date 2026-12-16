@@ -302,7 +302,8 @@ enum Mood: Equatable {
         if i.camera { return .camera }
         if i.turn != 0 && moving { return .turn(i.turn) }
         // 벨트: TITA 값은 '누군가 안 맴' 한 비트라 자리를 모름 → 0 (자리 비트가 생기면 1 운전석 2 조수석 4 뒷자리)
-        if i.belt == false && i.kmh > 5 { return .belt(0) }
+        // v1.0.20: 예전엔 5km/h 넘을 때만 → 신호 대기·출발 전(D, 0km/h)에 풀어도 안 나왔음. 이제 P가 아니면(D·R·N 또는 움직임) 바로 보임
+        if i.belt == false && moving { return .belt(0) }
         switch i.gear {
         case "R": return .reverse
         case "D": return waiting ? .waiting : (i.fsd ? .fsd : .drive)
