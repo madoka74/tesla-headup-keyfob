@@ -50,9 +50,11 @@ struct Mouth {
     }
 }
 
-/// 손 하나 (v1.0.17): 동그란 손바닥 + 손가락
+/// 손 하나 (v1.0.18: 만화 장갑 손, 손목이 아래로 흐려짐)
 struct Hand {
-    enum Kind { case palm, wave, stop, point, thumb, fist, peace }
+    /// palm 편 손, wave 흔드는 손, stop 손바닥 내밂, point 검지, thumb 엄지 척, fist 주먹, peace 브이,
+    /// clasp 머리 뒤로 깍지(눈 뒤에 그리고 팔이 바깥으로 길게)
+    enum Kind { case palm, wave, stop, point, thumb, fist, peace, clasp }
     var a: CGFloat = 0                       // 보임 0~1
     var x: CGFloat = 0, y: CGFloat = 0       // 얼굴 가운데 기준 (D 비율)
     var r: CGFloat = 0                       // 돌림(도). 0 = 손가락이 위
@@ -574,8 +576,9 @@ struct FaceView: View {
 }
 
 enum FaceDraw {
-    static let mint = Color(red: 0.42, green: 0.93, blue: 0.84)      // 입·손
-    static let mouthIn = Color(red: 0.07, green: 0.2, blue: 0.2)
+    static let mint = Color(red: 0.42, green: 0.93, blue: 0.84)      // 손·소품
+    static let lip = Color(red: 1.0, green: 0.74, blue: 0.82)        // 입술 (v1.0.18 연한 핑크)
+    static let mouthIn = Color(red: 0.2, green: 0.07, blue: 0.11)
     static let pink = Color(red: 1.0, green: 0.45, blue: 0.62)
     static let tongue = Color(red: 1.0, green: 0.42, blue: 0.52)
     static let sky = Color(red: 0.45, green: 0.75, blue: 1.0)        // 땀·눈물
@@ -619,6 +622,9 @@ enum FaceDraw {
         let wmax = max(amp(p.l.w), amp(p.r.w))
         let sep = D * max(0.56 * p.gap, 0.5 * wmax + 0.07)
 
+        // 머리 뒤로 깍지 낀 손은 눈 뒤에
+        drawHand(g, p.hl, D: D, left: true, now: now, behind: true)
+        drawHand(g, p.hr, D: D, left: false, now: now, behind: true)
         var bottom: CGFloat = 0
         for left in [true, false] {
             var e = left ? p.l : p.r
@@ -839,7 +845,7 @@ enum FaceDraw {
                     inner.fill(Path(CGRect(x: mx - hw, y: y0, width: hw * 2, height: D + abs(ctl - cy0) + m.open * D * 0.13)),
                                with: .color(.white.opacity(Double(min(1, m.teeth)))))
                 }
-                g.stroke(shape, with: .color(mint), style: st)
+                g.stroke(shape, with: .color(lip), style: st)
             } else if m.wave > 0.01 {
                 var w = Path()
                 for i in 0...24 {
@@ -848,56 +854,129 @@ enum FaceDraw {
                     let y = cy0 + (ctl - cy0) * (1 - (2 * u - 1) * (2 * u - 1)) + CGFloat(sin(Double(u) * .pi * 4 + now * 6)) * D * 0.03 * m.wave
                     if i == 0 { w.move(to: CGPoint(x: x, y: y)) } else { w.addLine(to: CGPoint(x: x, y: y)) }
                 }
-                g.stroke(w, with: .color(mint), style: st)
+                g.stroke(w, with: .color(lip), style: st)
             } else {
                 var a = Path()
                 a.move(to: CGPoint(x: mx - hw, y: cy0))
                 a.addQuadCurve(to: CGPoint(x: mx + hw, y: cy0), control: CGPoint(x: mx, y: ctl))
-                g.stroke(a, with: .color(mint), style: st)
+                g.stroke(a, with: .color(lip), style: st)
             }
         }
     }
 
     // MARK: 손
 
-    /// 손가락 (각도, 길이) — 오른손 기준, 엄지는 안쪽(왼쪽)
-    private static func fingers(_ k: Hand.Kind) -> [(Double, CGFloat)] {
+    /// 손 조각: 둥근 막대(양 끝 x0,y0 → x1,y1, 굵기 w)와 둥근 상자(가운데 x,y, 너비 w, 높이 h, 모서리 r).
+    /// 손 크기 u 비율, 오른손 기준(엄지가 안쪽 = 왼쪽), 손가락이 위, 손바닥 가운데가 0,0
+    private enum HP { case bar(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat), box(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) }
+    /// sil = 한 덩어리로 칠하는 몸, lines = 손가락 사이 주름, over = 그 위에 따로 얹는 엄지
+    private struct HandShape { var sil: [HP]; var lines: [[CGPoint]]; var over: [HP] }
+
+    private static let palmBox = HP.box(0, 0.08, 0.58, 0.5, 0.25)
+    private static let fistBox = HP.box(0.02, 0.08, 0.54, 0.48, 0.22)
+    private static func knuckle(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat) -> HP { .box(x, y, w, w, w / 2) }
+
+    /// 편 손: 손가락 넷을 붙여 세우고(spread 만큼 벌림) 엄지는 안쪽 아래에서 비스듬히
+    private static func openHand(_ spread: Double, _ lens: [CGFloat], thumb: Bool = true) -> HandShape {
+        let xs: [CGFloat] = [-0.2, -0.067, 0.067, 0.2], angs = [-3 * spread, -spread, spread, 3 * spread], base: CGFloat = -0.05
+        var sil: [HP] = [], tips: [(CGFloat, CGFloat, CGFloat)] = []
+        for i in 0..<4 {
+            let r = angs[i] * .pi / 180
+            let tx = xs[i] + CGFloat(sin(r)) * lens[i], ty = base - CGFloat(cos(r)) * lens[i]
+            sil.append(.bar(xs[i], base, tx, ty, 0.17)); tips.append((tx, ty, xs[i]))
+        }
+        var lines: [[CGPoint]] = []
+        for i in 0..<3 {
+            let a = tips[i], b = tips[i + 1]
+            lines.append([CGPoint(x: (a.0 + b.0) / 2, y: max(a.1, b.1) + 0.1), CGPoint(x: (a.2 + b.2) / 2, y: -0.02)])
+        }
+        return HandShape(sil: sil + [palmBox], lines: lines, over: thumb ? [.bar(-0.2, 0.16, -0.43, -0.07, 0.17)] : [])
+    }
+
+    private static let shapeOpen = openHand(3.5, [0.36, 0.42, 0.40, 0.32])
+    private static let shapeStop = openHand(1.2, [0.40, 0.46, 0.44, 0.36])
+    private static let shapeClasp = openHand(1.5, [0.36, 0.42, 0.40, 0.32], thumb: false)
+    private static let shapeFist = HandShape(sil: [fistBox] + ([-0.18, -0.06, 0.06, 0.18] as [CGFloat]).map { knuckle($0, -0.12, 0.15) },
+                                             lines: ([-0.12, 0, 0.12] as [CGFloat]).map { [CGPoint(x: $0, y: -0.2), CGPoint(x: $0, y: -0.07)] },
+                                             over: [.bar(-0.25, 0.06, 0.04, 0.13, 0.16)])
+    private static let shapePoint = HandShape(sil: [.bar(-0.15, -0.05, -0.15, -0.64, 0.17), fistBox] + ([0.03, 0.14, 0.24] as [CGFloat]).map { knuckle($0, -0.1, 0.14) },
+                                              lines: [[CGPoint(x: -0.06, y: -0.18), CGPoint(x: -0.04, y: -0.04)], [CGPoint(x: 0.085, y: -0.17), CGPoint(x: 0.085, y: -0.06)],
+                                                      [CGPoint(x: 0.19, y: -0.15), CGPoint(x: 0.19, y: -0.05)]],
+                                              over: [.bar(-0.26, 0.06, 0.02, 0.13, 0.16)])
+    private static let shapeThumb = HandShape(sil: [.bar(-0.17, 0, -0.17, -0.5, 0.19), fistBox],
+                                              lines: ([-0.02, 0.1, 0.22] as [CGFloat]).map { [CGPoint(x: -0.04, y: $0), CGPoint(x: 0.25, y: $0)] } + [[CGPoint(x: -0.06, y: -0.14), CGPoint(x: -0.06, y: 0.1)]],
+                                              over: [])
+    private static let shapePeace = HandShape(sil: [.bar(-0.12, -0.05, -0.24, -0.62, 0.17), .bar(0.04, -0.05, 0.13, -0.64, 0.17), fistBox] + ([0.15, 0.25] as [CGFloat]).map { knuckle($0, -0.08, 0.14) },
+                                              lines: [[CGPoint(x: 0.2, y: -0.14), CGPoint(x: 0.2, y: -0.04)]],
+                                              over: [.bar(-0.25, 0.08, 0.1, 0.03, 0.16)])
+
+    private static func handShape(_ k: Hand.Kind) -> HandShape {
         switch k {
-        case .palm, .wave: return [(-34, 1.55), (-12, 1.75), (10, 1.7), (32, 1.45), (-82, 1.15)]
-        case .stop: return [(-14, 1.7), (-4, 1.85), (6, 1.8), (16, 1.6), (-70, 1.1)]
-        case .point: return [(0, 2.1), (-62, 0.85)]
-        case .thumb: return [(0, 1.6)]
-        case .fist: return [(-60, 0.75)]
-        case .peace: return [(-14, 1.85), (14, 1.85), (-62, 0.85)]
+        case .palm, .wave: return shapeOpen
+        case .stop: return shapeStop
+        case .clasp: return shapeClasp
+        case .fist: return shapeFist
+        case .point: return shapePoint
+        case .thumb: return shapeThumb
+        case .peace: return shapePeace
         }
     }
 
-    private static func drawHand(_ ctx: GraphicsContext, _ h: Hand, D: CGFloat, left: Bool, now: Double) {
-        guard h.a > 0.01 else { return }
-        let pr = D * 0.15 * (0.6 + 0.4 * h.a)
-        let r = Double(h.r) + (h.k == .wave ? sin(now * 9) * 18 : 0)
+    /// 손 조각 하나를 칠함. extra > 0이면 그만큼 바깥으로 두툼하게(배경색 테두리용)
+    private static func handPart(_ g: GraphicsContext, _ p: HP, _ u: CGFloat, _ col: Color, _ extra: CGFloat) {
+        switch p {
+        case let .bar(x0, y0, x1, y1, w):
+            var a = Path()
+            a.move(to: CGPoint(x: x0 * u, y: y0 * u))
+            a.addLine(to: CGPoint(x: x1 * u, y: y1 * u))
+            g.stroke(a, with: .color(col), style: StrokeStyle(lineWidth: w * u + 2 * extra, lineCap: .round))
+        case let .box(x, y, w, h, r):
+            let b = Path(roundedRect: CGRect(x: (x - w / 2) * u, y: (y - h / 2) * u, width: w * u, height: h * u), cornerRadius: r * u)
+            if extra > 0 { g.stroke(b, with: .color(col), style: StrokeStyle(lineWidth: 2 * extra, lineJoin: .round)) }
+            g.fill(b, with: .color(col))
+        }
+    }
+
+    /// 만화 장갑 손 (v1.0.18): 배경색 테두리로 덩어리를 또렷하게, 손가락 사이는 가는 주름, 손목은 아래로 흐려짐.
+    /// clasp(머리 뒤로 깍지)는 behind = true일 때만(눈보다 먼저) 그림
+    private static func drawHand(_ ctx: GraphicsContext, _ h: Hand, D: CGFloat, left: Bool, now: Double, behind: Bool = false) {
+        guard h.a > 0.01, (h.k == .clasp) == behind else { return }
+        let u = D * 0.6 * (0.7 + 0.3 * h.a)
+        let ol: CGFloat = 0.07, bg = Palette.bg
+        let sh = handShape(h.k)
         var outer = ctx
         outer.opacity = Double(min(1, h.a))
         outer.translateBy(x: h.x * D, y: h.y * D)
-        outer.rotate(by: .degrees(r))
+        outer.rotate(by: .degrees(Double(h.r)))
         if left { outer.scaleBy(x: -1, y: 1) }
+        if h.k == .wave {
+            // 손목을 축으로 흔듦
+            outer.translateBy(x: 0, y: 0.4 * u)
+            outer.rotate(by: .degrees(sin(now * 9) * 16))
+            outer.translateBy(x: 0, y: -0.4 * u)
+        }
         outer.drawLayer { g in
-            let st = StrokeStyle(lineWidth: pr * 0.6, lineCap: .round)
-            for (ang, ln) in fingers(h.k) {
-                let a = ang * .pi / 180
-                var f = Path()
-                f.move(to: .zero)
-                f.addLine(to: CGPoint(x: CGFloat(sin(a)) * ln * pr, y: -CGFloat(cos(a)) * ln * pr))
-                g.stroke(f, with: .color(mint), style: st)
-            }
-            g.fill(Path(ellipseIn: CGRect(x: -pr, y: -pr, width: pr * 2, height: pr * 2)), with: .color(mint))
-            if h.k == .fist || h.k == .thumb || h.k == .point {
+            // 손목 (깍지는 팔꿈치 쪽으로 길게)
+            let L: CGFloat = h.k == .clasp ? 1.25 : 0.68
+            var w = Path()
+            w.move(to: CGPoint(x: 0, y: 0.25 * u))
+            w.addLine(to: CGPoint(x: 0, y: L * u))
+            let s0 = CGPoint(x: 0, y: 0.25 * u), s1 = CGPoint(x: 0, y: (L + 0.04) * u)
+            g.stroke(w, with: .linearGradient(Gradient(colors: [bg, bg.opacity(0)]), startPoint: s0, endPoint: s1),
+                     style: StrokeStyle(lineWidth: (0.28 + 2 * ol) * u, lineCap: .round))
+            g.stroke(w, with: .linearGradient(Gradient(colors: [mint.opacity(0.9), mint.opacity(0)]), startPoint: s0, endPoint: s1),
+                     style: StrokeStyle(lineWidth: 0.28 * u, lineCap: .round))
+            for p in sh.sil { handPart(g, p, u, bg, ol * u) }
+            for p in sh.sil { handPart(g, p, u, mint, 0) }
+            for ln in sh.lines {
                 var l = Path()
-                for i in 0..<3 {
-                    l.move(to: CGPoint(x: pr * 0.25, y: -pr * 0.5 + CGFloat(i) * pr * 0.42))
-                    l.addLine(to: CGPoint(x: pr * 0.75, y: -pr * 0.5 + CGFloat(i) * pr * 0.42))
-                }
-                g.stroke(l, with: .color(Color(red: 0.2, green: 0.55, blue: 0.5)), style: StrokeStyle(lineWidth: pr * 0.12, lineCap: .round))
+                l.move(to: CGPoint(x: ln[0].x * u, y: ln[0].y * u))
+                for q in ln.dropFirst() { l.addLine(to: CGPoint(x: q.x * u, y: q.y * u)) }
+                g.stroke(l, with: .color(bg), style: StrokeStyle(lineWidth: 0.045 * u, lineCap: .round))
+            }
+            for p in sh.over {
+                handPart(g, p, u, bg, ol * 0.8 * u)
+                handPart(g, p, u, mint, 0)
             }
         }
     }

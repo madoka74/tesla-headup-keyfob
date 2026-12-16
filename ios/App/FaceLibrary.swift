@@ -6,7 +6,7 @@ import SwiftUI
 // 고정 아이콘(카메라·차 문·벨트·번개·화살표)과 말풍선은 안 씀. 떠다니는 것(음표·하트·땀 등)은 표정만으로 부족할 때만
 // 규칙: 웃는 눈은 반달 눈동자(smile) 또는 감은 웃음 눈(arc, ∩ 선). 눈 아래 반원은 안 씀
 //       위 눈꺼풀은 안 깎거나 0.28 이상 확실히, 기울기는 그때만
-// 손 자리: 얼굴 가운데 기준 눈 지름(D) 비율. 오른쪽 손 기준으로 적고 hand(k, …)의 k가 −1이면 왼쪽 손으로 뒤집힘
+// 손 자리: 손바닥 가운데, 얼굴 가운데 기준 눈 지름(D) 비율. 손 크기는 D의 0.6쯤(v1.0.18). 오른쪽 손 기준으로 적고 hand(k, …)의 k가 −1이면 왼쪽 손으로 뒤집힘
 // 시각은 초. 되풀이 동작은 끝나면 처음 모양으로 부드럽게 돌아가 다시 시작함
 
 /// 문·벨트에서 어느 자리 쪽을 볼지 (운전석 = 왼쪽, 조수석 = 오른쪽, 뒤쪽이 끼면 가운데)
@@ -100,8 +100,8 @@ enum FaceLibrary {
 
     static let fsd: [Clip] = [
         Clip("편안히 앞", [(0, o.lids(0.3).mouth(0.3, w: 0.8)), (2.5, o.lids(0.3).eyes(0.15).mouth(0.3, w: 0.8)), (5, o.lids(0.3).eyes(-0.12, 0.05).mouth(0.4, w: 0.8))]),
-        Clip("머리 뒤로 깍지", [(0, o.lids(0.3).mouth(0.6).hands(.palm, 1.3, -0.55, -150)), (3, o.lids(0.35).mouth(0.6).tilt(-5).hands(.palm, 1.3, -0.6, -150)),
-                          (6, o.lids(0.3).mouth(0.6).tilt(5).hands(.palm, 1.3, -0.55, -150))]),
+        Clip("머리 뒤로 깍지", [(0, o.lids(0.3).mouth(0.6).hands(.clasp, 0.75, -0.42, -55)), (3, o.lids(0.35).mouth(0.6).tilt(-5).hands(.clasp, 0.75, -0.45, -55)),
+                          (6, o.lids(0.3).mouth(0.6).tilt(5).hands(.clasp, 0.75, -0.42, -55))]),
         Clip("커피 한 모금", [(0, o.look(0.5, 0.3).mouth(0.3)), (1.5, o.look(0.5, 0.3).oh(0.25).mouthAt(0.15, 0)), (2.5, o.arc(1).mouth(0.7).blush(0.6)),
                          (4.5, o.arc(1).mouth(0.7).blush(0.6)), (5.3, o.mouth(0.5))]).fx(.cup),
         Clip("선글라스", [(0, o.mouth(0.5).mouthAt(0.12, 0)), (2, o.mouth(0.6).mouthAt(0.12, 0).hand(1, .thumb, 1.45, 0.45, 10)),
@@ -145,13 +145,13 @@ enum FaceLibrary {
 
     static let waiting: [Clip] = [
         Clip("두리번", [(0, o.mouth(0, w: 0.7)), (1.2, o.look(-0.7).mouth(0, w: 0.7)), (2.6, o.look(-0.7).oh(0.2)), (3.2, o.look(0.7).mouth(0, w: 0.7)), (4.6, o.look(0.7).oh(0.2)), (5.4, o.mouth(0, w: 0.7))]),
-        Clip("손가락 톡톡", [(0, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.45, 0.55, 100)), (0.3, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.45, 0.45, 80)),
-                        (0.6, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.45, 0.55, 100)), (0.9, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.45, 0.45, 80))]),
-        Clip("하품 손으로 가림", [(0, o.mouth(0.2)), (1.5, o.lids(0.6, 0.3).oh(0.8)), (2.2, o.sq(1).oh(1).hand(-1, .palm, 0.45, 0.95, -30)), (3.2, o.sq(1).oh(0.8).hand(-1, .palm, 0.45, 0.95, -30)),
+        Clip("손가락 톡톡", [(0, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.4, 0.55, 175)), (0.3, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.4, 0.68, 175)),
+                        (0.6, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.4, 0.55, 175)), (0.9, o.lids(0.4).eyes(0.6, 0.3).mouth(-0.1, w: 0.6).hand(1, .point, 1.4, 0.68, 175))]),
+        Clip("하품 손으로 가림", [(0, o.mouth(0.2)), (1.5, o.lids(0.6, 0.3).oh(0.8)), (2.2, o.sq(1).oh(1).hand(-1, .stop, 0.05, 1.0, -15)), (3.2, o.sq(1).oh(0.8).hand(-1, .stop, 0.05, 1.0, -15)),
                            (3.8, o.lids(0.3).mouth(0.2)), (6, o.lids(0.3).mouth(0.2))]).fx(.dozeZ),
         Clip("볼 부풀리기", [(0, o.eyes(0, -0.5).mouth(-0.1, w: 0.4).blush(1)), (1.5, o.eyes(0.3, -0.6).mouth(-0.1, w: 0.4).blush(1).big(1.05)),
                          (3, o.eyes(-0.3, -0.6).mouth(-0.1, w: 0.4).blush(1))]),
-        Clip("턱 괴기", [(0, o.lids(0.45).tilt(-8).at(-0.05, 0.03).wavy(0.6).hand(-1, .fist, 0.55, 1.2, 0)), (3, o.lids(0.5).tilt(-10).at(-0.05, 0.05).wavy(0.6).eyes(0.3, 0.1).hand(-1, .fist, 0.55, 1.22, 0))]),
+        Clip("턱 괴기", [(0, o.lids(0.45).tilt(-8).at(-0.05, 0.03).wavy(0.6).hand(-1, .fist, 0.38, 1.12, 10)), (3, o.lids(0.5).tilt(-10).at(-0.05, 0.05).wavy(0.6).eyes(0.3, 0.1).hand(-1, .fist, 0.38, 1.14, 10))]),
         Clip("박자 맞추기", [(0, o.smile(0.8).tilt(-5).mouth(0.6, 0.2, w: 0.6)), (0.5, o.smile(0.8).tilt(5).mouth(0.6, 0.05, w: 0.7)), (1, o.smile(0.8).tilt(-5).mouth(0.6, 0.2, w: 0.6))])
             .fx(.notes).needsMusic(),
     ]
@@ -215,7 +215,7 @@ enum FaceLibrary {
     // MARK: 후진 R — 아래 테두리 빨강, 고개를 돌려 어깨 너머로 뒤를 봄 (back)
 
     static let reverse: [Clip] = [
-        Clip("어깨 너머로", [(0, o.mouth(0.1, w: 0.7)), (0.7, o.back(1).oh(0.25).hand(1, .palm, 1.25, 0.8, 70)), (2.8, o.back(1).oh(0.3).hand(1, .palm, 1.25, 0.8, 70)),
+        Clip("어깨 너머로", [(0, o.mouth(0.1, w: 0.7)), (0.7, o.back(1).oh(0.25)), (2.8, o.back(1).oh(0.3)),
                          (3.4, o.mouth(0.1, w: 0.7)), (4.1, o.back(-1).oh(0.25)), (6.2, o.back(-1).oh(0.3)), (6.8, o.mouth(0.1, w: 0.7))]),
         Clip("오라이~", [(0, o.back(1).mouth(0.5, 0.35, w: 0.7).hand(-1, .wave, 1.35, 0.35, 0)), (0.5, o.back(1).mouth(0.5, 0.1, w: 0.7).hand(-1, .wave, 1.35, 0.3, 0)),
                          (1, o.back(1).mouth(0.5, 0.35, w: 0.7).hand(-1, .wave, 1.35, 0.35, 0)), (1.5, o.back(1).mouth(0.5, 0.1, w: 0.7).hand(-1, .wave, 1.35, 0.3, 0))]),
@@ -283,16 +283,16 @@ enum FaceLibrary {
         Clip("카드 힐끗", [(0, o.wavy(0.8)), (1, o.look(-0.8).wavy(0.8)), (2.5, o.look(-0.8).wavy(0.8)), (3.2, o.wavy(0.8)), (5, o.wavy(0.8))]),
         Clip("조심 땀", [(0, o.lids(0.3).angry(-0.25).brows(-0.5, 0.2).wavy()), (2, o.lids(0.32).angry(-0.25).eyes(0, 0.2).brows(-0.5, 0.2).wavy())]).fx(.sweat),
         Clip("속도 확인", [(0, o.mouth(0.1)), (1, o.eyes(0, 0.75).oh(0.25)), (2.2, o.eyes(0, 0.75).oh(0.25)), (2.8, o.mouth(0.1)), (4.5, o.mouth(0.1))]),
-        Clip("쉿", [(0, o.look(0.6, -0.1).mouth(0, w: 0.5).hand(1, .point, 0.12, 1.05, 0)), (2, o.look(-0.5, -0.1).mouth(0, w: 0.5).hand(1, .point, 0.12, 1.05, 0))]),
+        Clip("쉿", [(0, o.look(0.6, -0.1).mouth(-0.1, w: 0.9).hand(1, .point, 0.12, 1.1, 0)), (2, o.look(-0.5, -0.1).mouth(-0.1, w: 0.9).hand(1, .point, 0.12, 1.1, 0))]),
         Clip("숨 죽이기", [(0, o.lids(0.3).pupil(0.8).mouth(-0.1, w: 0.4).blush(0.6)), (2, o.lids(0.3).pupil(0.8).eyes(0, 0.3).mouth(-0.1, w: 0.4).blush(0.6))]),
     ].map { $0.fixed() }
 
     // MARK: 과속 — 테두리 전체 빨강. 조금(10km/h 미만)은 느린 숨쉬기 + 달래는 얼굴, 많이(10 이상)는 빠른 깜빡임 + 화난 빨간 눈
 
     static let speedingMild: [Clip] = [
-        Clip("천천히~", [(0, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.15, w: 0.6).hands(.palm, 1.5, 0.35, 180)),
-                         (0.6, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.05, w: 0.6).hands(.palm, 1.5, 0.55, 180)),
-                         (1.2, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.15, w: 0.6).hands(.palm, 1.5, 0.35, 180))]),
+        Clip("천천히~", [(0, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.15, w: 0.6).hands(.palm, 1.3, 0.8, -95)),
+                         (0.6, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.05, w: 0.6).hands(.palm, 1.3, 0.95, -95)),
+                         (1.2, o.angry(-0.3).lids(0.3).brows(-0.5, 0.2).mouth(-0.2, 0.15, w: 0.6).hands(.palm, 1.3, 0.8, -95))]),
         Clip("흘겨보기", [(0, o.lids(0.45).angry(0.35).eyes(-0.7).brows(0.5).mouth(-0.4, w: 0.6).mouthAt(-0.1, 0)), (2, o.lids(0.5).angry(0.35).eyes(-0.75, 0.1).brows(0.5).mouth(-0.4, w: 0.6).mouthAt(-0.1, 0))])
             .fx(.sweat),
         Clip("절레절레", [(0, o.lids(0.3).angry(-0.3).at(-0.07, 0).brows(-0.5, 0.2).mouth(-0.5, w: 0.7)), (0.35, o.lids(0.3).angry(-0.3).at(0.07, 0).brows(-0.5, 0.2).mouth(-0.5, w: 0.7)),
@@ -313,7 +313,7 @@ enum FaceLibrary {
         let s = beltLook(seats)
         return [
             Clip("벨트!", seat(s) { x, y in o.look(x, y).lids(0.3).angry(0.25).brows(0.5).mouth(-0.3, 0.25, w: 0.7).hand(sgn(x), .point, 1.45, 0.45, 120) }).fx(.exclaim),
-            Clip("부탁해요", seat(s) { x, y in o.look(x, y).angry(-0.35).lids(0.3).pupil(1.3).brows(-0.6, 0.3).mouth(-0.2, w: 0.5).hands(.palm, 0.55, 1.15, -12) }).fx([.sweat, .shine]),
+            Clip("부탁해요", seat(s) { x, y in o.look(x, y).angry(-0.35).lids(0.3).pupil(1.3).brows(-0.6, 0.3).mouth(-0.2, w: 0.5).hands(.stop, 0.17, 1.05, -8) }).fx([.sweat, .shine]),
             Clip("어? 안 맸네", seat(s) { x, y in o.look(x, y).big(1.12).pupil(0.8).oh(0.45).brows(-0.3, 0.6) }).fx(.question),
         ].map { $0.fixed() }
     }
@@ -343,7 +343,7 @@ enum FaceLibrary {
 
     /// P에서 D로
     static let depart: [Clip] = [
-        Clip("출발!", [(0, o), (0.3, o.big(1.15).oh(0.5)), (0.9, o.arc(1).laugh(0.6).hand(1, .fist, 1.4, -0.2, 0)), (2.2, o.arc(1).laugh(0.6).hand(1, .fist, 1.45, -0.35, 0))]).fx(.sparkle),
+        Clip("출발!", [(0, o), (0.3, o.big(1.15).oh(0.5)), (0.9, o.arc(1).laugh(0.6).hand(1, .fist, 1.4, -0.35, -10)), (2.2, o.arc(1).laugh(0.6).hand(1, .fist, 1.45, -0.55, -10))]).fx(.sparkle),
         Clip("신나서 통통", [(0, o.smile(1).laugh(0.5)), (0.25, o.smile(1).laugh(0.6).big(1.08).at(0, -0.12).hands(.palm, 1.45, -0.3, 20)), (0.5, o.smile(1).laugh(0.5)),
                          (0.75, o.smile(1).laugh(0.6).big(1.08).at(0, -0.12).hands(.palm, 1.45, -0.3, 20)), (1.6, o.mouth(0.5))]),
         Clip("앞으로 각오", [(0, o), (0.5, o.angry(0.2).lids(0.3).brows(0.5).grin(0.7).hand(1, .fist, 1.45, 0.3, 0)), (1.8, o.angry(0.2).lids(0.3).eyes(0, -0.1).brows(0.5).grin(0.7).hand(1, .fist, 1.45, 0.2, 0))]),
@@ -373,7 +373,7 @@ enum FaceLibrary {
 
     /// 상향등 켬
     static let dazzle: [Clip] = [
-        Clip("눈부셔", [(0, o.sq(1).wavy().hand(1, .palm, 0.9, -0.72, -90)), (1.5, o.sq(1).wavy().hand(1, .palm, 0.85, -0.7, -95))]).fx(.sparkle),
+        Clip("눈부셔", [(0, o.sq(1).wavy().hand(1, .palm, 0.55, -0.6, -90)), (1.5, o.sq(1).wavy().hand(1, .palm, 0.5, -0.58, -95))]).fx(.sparkle),
         Clip("선글라스 착", [(0, o.mouth(0.5).mouthAt(0.12, 0)), (1, o.mouth(0.6).mouthAt(0.12, 0)), (2, o.mouth(0.6).mouthAt(0.12, 0))]).fx(.shades),
     ].map { $0.once().noBlink() }
 
