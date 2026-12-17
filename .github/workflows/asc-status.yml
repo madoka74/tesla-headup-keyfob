@@ -27,5 +27,12 @@ jobs:
               pv = inc.get(("preReleaseVersions", (rel["preReleaseVersion"]["data"] or {}).get("id")), {})
               bd = inc.get(("buildBetaDetails", (rel["buildBetaDetail"]["data"] or {}).get("id")), {})
               print(pv.get("version"), a["version"], a["uploadedDate"], "processing=" + a["processingState"],
-                    "expired=" + str(a["expired"]), "internal=" + str(bd.get("internalBuildState")), "external=" + str(bd.get("externalBuildState")))
+                    "expired=" + str(a["expired"]), "internal=" + str(bd.get("internalBuildState")), "external=" + str(bd.get("externalBuildState")), "encryption=" + str(a.get("usesNonExemptEncryption")))
+          b = r["data"][0]
+          d = requests.get(B + "/builds/" + b["id"] + "/buildBetaDetail", headers=H)
+          print("newest beta detail:", d.status_code, (d.json().get("data") or {}).get("attributes"), d.json().get("errors"))
+          g = requests.get(B + "/builds/" + b["id"] + "/betaGroups", headers=H)
+          print("newest groups:", g.status_code, [x["attributes"]["name"] for x in g.json().get("data", [])])
+          g2 = requests.get(B + "/builds/" + r["data"][1]["id"] + "/betaGroups", headers=H)
+          print("previous groups:", g2.status_code, [x["attributes"]["name"] for x in g2.json().get("data", [])])
           PY
