@@ -1,0 +1,31 @@
+# App Store Connect에 올라간 빌드가 처리됐는지 보기 (손으로 돌림, 비밀값은 출력 안 함)
+name: TestFlight 빌드 상태
+on: workflow_dispatch
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 최근 빌드 처리 상태
+        env:
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          pip install -q pyjwt cryptography requests
+          python3 - <<'PY'
+          import os, time, jwt, requests
+          tok = jwt.encode({"iss": os.environ["ISS"], "iat": int(time.time()), "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
+                           os.environ["P8"], algorithm="ES256", headers={"kid": os.environ["KID"], "typ": "JWT"})
+          H = {"Authorization": "Bearer " + tok}
+          B = "https://api.appstoreconnect.apple.com/v1"
+          app = requests.get(B + "/apps", params={"filter[bundleId]": "com.blankishworks.tesla-headup-keyfob"}, headers=H).json()["data"][0]["id"]
+          r = requests.get(B + "/builds", params={"filter[app]": app, "sort": "-uploadedDate", "limit": 5,
+                           "include": "preReleaseVersion,buildBetaDetail"}, headers=H).json()
+          inc = {(i["type"], i["id"]): i["attributes"] for i in r.get("included", [])}
+          for b in r["data"]:
+              a = b["attributes"]; rel = b["relationships"]
+              pv = inc.get(("preReleaseVersions", (rel["preReleaseVersion"]["data"] or {}).get("id")), {})
+              bd = inc.get(("buildBetaDetails", (rel["buildBetaDetail"]["data"] or {}).get("id")), {})
+              print(pv.get("version"), a["version"], a["uploadedDate"], "processing=" + a["processingState"],
+                    "expired=" + str(a["expired"]), "internal=" + str(bd.get("internalBuildState")), "external=" + str(bd.get("externalBuildState")))
+          PY
