@@ -7,7 +7,7 @@ struct SettingsCard: View {
     @State private var keyMsg = ""
     @State private var showFacePreview = false
     @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
-    @State private var themeOpen = false     // 얼굴 테마 목록 펼침
+    @State private var themeOpen = false     // 캐릭터 테마 목록 펼침
     @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
     @FocusState private var vinFocus: Bool
 
@@ -83,11 +83,11 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            // 얼굴 테마 (v1.0.21): 지금은 왕눈이 하나. 버튼 설정처럼 카드 안에 목록을 펼침
+            // 캐릭터 테마 (v1.0.21): 지금은 왕눈이 하나. 버튼 설정처럼 카드 안에 목록을 펼침
             VStack(spacing: 0) {
                 let cur = FaceTheme(rawValue: themeID) ?? .bigEyes
                 HStack {
-                    Text("얼굴 테마").font(.system(size: 14, weight: .medium))
+                    Text("캐릭터 테마").font(.system(size: 14, weight: .medium))
                     Spacer()
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { themeOpen.toggle() }
@@ -218,7 +218,7 @@ struct SettingsCard: View {
         .padding(16)
         }
         .onAppear { vinInput = store.vin }
-        .fullScreenCover(isPresented: $showFacePreview) { FacePreview() }
+        .fullScreenCover(isPresented: $showFacePreview) { FacePreview().keepLandscape() }
     }
 
     private func row<V: View>(_ title: String, @ViewBuilder _ value: () -> V) -> some View {

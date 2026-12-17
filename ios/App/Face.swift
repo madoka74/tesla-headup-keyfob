@@ -4,7 +4,7 @@ import SwiftUI
 // v1.0.21 구조: 상황마다 동작을 통째로 만들어 두지 않고, 따로 만든 요소를 그때그때 섞어 씀
 //   1) 감정(가운데 기본 동작, 감정마다 여러 개) — 상황마다 감정 후보가 여럿이고 그중 무작위
 //   2) 방향 보기(위·아래·왼쪽·오른쪽·뒤, 방향마다 여러 개) — 방향 신호가 있으면 감정보다 먼저. 방향끼리는 같은 순위, 여럿이면 번갈아 봄
-//   3) 아이템(커피·선글라스·헤드폰·음표·하트·타이머·돋보기·달·바람·색종이) — 상황마다 후보에서 무작위로 덮어 그림
+//   3) 아이템(커피·선글라스·이어폰·음표·하트·타이머·돋보기·달·바람·색종이) — 상황마다 후보에서 무작위로 덮어 그림
 //   4) 테두리(위·아래·왼쪽·오른쪽 따로) — 변마다 순위가 높은 빛: 없음 < 파랑 = 초록 < 노랑 < 빨강, 깜빡임 3단계
 //   5) 배경 — 속도 6단계 바람선, 문·창문 열린 쪽 옆바람, 잠들면 별
 // 테마: 지금은 '왕눈이' 하나 (FaceTheme). 다른 테마는 그리는 쪽(FaceDraw)과 요소 목록을 바꿔 끼우면 됨
@@ -171,7 +171,7 @@ struct FX: OptionSet {
     static let spiral = FX(rawValue: 1 << 15)     // 빙글 눈동자
     static let cup = FX(rawValue: 1 << 16)        // 김 나는 컵
     static let shades = FX(rawValue: 1 << 17)     // 선글라스
-    static let phones = FX(rawValue: 1 << 18)     // 헤드폰
+    static let phones = FX(rawValue: 1 << 18)     // 이어폰 (v1.0.22, 예전 헤드폰)
     static let glass = FX(rawValue: 1 << 19)      // 돋보기
     static let moon = FX(rawValue: 1 << 20)       // 초승달 (잠) v1.0.19
     static let confetti = FX(rawValue: 1 << 21)   // 색종이 (신남·출발)
@@ -298,13 +298,6 @@ enum Situation: String {
     case turn = "깜빡이", belt = "벨트 풂", reverse = "후진", waiting = "신호 대기", fsd = "FSD 주행", drive = "직접 운전"
     case neutral = "중립", door = "문 열림", charging = "충전 중", asleep = "잠듦", parked = "주차"
 
-    /// 이벤트 반응(출발·FSD 켬 등)을 끼워도 되는 느긋한 상황
-    var calm: Bool {
-        switch self {
-        case .reverse, .waiting, .fsd, .drive, .neutral, .door, .parked, .charging, .asleep: return true
-        default: return false
-        }
-    }
     /// 급한 상황: 동작이 빨리 바뀜
     var urgent: Bool {
         switch self {
@@ -326,8 +319,8 @@ enum Situation: String {
 
 /// 눈이 볼 방향. 방향끼리는 같은 순위라 여럿이면 번갈아 봄 [기본 < 위 = 아래 = 왼쪽 = 오른쪽 = 뒤]
 enum Dir: Int, CaseIterable {
-    case up, down, left, right, back
-    var name: String { ["위", "아래", "왼쪽", "오른쪽", "뒤"][rawValue] }
+    case up, down, left, right       // v1.0.22: '뒤'는 '아래'에 합침 (화면 아래 = 차 뒤쪽: 후진·뒷문·트렁크)
+    var name: String { ["위", "아래", "왼쪽", "오른쪽"][rawValue] }
 }
 
 /// 화면 테두리의 변
@@ -420,10 +413,11 @@ struct FaceScene {
         func dir(_ v: Int) -> Dir { v < 0 ? .left : .right }
         func side(_ v: Int) -> Sides { v < 0 ? .left : .right }
 
-        // 바탕 (1단계 느린 숨쉬기)
-        if i.fsd && i.gear == "D" { g.add(.all, .blue, 1) }
+        // 바탕 (1단계 느린 숨쉬기). 모든 신호를 변마다 겹침: 한 변에 둘이면 순위 높은 색(Glow.beats)
+        // v1.0.22: FSD는 P만 아니면 늘 (자동 주차 후진에서도 파랑이 남고 아래만 빨강). 전엔 D일 때만이라 후진에서 사라졌음
+        if i.fsd && i.gear != "P" && !i.gear.isEmpty { g.add(.all, .blue, 1) }
         if i.charging { g.add(.all, .green, 1) }
-        if i.gear == "R" { g.add(.bottom, .red, 1); look(.back) }
+        if i.gear == "R" { g.add(.bottom, .red, 1); look(.down) }
         let door = moving ? 0 : (i.door ?? 0)
         if door & 1 != 0 { g.add(.left, .yellow, 1); look(.left) }
         if door & 2 != 0 { g.add(.right, .yellow, 1); look(.right) }
@@ -471,9 +465,6 @@ struct FaceScene {
     }
 }
 
-/// 한 번만 하는 반응
-enum FaceEvent { case depart, fsdOn, fsdOff, relief, dazzle, chargeOn, chargeOff }
-
 // MARK: 고르고 겹치기
 
 final class FaceDirector {
@@ -481,7 +472,7 @@ final class FaceDirector {
 
     struct Frame {
         var pose = Pose()
-        var marks: FX = []                    // 감정·반응 동작이 가진 표시 (물음표·땀·눈물·색종이 등)
+        var marks: FX = []                    // 감정 동작이 가진 표시 (물음표·땀·눈물·색종이 등)
         var items: FX = []                    // 아이템 (커피·선글라스 등)
         var itemsA = 1.0                      // 아이템이 나타난 정도 0~1
         var oldItems: FX = []                 // 사라지는 중인 아이템
@@ -507,8 +498,6 @@ final class FaceDirector {
     private var from: Pose?
     private var fromAt = Date.distantPast
     private var fade = 0.35
-    private var pending: (FaceEvent, Date)?
-    private var prev: FaceInput?
     private var stoppedSince: Date?
     private var blinkAt = Date().addingTimeInterval(2)
     private var lastBase = Pose()
@@ -531,46 +520,29 @@ final class FaceDirector {
     private var speedK = 0.0
     private var flow = 0.0
 
-    /// 기어가 바뀐 순간 (페이지가 바뀌는 중이라 화면이 아직 없을 수 있어 따로 받음)
-    func noteGear(from old: String, to new: String) {
-        if new == "D" && old == "P" { pending = (.depart, Date()) }
-    }
-
     func frame(_ now: Date, _ i: FaceInput) -> Frame {
         let gapSec = now.timeIntervalSince(lastNow)
         let dt = min(0.1, max(0, gapSec))
         lastNow = now
-        // 링 화면에 있다 돌아오면 그사이 바뀐 것은 반응하지 않음 (돌아오자마자 엉뚱한 반응 방지)
-        if gapSec > 1 { prev = nil }
         // 신호 대기: D에서 1초 넘게 멈춤 (v1.0.16, TITA에 신호등 신호가 없어 멈춘 시간으로 봄)
         if i.gear == "D" && i.kmh < 1 { if stoppedSince == nil { stoppedSince = now } } else { stoppedSince = nil }
         let waiting = stoppedSince.map { now.timeIntervalSince($0) > 1 } ?? false
         let sc = FaceScene.of(i, waiting: waiting)
         let s = sc.sit
 
-        if let p = prev {
-            if !p.fsd && i.fsd { pending = (.fsdOn, now) }
-            else if p.fsd && !i.fsd && i.gear == "D" { pending = (.fsdOff, now) }
-            if (p.camera && !i.camera && !i.speeding) || (p.speeding && !i.speeding) { pending = (.relief, now) }
-            if !p.highBeam && i.highBeam { pending = (.dazzle, now) }
-            if !p.charging && i.charging { pending = (.chargeOn, now) }
-            else if p.charging && !i.charging { pending = (.chargeOff, now) }
-        }
-        prev = i
-        if let pd = pending, now.timeIntervalSince(pd.1) > 4 { pending = nil }   // 오래된 반응은 버림
+        // v1.0.22: 따로 끼어들던 '반응'(출발·FSD 켬/끔·안도·눈부심·충전)은 없앰. 상황이 바뀌면 아래에서 새 상황의 감정을 바로 다시 고름
 
         // 1) 감정 (가운데 기본 동작)
         if s != sit {
             sit = s
             recent.removeAll()
-            if !playPending(now, s) { startEmotion(sc, i, now) }
+            startEmotion(sc, i, now)
         } else if let r = run {
             let t = now.timeIntervalSince(r.start) * r.speed
             if !r.clip.loop && t >= r.clip.length + 0.6 {
-                if !playPending(now, s) { startEmotion(sc, i, now) }
-            } else if r.clip.loop {
-                if playPending(now, s) {
-                } else if now >= swapAt { startEmotion(sc, i, now) }
+                startEmotion(sc, i, now)
+            } else if r.clip.loop && now >= swapAt {
+                startEmotion(sc, i, now)
             }
         } else {
             startEmotion(sc, i, now)
@@ -632,16 +604,6 @@ final class FaceDirector {
         f.inset = inset
         f.label = "\(s.rawValue) · \(emoName) · \(r.clip.name)" + (look.map { sc.dirs.isEmpty ? "" : " · \($0.dir.name): \($0.clip.name)" } ?? "")
         return f
-    }
-
-    private func playPending(_ now: Date, _ s: Situation) -> Bool {
-        guard let pd = pending, s.calm else { return false }
-        pending = nil
-        let all = FaceLibrary.event(pd.0)
-        guard let c = all.filter({ !recent.contains($0.name) }).randomElement() ?? all.first else { return false }
-        emoName = "반응"
-        start(c, now, s)
-        return true
     }
 
     /// 상황의 감정 후보 중 무작위로 하나, 그 감정의 동작 중 무작위로 하나. 아이템도 이때 다시 고름
@@ -714,7 +676,7 @@ final class FaceDirector {
 
 // MARK: 테마 (v1.0.21)
 
-/// 얼굴 테마. 설정 → '얼굴 테마'에서 고름 (지금은 왕눈이 하나)
+/// 캐릭터 테마. 설정 → '캐릭터 테마'에서 고름 (지금은 왕눈이 하나)
 enum FaceTheme: String, CaseIterable, Identifiable {
     case bigEyes
     var id: String { rawValue }
@@ -755,7 +717,7 @@ struct FaceView: View {
 }
 
 enum FaceDraw {
-    static let mint = Color(red: 0.42, green: 0.93, blue: 0.84)      // 소품 (헤드폰)
+    static let mint = Color(red: 0.42, green: 0.93, blue: 0.84)      // 소품
     static let eyeWhite = Color(red: 0.96, green: 0.95, blue: 0.92)  // 흰 눈 (v1.0.19, 살짝 따뜻한 흰색)
     static let lip = Color(red: 1.0, green: 0.74, blue: 0.82)        // 입술 (v1.0.18 연한 핑크)
     static let mouthIn = Color(red: 0.2, green: 0.07, blue: 0.11)
@@ -1217,13 +1179,22 @@ enum FaceDraw {
             g.stroke(br, with: .color(frame), style: StrokeStyle(lineWidth: D * 0.04, lineCap: .round))
         }
         if fx.contains(.phones) {
-            let R = sep + D * 0.62
-            var arch = Path()
-            arch.move(to: CGPoint(x: -R, y: -D * 0.05))
-            arch.addCurve(to: CGPoint(x: R, y: -D * 0.05), control1: CGPoint(x: -R, y: -D * 1.25), control2: CGPoint(x: R, y: -D * 1.25))
-            g.stroke(arch, with: .color(Color(red: 0.75, green: 0.78, blue: 0.85)), style: StrokeStyle(lineWidth: D * 0.07, lineCap: .round))
+            // v1.0.22: 헤드폰 → 이어폰 (위 여백이 적어 헤드폰은 비율이 어색했음). 눈 바깥 옆에 무선 이어폰 한 쌍, 박자에 맞춰 살짝 들썩
+            let R = sep + D * 0.64
+            let bob = CGFloat(sin(now * 4.2)) * D * 0.018
+            let shell = Color(red: 0.97, green: 0.97, blue: 0.98)
+            let edge = Color(red: 0.62, green: 0.65, blue: 0.72)
             for s in [CGFloat(-1), 1] {
-                g.fill(Path(roundedRect: CGRect(x: s * R - D * 0.13, y: -D * 0.25, width: D * 0.26, height: D * 0.5), cornerRadius: D * 0.1), with: .color(mint))
+                let x = s * R, y = -D * 0.08 + bob * s
+                let stem = Path(roundedRect: CGRect(x: x - D * 0.045 + s * D * 0.02, y: y, width: D * 0.09, height: D * 0.3), cornerRadius: D * 0.045)
+                g.fill(stem, with: .color(shell))
+                g.stroke(stem, with: .color(edge), lineWidth: D * 0.012)
+                let bud = Path(ellipseIn: CGRect(x: x - D * 0.11, y: y - D * 0.1, width: D * 0.22, height: D * 0.2))
+                g.fill(bud, with: .color(shell))
+                g.stroke(bud, with: .color(edge), lineWidth: D * 0.012)
+                // 귀에 들어가는 쪽 (눈 쪽)
+                g.fill(Path(ellipseIn: CGRect(x: x - s * D * 0.07 - D * 0.04, y: y - D * 0.035, width: D * 0.08, height: D * 0.07)),
+                       with: .color(Color(red: 0.25, green: 0.27, blue: 0.32)))
             }
         }
         if fx.contains(.cup) {

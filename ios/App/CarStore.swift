@@ -451,7 +451,6 @@ final class CarStore: ObservableObject {
     /// 기어가 바뀌면 페이지를 저절로: P → 링, 그 밖 → 왕눈이
     private func gearChanged(from old: String, to new: String) {
         gear = new
-        FaceDirector.shared.noteGear(from: old, to: new)
         guard !new.isEmpty else { return }
         let want: Page = new == "P" ? .ring : .face
         if want != page { showPage(want, fromLeft: want == .face, why: "기어 \(new)") }

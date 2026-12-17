@@ -1,8 +1,8 @@
 import SwiftUI
 
-// 왕눈이 요소·상황 미리보기 (v1.0.21) — 설정 → '왕눈이 요소·상황 미리보기'
+// 왕눈이 요소·상황 미리보기 (v1.0.22) — 설정 → '왕눈이 요소·상황 미리보기'
 // 차 연결 없이 실제 화면 크기로 봄. 이름·묶음은 docs/face.md와 같음
-//   요소: 감정·방향·아이템·배경·테두리·반응을 하나씩 ('다른 동작' 단추로 같은 묶음의 다른 동작)
+//   요소: 감정·방향·아이템·배경·테두리를 하나씩 ('다른 동작' 단추로 같은 묶음의 다른 동작)
 //   상황: 차 상태를 꾸며 실제 화면과 같은 고르기·겹치기로 틀어 봄 ('다시 고르기'로 무작위 다시)
 
 /// 요소 하나를 그릴 재료
@@ -50,6 +50,8 @@ enum FaceCatalog {
         ("전방 주시 경고", input("D", 80) { $0.fsd = true; $0.attention = true }),
         ("벨트 풂", input("D", 50) { $0.belt = false }),
         ("후진", input("R", 4)),
+        ("FSD 자동주차 후진", input("R", 3) { $0.fsd = true }),
+        ("FSD + 왼쪽 사각 + 오른쪽 깜빡이 + 전방 주시", input("D", 70) { $0.fsd = true; $0.blind = -1; $0.turn = 1; $0.attention = true }),
         ("중립", input("N", 0)),
         ("운전석 창문 열고 달리기", input("D", 50) { $0.winL = true }),
         ("운전석 문 열림", input("P", 0) { $0.door = 1 }),
@@ -80,7 +82,6 @@ enum FaceCatalog {
             case .down: gl.add(.bottom, .yellow, 2)
             case .left: gl.add(.left, .yellow, 2)
             case .right: gl.add(.right, .yellow, 2)
-            case .back: gl.add(.bottom, .red, 1)
             }
             let glows = gl
             a.append(FacePreviewItem(group: "방향", name: d.name + " 보기", variants: list.map { $0.name },
@@ -107,15 +108,7 @@ enum FaceCatalog {
         border("겹침: FSD + 왼쪽 사각 + 오른쪽 깜빡이") { $0.add(.all, .blue, 1); $0.add(.left, .red, 2); $0.add(.right, .yellow, 2) }
         border("겹침: FSD + 왼쪽 깜빡이 쪽 사각") { $0.add(.all, .blue, 1); $0.add(.left, .yellow, 2); $0.add(.left, .red, 3) }
         border("겹침: 후진 + 운전석 문") { $0.add(.bottom, .red, 1); $0.add(.left, .yellow, 1) }
-        // 6) 한 번만 하는 반응
-        let events: [(String, FaceEvent)] = [("출발", .depart), ("FSD 켬", .fsdOn), ("FSD 끔", .fsdOff), ("안도", .relief),
-                                             ("눈부심", .dazzle), ("충전 시작", .chargeOn), ("충전 끝", .chargeOff)]
-        for (n, e) in events {
-            let list = FaceLibrary.event(e)
-            a.append(FacePreviewItem(group: "반응", name: n, variants: list.map { $0.name },
-                                     part: { v in FacePart(clip: list[v % list.count]) }, scene: nil))
-        }
-        // 7) 상황: 실제처럼 섞어서
+        // 6) 상황: 실제처럼 섞어서
         for (n, i) in scenes { a.append(FacePreviewItem(group: "상황", name: n, variants: [], part: nil, scene: i)) }
         return a
     }()

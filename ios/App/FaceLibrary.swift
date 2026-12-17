@@ -2,9 +2,9 @@ import SwiftUI
 
 // 왕눈이 요소 목록 (v1.0.21: 상황별 통짜 동작 대신 요소를 따로 두고 섞어 씀) — 이름·상황 표는 docs/face.md와 같음
 //   감정(Emotion): 가운데 기본 동작, 감정마다 여러 개. 상황마다 감정 후보가 여럿(cast)이고 그중 무작위
-//   방향 보기(look): 위·아래·왼쪽·오른쪽·뒤, 방향마다 여러 개. 눈길·얼굴 자리만 정하고 표정은 그때 감정 그대로 (Pose.blend)
+//   방향 보기(look): 위·아래·왼쪽·오른쪽 (아래 = 차 뒤쪽), 방향마다 여러 개. 눈길·얼굴 자리만 정하고 표정은 그때 감정 그대로 (Pose.blend)
 //   아이템(items): 상황 후보에서 무작위로 덮어 그림. 감정 표시(물음표·땀·눈물·김 등)는 감정 동작이 가짐
-//   한 번만 하는 반응(event): 출발·FSD 켬/끔·안도·눈부심·충전 시작/끝
+//   (v1.0.22) 따로 하던 '한 번만 하는 반응'은 없앰: 상황이 바뀌면 새 상황의 감정 후보에서 바로 다시 고름. 그 동작들은 감정 목록에 합침
 // 규칙: 눈·눈동자는 기본 색만(흰 눈, 검은 눈동자). 눈 아래를 반달로 파지 않음. 웃는 눈은 감은 웃음 눈(arc, ∩ 선)이나 밝은 눈(smile)
 //       위 눈꺼풀은 안 깎거나 0.28 이상 확실히. 손·큰 입·차 부품·고정 아이콘은 안 씀. 입은 꼭 필요할 때만
 // 시각은 초. 되풀이 동작은 끝나면 처음 모양으로 부드럽게 돌아가 다시 시작함
@@ -32,7 +32,7 @@ enum FaceLibrary {
     }
 
     static func cast(_ s: Situation, music: Bool) -> Cast {
-        // 음악이 나올 때만: 헤드폰·음표
+        // 음악이 나올 때만: 이어폰·음표
         let tune: [FX] = music ? [[.phones, .notes], .notes, .phones] : []
         switch s {
         case .lost: return Cast(emotions: [.curious, .curious, .sad, .blank], items: [.glass], chance: 0.8)
@@ -58,7 +58,7 @@ enum FaceLibrary {
     }
 
     /// 아이템 (미리보기·문서용 이름)
-    static let items: [(String, FX)] = [("커피", .cup), ("선글라스", .shades), ("헤드폰", .phones), ("음표", .notes), ("하트", .hearts),
+    static let items: [(String, FX)] = [("커피", .cup), ("선글라스", .shades), ("이어폰", .phones), ("음표", .notes), ("하트", .hearts),
                                         ("타이머", .clock), ("돋보기", .glass), ("달", .moon), ("바람", .wind), ("색종이", .confetti)]
 
     static func emotion(_ e: Emotion) -> [Clip] {
@@ -86,19 +86,6 @@ enum FaceLibrary {
         case .right: return side(1)
         case .up: return up
         case .down: return down
-        case .back: return back
-        }
-    }
-
-    static func event(_ e: FaceEvent) -> [Clip] {
-        switch e {
-        case .depart: return depart
-        case .fsdOn: return fsdOn
-        case .fsdOff: return fsdOff
-        case .relief: return relief
-        case .dazzle: return dazzle
-        case .chargeOn: return chargeOn
-        case .chargeOff: return chargeOff
         }
     }
 
@@ -124,6 +111,9 @@ enum FaceLibrary {
         Clip("휘둥그레", [(0, o), (0.25, o.big(1.22).pupil(0.55).at(0, -0.06)), (1.5, o.big(1.12).pupil(0.7)), (3, o.big(1.12).pupil(0.7).eyes(0, 0.1))]).noBlink(),
         Clip("어머", [(0, o.big(1.1).pupil(0.75).oh(0.35).brows(-0.2, 0.6)), (1.8, o.big(1.12).pupil(0.75).oh(0.3).brows(-0.2, 0.6).tilt(4))]),
         Clip("화들짝", [(0, o), (0.2, o.big(1.25).pupil(0.5).at(0, -0.1).brows(-0.3, 0.9)), (0.8, o.big(1.15).pupil(0.6).brows(-0.3, 0.7)), (2, o.big(1.12).pupil(0.65).brows(-0.3, 0.7))]).shake(0.008).noBlink(),
+        // v1.0.22: 예전 '한 번만 하는 반응'에서 옮김 (출발·FSD 켬/끔·안도·충전)
+        Clip("어? 직접", [(0, o.big(1.15).pupil(0.8).brows(-0.2, 0.7)), (1.2, o.big(1.1)), (2, o)]).fx(.exclaim).once(),
+        Clip("찌릿!", [(0, o), (0.2, o.big(1.25).pupil(0.7).brows(-0.3, 0.8)), (1.2, o.big(1.2)), (2, o.arc(1))]).fx(.sparkle).once(),
     ]
 
     // MARK: 감정 — 즐거움
@@ -134,6 +124,13 @@ enum FaceLibrary {
         Clip("흥얼흥얼", [(0, o.smile(0.8).tilt(-6).at(0, -0.04)), (0.6, o.smile(0.8).tilt(6).at(0, 0.03)), (1.2, o.smile(0.8).tilt(-6).at(0, -0.04)), (1.8, o.smile(0.8).tilt(6).at(0, 0.03))]),
         Clip("신나서 통통", [(0, o.smile(1)), (0.25, o.smile(1).big(1.08).at(0, -0.12)), (0.5, o.smile(1)), (0.75, o.smile(1).big(1.08).at(0, -0.12)), (1.6, o.smile(0.8))]),
         Clip("메롱 윙크", [(0, o), (1.6, o), (1.75, wink.mouth(0.7, 0.25, w: 0.8).tongue(1)), (2.6, wink.mouth(0.7, 0.25, w: 0.8).tongue(1)), (2.85, o), (4, o)]).noBlink(),
+        // v1.0.22: 예전 '한 번만 하는 반응'에서 옮김 (출발·FSD 켬/끔·안도·충전)
+        Clip("출발!", [(0, o), (0.3, o.big(1.15)), (0.9, o.arc(1).at(0, -0.08)), (2.2, o.arc(1))]).fx([.sparkle, .confetti]).once(),
+        Clip("야호", [(0, o.big(1.06)), (0.5, o.arc(1).at(0, -0.1)), (1.1, o.arc(1)), (1.7, o.arc(1).at(0, -0.1)), (2.6, o.smile(0.85))]).fx([.notes, .confetti]).once().fixed(),
+        Clip("윙크 맡김", [(0, o), (0.35, o), (0.5, wink), (1.1, wink), (1.35, o), (2.2, o)]).fx(.sparkle).noBlink().once().fixed(),
+        Clip("잘했어", [(0, o.arc(1)), (1.6, o.arc(1).big(1.06).tilt(6))]).fx(.sparkle).once(),
+        Clip("맛있다", [(0, o), (0.5, o.arc(1).laugh(0.5).blush(0.8)), (1.2, o.arc(1).mouth(0.7).blush(0.8).tilt(6)), (2, o.arc(1).laugh(0.5).blush(0.8).tilt(-6))]).once(),
+        Clip("배불러", [(0, o.arc(1).blush(1)), (1, o.arc(1).blush(1).big(1.1)), (2, o.arc(1).blush(1))]).fx(.sparkle).once(),
     ]
 
     // MARK: 감정 — 부끄러움
@@ -189,6 +186,10 @@ enum FaceLibrary {
         Clip("창밖 구경", [(0, o), (1, o.look(-0.8)), (3.5, o.look(-0.8, -0.1).big(1.05)), (4.5, o), (6, o.look(0.8)), (8.5, o.look(0.8, 0.1).big(1.05)), (9.5, o)]),
         Clip("하늘 보기", [(0, o), (1, o.look(0.1, -0.85)), (4, o.look(-0.2, -0.8).pupil(1.15)), (5, o)]),
         Clip("미소", [(0, o.smile(0.8).blush(0.5)), (3, o.smile(0.8).eyes(0.3).blush(0.5)), (6, o.smile(0.8).eyes(-0.3).blush(0.5))]),
+        // v1.0.22: 예전 '한 번만 하는 반응'에서 옮김 (출발·FSD 켬/끔·안도·충전)
+        Clip("맡길게", [(0, o), (0.4, o.big(1.1).pupil(1.3)), (1.2, o.arc(1)), (2.6, o.arc(1).tilt(5))]).fx([.sparkle, .shine]).once().fixed(),
+        Clip("휴~", [(0, o.lids(0.5).angry(-0.2)), (1, o.lids(0.6).angry(-0.2).at(0, 0.05)), (2, o.smile(0.8))]).fx(.sweat).once(),
+        Clip("한숨 돌림", [(0, o.lids(0.8)), (0.8, o.lids(0.8).at(0, 0.05)), (1.4, o.big(1.05)), (2, o)]).once(),
     ]
 
     // MARK: 감정 — 집중 (더함)
@@ -198,6 +199,11 @@ enum FaceLibrary {
         Clip("힘내서 쭉", [(0, o.brows(0.45).lids(0.3).angry(0.2)), (1.5, o.brows(0.5).lids(0.3).angry(0.2).big(1.04).at(0, -0.04)), (3, o.brows(0.45).lids(0.3).angry(0.2))]),
         Clip("좌우 살피기", [(0, o), (1.5, o.look(-0.5)), (3, o), (4.5, o.look(0.5)), (6, o)]),
         Clip("거울 확인", [(0, o), (2.5, o), (2.8, o.eyes(0, -0.85)), (3.6, o.eyes(0, -0.85)), (3.9, o), (6, o)]),
+        // v1.0.22: 예전 '한 번만 하는 반응'에서 옮김 (출발·FSD 켬/끔·안도·충전)
+        Clip("앞으로 각오", [(0, o), (0.5, o.angry(0.2).lids(0.3).brows(0.5)), (1.8, o.angry(0.2).lids(0.3).eyes(0, -0.1).brows(0.5).big(1.05))]).once(),
+        Clip("내가 할게", [(0, o.big(1.08)), (0.6, o.at(0, 0.06).brows(0.4)), (1, o.brows(0.4).big(1.04)), (1.6, o.angry(0.15).lids(0.3).brows(0.4))]).once(),
+        Clip("끄덕", [(0, o), (0.3, o.at(0, 0.08).lids(0.3)), (0.6, o), (0.9, o.at(0, 0.08).lids(0.3)), (1.4, o)]).once(),
+        Clip("출발 준비", [(0, o), (0.6, o.big(1.08)), (1.6, o.lids(0.3).angry(0.2).brows(0.4))]).once(),
     ]
 
     // MARK: 감정 — 걱정 (더함)
@@ -255,67 +261,17 @@ enum FaceLibrary {
         Clip("위 흘끔", [(0, o.look(0, -0.85)), (0.7, o.look(0, -0.2)), (1.4, o.look(0, -0.85))]),
     ].map { $0.fixed() }
 
-    // MARK: 방향 보기 — 아래 (벨트, 뒷문·트렁크)
+    // MARK: 방향 보기 — 아래 (차 뒤쪽: 후진, 뒷문·트렁크, 벨트)
 
     static let down: [Clip] = [
         Clip("내려다보기", [(0, o.look(0, 0.85)), (2.5, o.look(-0.15, 0.9))]),
         Clip("고개 숙여 보기", [(0, o.look(0, 0.85).nudge(0, 0.06)), (1.5, o.look(0.15, 0.9).nudge(0, 0.09).tilt(4)), (3, o.look(0, 0.85).nudge(0, 0.06))]),
         Clip("아래 흘끔", [(0, o.look(0, 0.85)), (0.7, o.look(0, 0.2)), (1.4, o.look(0, 0.85))]),
         Clip("이리저리 아래", [(0, o.look(-0.35, 0.85)), (1.5, o.look(0.35, 0.85)), (3, o.look(-0.35, 0.85))]),
-    ].map { $0.fixed() }
-
-    // MARK: 방향 보기 — 뒤 (후진: 고개를 돌려 어깨 너머로)
-
-    static let back: [Clip] = [
+        // v1.0.22: 아래 = 차 뒤쪽 (뒷문·트렁크·후진). 예전 '뒤 보기'의 어깨 너머 보기를 합침
         Clip("어깨 너머로", [(0, o.back(1)), (2.2, o.back(1).nudge(0, 0.03)), (2.8, o.back(-1)), (5, o.back(-1).nudge(0, 0.03))]),
         Clip("오른쪽 어깨 너머", [(0, o.back(1)), (0.4, o.back(1).nudge(0, -0.06)), (0.8, o.back(1)), (1.2, o.back(1).nudge(0, -0.06))]),
         Clip("왼쪽 어깨 너머", [(0, o.back(-1)), (0.4, o.back(-1).nudge(0, -0.06)), (0.8, o.back(-1)), (1.2, o.back(-1).nudge(0, -0.06))]),
-        Clip("뒤 화면 보기", [(0, o.look(0, 0.85)), (1.5, o.look(-0.25, 0.9)), (3, o.look(0.25, 0.9))]),
     ].map { $0.fixed() }
 
-    // MARK: 한 번만 하는 반응
-
-    /// P에서 D로
-    static let depart: [Clip] = [
-        Clip("출발!", [(0, o), (0.3, o.big(1.15)), (0.9, o.arc(1).at(0, -0.08)), (2.2, o.arc(1))]).fx([.sparkle, .confetti]),
-        Clip("신나서 출발", [(0, o.smile(1)), (0.25, o.smile(1).big(1.08).at(0, -0.12)), (0.5, o.smile(1)), (0.75, o.smile(1).big(1.08).at(0, -0.12)), (1.6, o.smile(0.8))]),
-        Clip("앞으로 각오", [(0, o), (0.5, o.angry(0.2).lids(0.3).brows(0.5)), (1.8, o.angry(0.2).lids(0.3).eyes(0, -0.1).brows(0.5).big(1.05))]),
-    ].map { $0.once() }
-
-    static let fsdOn: [Clip] = [
-        Clip("맡길게", [(0, o), (0.4, o.big(1.1).pupil(1.3)), (1.2, o.arc(1)), (2.6, o.arc(1).tilt(5))]).fx([.sparkle, .shine]),
-        Clip("윙크 맡김", [(0, o), (0.35, o), (0.5, wink), (1.1, wink), (1.35, o), (2.2, o)]).fx(.sparkle).noBlink(),
-        Clip("야호", [(0, o.big(1.06)), (0.5, o.arc(1).at(0, -0.1)), (1.1, o.arc(1)), (1.7, o.arc(1).at(0, -0.1)), (2.6, o.smile(0.85))]).fx([.notes, .confetti]),
-    ].map { $0.once().fixed() }
-
-    static let fsdOff: [Clip] = [
-        Clip("내가 할게", [(0, o.big(1.08)), (0.6, o.at(0, 0.06).brows(0.4)), (1, o.brows(0.4).big(1.04)), (1.6, o.angry(0.15).lids(0.3).brows(0.4))]),
-        Clip("어? 직접", [(0, o.big(1.15).pupil(0.8).brows(-0.2, 0.7)), (1.2, o.big(1.1)), (2, o)]).fx(.exclaim),
-        Clip("끄덕", [(0, o), (0.3, o.at(0, 0.08).lids(0.3)), (0.6, o), (0.9, o.at(0, 0.08).lids(0.3)), (1.4, o)]),
-    ].map { $0.once() }
-
-    /// 과속 카메라를 지났거나 과속이 풀림
-    static let relief: [Clip] = [
-        Clip("휴~", [(0, o.lids(0.5).angry(-0.2)), (1, o.lids(0.6).angry(-0.2).at(0, 0.05)), (2, o.smile(0.8))]).fx(.sweat),
-        Clip("잘했어", [(0, o.arc(1)), (1.6, o.arc(1).big(1.06).tilt(6))]).fx(.sparkle),
-        Clip("한숨 돌림", [(0, o.lids(0.8)), (0.8, o.lids(0.8).at(0, 0.05)), (1.4, o.big(1.05)), (2, o)]),
-    ].map { $0.once() }
-
-    /// 상향등 켬
-    static let dazzle: [Clip] = [
-        Clip("눈부셔", [(0, o.sq(1).size(0.9, 0.9)), (1.5, o.sq(1).size(0.88, 0.88).at(0, 0.04))]).fx(.sparkle),
-        Clip("선글라스 착", [(0, o), (1, o.tilt(-3)), (2, o.tilt(3))]).fx(.shades),
-    ].map { $0.once().noBlink() }
-
-    /// 충전 시작
-    static let chargeOn: [Clip] = [
-        Clip("찌릿!", [(0, o), (0.2, o.big(1.25).pupil(0.7).brows(-0.3, 0.8)), (1.2, o.big(1.2)), (2, o.arc(1))]).fx(.sparkle),
-        Clip("맛있다", [(0, o), (0.5, o.arc(1).laugh(0.5).blush(0.8)), (1.2, o.arc(1).mouth(0.7).blush(0.8).tilt(6)), (2, o.arc(1).laugh(0.5).blush(0.8).tilt(-6))]),
-    ].map { $0.once() }
-
-    /// 충전 끝 (케이블 뺌)
-    static let chargeOff: [Clip] = [
-        Clip("배불러", [(0, o.arc(1).blush(1)), (1, o.arc(1).blush(1).big(1.1)), (2, o.arc(1).blush(1))]).fx(.sparkle),
-        Clip("출발 준비", [(0, o), (0.6, o.big(1.08)), (1.6, o.lids(0.3).angry(0.2).brows(0.4))]),
-    ].map { $0.once() }
 }
