@@ -1,10 +1,13 @@
 import SwiftUI
 
-// 왕눈이 화면 (v1.0.9, v1.0.17 새로 만듦) — 설계와 상황별 동작 목록은 docs/face.md
-// 구조: 차 상태(FaceInput) → 상황(Mood) 고르기 → 그 상황의 동작(Clip) 중 무작위 하나 → 매 장면 얼굴 모양(Pose)을 그림
-// v1.0.17: 상황 색은 눈 둘레가 아니라 화면 테두리(Mood.border)로만 냄
-// v1.0.19: XiaoMu 로봇 얼굴처럼 다시 눈·눈동자 중심. 큰 흰 눈, 큰 검은 눈동자에 반짝이 점 셋, 손 없음,
-//          입은 꼭 필요할 때만(평소 안 보임), 눈썹은 가끔, 어울리는 소품(커피·헤드폰·음표·돋보기 등)은 떠다니며 씀
+// 왕눈이 화면 (v1.0.9, v1.0.17 새로 만듦, v1.0.21 요소별로 나눠 조합) — 설계·요소 목록·상황 표는 docs/face.md
+// v1.0.21 구조: 상황마다 동작을 통째로 만들어 두지 않고, 따로 만든 요소를 그때그때 섞어 씀
+//   1) 감정(가운데 기본 동작, 감정마다 여러 개) — 상황마다 감정 후보가 여럿이고 그중 무작위
+//   2) 방향 보기(위·아래·왼쪽·오른쪽·뒤, 방향마다 여러 개) — 방향 신호가 있으면 감정보다 먼저. 방향끼리는 같은 순위, 여럿이면 번갈아 봄
+//   3) 아이템(커피·선글라스·헤드폰·음표·하트·타이머·돋보기·달·바람·색종이) — 상황마다 후보에서 무작위로 덮어 그림
+//   4) 테두리(위·아래·왼쪽·오른쪽 따로) — 변마다 순위가 높은 빛: 없음 < 파랑 = 초록 < 노랑 < 빨강, 깜빡임 3단계
+//   5) 배경 — 속도 6단계 바람선, 문·창문 열린 쪽 옆바람, 잠들면 별
+// 테마: 지금은 '왕눈이' 하나 (FaceTheme). 다른 테마는 그리는 쪽(FaceDraw)과 요소 목록을 바꿔 끼우면 됨
 
 /// 화면 페이지: 왼쪽 왕눈이 · 오른쪽 링
 enum Page { case face, ring }
@@ -17,7 +20,7 @@ struct Eye {
     var w: CGFloat = 1, h: CGFloat = 1       // 크기 배율
     var top: CGFloat = 0, bot: CGFloat = 0   // 위·아래 눈꺼풀이 덮은 정도 0~1
     var tilt: CGFloat = 0                    // 위 눈꺼풀 기울기: + 안쪽이 내려감(화남), − 안쪽이 올라감(슬픔)
-    var smile: CGFloat = 0                   // 웃는 눈: 흰 눈 아래가 둥글게 파여 눈 전체가 반달(∩) 모양이 됨 0~1 (v1.0.19)
+    var smile: CGFloat = 0                   // 밝은 눈: 눈동자가 살짝 올라가고 반짝이가 커짐 0~1 (v1.0.21: 눈 아래를 반달로 파던 것 뺌)
     var px: CGFloat = 0, py: CGFloat = 0     // 눈동자 위치 −1~1
     var ps: CGFloat = 1                      // 눈동자 크기 배율
     var arc: CGFloat = 0                     // 감은 웃음 눈 (∩ 선) 0~1 (v1.0.17)
@@ -121,9 +124,33 @@ struct Pose {
     func wavy(_ w: CGFloat = 1.1) -> Pose { var p = mouth(0, 0, w: w); p.m.wave = 1; return p }
     func tongue(_ v: CGFloat) -> Pose { var p = self; p.m.tongue = v; return p }
     func mouthAt(_ x: CGFloat, _ y: CGFloat) -> Pose { var p = self; p.m.x = x; p.m.y = y; return p }
+
+    /// 방향 보기(look 동작)를 감정 모양 위에 얹음 (v1.0.21). k 0~1: 0이면 감정 그대로, 1이면 눈길·얼굴 자리·기울기는 방향 동작을 따름.
+    /// 감정에서 그대로 가져오는 것: 눈꺼풀·기울기(화남·슬픔)·눈썹·크기·눈동자 크기·입·볼. 감은 눈(∩, > <)은 보는 동안 뜨고, 눈꺼풀은 0.4까지만
+    func blend(look g: Pose, _ k: CGFloat) -> Pose {
+        guard k > 0.001 else { return self }
+        func mx(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * k }
+        func eye(_ e0: Eye, _ ge: Eye) -> Eye {
+            var e = e0
+            e.px = mx(e.px, ge.px); e.py = mx(e.py, ge.py)
+            e.dx += ge.dx * k; e.dy += ge.dy * k
+            e.w *= mx(1, ge.w); e.h *= mx(1, ge.h); e.ps *= mx(1, ge.ps)
+            e.arc *= 1 - k; e.sq *= 1 - k
+            e.top = mx(e.top, min(e.top, 0.4))
+            return e
+        }
+        var p = self
+        p.l = eye(l, g.l); p.r = eye(r, g.r)
+        p.x = mx(x, g.x); p.y = mx(y, g.y)
+        p.rot = rot * (1 - 0.6 * k) + g.rot * k
+        p.gap *= mx(1, g.gap)
+        p.m.x = mx(m.x, g.m.x)
+        return p
+    }
 }
 
-/// 얼굴에 덧그리는 것 (떠다니는 것·쓰는 소품). 고정된 상황 아이콘은 안 씀 (v1.0.17)
+/// 얼굴에 덧그리는 것. 감정 표시(물음표·땀·눈물 등)는 감정 동작이, 아이템(커피·선글라스 등)은 상황 후보에서 따로 고름 (v1.0.21)
+/// 고정된 상황 아이콘·차 부품은 안 씀 (v1.0.17)
 struct FX: OptionSet {
     let rawValue: Int
     static let question = FX(rawValue: 1 << 0)    // 물음표
@@ -140,7 +167,7 @@ struct FX: OptionSet {
     static let anger = FX(rawValue: 1 << 11)      // 화남 표시
     static let steam = FX(rawValue: 1 << 12)      // 머리 위 김
     static let snot = FX(rawValue: 1 << 13)       // 코 풍선
-    static let starEye = FX(rawValue: 1 << 14)    // 별 눈동자
+    static let starEye = FX(rawValue: 1 << 14)    // 별 눈동자 (v1.0.21: 색 없이 검정)
     static let spiral = FX(rawValue: 1 << 15)     // 빙글 눈동자
     static let cup = FX(rawValue: 1 << 16)        // 김 나는 컵
     static let shades = FX(rawValue: 1 << 17)     // 선글라스
@@ -149,7 +176,7 @@ struct FX: OptionSet {
     static let moon = FX(rawValue: 1 << 20)       // 초승달 (잠) v1.0.19
     static let confetti = FX(rawValue: 1 << 21)   // 색종이 (신남·출발)
     static let clock = FX(rawValue: 1 << 22)      // 째깍이는 작은 시계 (기다림)
-    static let wind = FX(rawValue: 1 << 23)       // 바람 줄기 (문 열림)
+    static let wind = FX(rawValue: 1 << 23)       // 바람 줄기 (아이템)
 }
 
 // MARK: 동작
@@ -161,10 +188,8 @@ struct Clip {
     var loop = true
     var blink = true                 // 저절로 깜빡임
     var fx: FX = []
-    var tint: Color?                 // 눈동자 색 (없으면 검정) — 표정의 일부
     var shake: CGFloat = 0           // 떨림
     var mirror = true                // 좌우 뒤집어 써도 됨
-    var music = false                // 음악 재생 중에만
 
     init(_ name: String, _ k: [(Double, Pose)]) {
         self.name = name
@@ -196,18 +221,16 @@ struct Clip {
     }
     func noBlink() -> Clip { var c = self; c.blink = false; return c }
     func fx(_ f: FX) -> Clip { var c = self; c.fx.formUnion(f); return c }
-    func tint(_ col: Color) -> Clip { var c = self; c.tint = col; return c }
     func shake(_ a: CGFloat) -> Clip { var c = self; c.shake = a; return c }
     func fixed() -> Clip { var c = self; c.mirror = false; return c }
-    func needsMusic() -> Clip { var c = self; c.music = true; return c }
 
     private init(name: String, keys: [(t: Double, p: Pose)], from o: Clip) {
         self.name = name; self.keys = keys
-        loop = o.loop; blink = o.blink; fx = o.fx; tint = o.tint; shake = o.shake; mirror = o.mirror; music = o.music
+        loop = o.loop; blink = o.blink; fx = o.fx; shake = o.shake; mirror = o.mirror
     }
 }
 
-// MARK: 상황
+// MARK: 차 상태
 
 /// 지금 차 상태 (왕눈이가 매 장면 읽음)
 struct FaceInput {
@@ -219,6 +242,7 @@ struct FaceInput {
     var camera = false, speeding = false
     var over = 0.0               // 제한속도보다 빠른 만큼(km/h)
     var door: Int?               // 주차 중 열린 곳 비트(v1.0.14, 여러 곳 함께): 0 운전석 1 조수석 2 운전석 뒤 3 조수석 뒤 4 프렁크 5 트렁크
+    var winL = false, winR = false   // v1.0.21: 운전석 쪽(앞·뒤) 창문 열림, 조수석 쪽 창문 열림 → 그쪽에서 바람
     var locked: Bool?
     var asleep = false
     var connected = false
@@ -250,6 +274,7 @@ extension FaceInput {
             if s.isOpen(s.trunk) { m |= 32 }
             if m != 0 { door = m }
         }
+        if let w = s.windows4, w.count == 4 { winL = w[0] || w[2]; winR = w[1] || w[3] }
         locked = s.locked
         asleep = s.carAsleep == true
         connected = s.link == .connected || s.titaLink == .live
@@ -263,137 +288,220 @@ extension FaceInput {
     }
 }
 
-/// 상황 (위에 있을수록 먼저)
-enum Mood: Equatable {
-    case blindTurn(Int), blind(Int), attention, speeding(Bool), hazard, camera, turn(Int), belt(Int)
-    case reverse, waiting, fsd, drive, neutral, door(Int), charging, asleep, parked, lost
+// MARK: 상황 → 장면 (v1.0.21)
 
-    /// 이벤트 동작(출발·FSD 켬 등)을 끼워도 되는 느긋한 상황
+/// 지금 가장 급한 상황 하나 (위에 있을수록 먼저). 감정·아이템 후보만 정함 (FaceLibrary.cast).
+/// 방향·테두리·배경은 상황 하나가 아니라 켜진 신호 전부를 겹쳐서 정함 (FaceScene.of)
+enum Situation: String {
+    case lost = "연결 없음", blindTurn = "사각지대 쪽 깜빡이", blind = "사각지대", attention = "전방 주시 경고"
+    case speedingStrong = "과속 많이", speedingMild = "과속 조금", hazard = "비상등", camera = "과속 카메라 앞"
+    case turn = "깜빡이", belt = "벨트 풂", reverse = "후진", waiting = "신호 대기", fsd = "FSD 주행", drive = "직접 운전"
+    case neutral = "중립", door = "문 열림", charging = "충전 중", asleep = "잠듦", parked = "주차"
+
+    /// 이벤트 반응(출발·FSD 켬 등)을 끼워도 되는 느긋한 상황
     var calm: Bool {
         switch self {
         case .reverse, .waiting, .fsd, .drive, .neutral, .door, .parked, .charging, .asleep: return true
         default: return false
         }
     }
-    /// 달리는 중 (속도선·핸들 기울기)
-    var driving: Bool {
+    /// 급한 상황: 동작이 빨리 바뀜
+    var urgent: Bool {
         switch self {
-        case .fsd, .drive, .turn, .camera, .speeding, .belt, .blind, .blindTurn, .attention: return true
+        case .blindTurn, .blind, .attention, .speedingStrong, .speedingMild, .hazard: return true
         default: return false
         }
     }
-    var warning: Bool {
+    /// 같은 상황에서 감정 동작을 바꾸는 간격(초)
+    var swap: ClosedRange<Double> {
         switch self {
-        case .blindTurn, .blind, .attention, .speeding, .hazard: return true
-        default: return false
-        }
-    }
-
-    static func of(_ i: FaceInput, waiting: Bool) -> Mood {
-        if !i.connected { return .lost }
-        let moving = i.gear == "D" || i.gear == "R" || i.gear == "N" || i.kmh > 3
-        if i.blind != 0 {
-            if i.turn != 0 && (i.blind == 2 || i.turn == i.blind) { return .blindTurn(i.turn) }
-            return .blind(i.blind == 2 ? 0 : i.blind)
-        }
-        if i.attention { return .attention }
-        if i.speeding { return .speeding(i.over >= 10) }
-        if i.hazard { return .hazard }
-        if i.camera { return .camera }
-        if i.turn != 0 && moving { return .turn(i.turn) }
-        // 벨트: TITA 값은 '누군가 안 맴' 한 비트라 자리를 모름 → 0 (자리 비트가 생기면 1 운전석 2 조수석 4 뒷자리)
-        // v1.0.20: 예전엔 5km/h 넘을 때만 → 신호 대기·출발 전(D, 0km/h)에 풀어도 안 나왔음. 이제 P가 아니면(D·R·N 또는 움직임) 바로 보임
-        if i.belt == false && moving { return .belt(0) }
-        switch i.gear {
-        case "R": return .reverse
-        case "D": return waiting ? .waiting : (i.fsd ? .fsd : .drive)
-        case "N": return .neutral
-        default:
-            if let d = i.door { return .door(d) }
-            if i.charging { return .charging }
-            if i.locked == true || i.asleep { return .asleep }
-            return .parked
-        }
-    }
-
-    /// 화면 테두리 (v1.0.17): 색으로 상황 종류, 변으로 방향, 깜빡임 빠르기로 급한 정도.
-    /// 파랑 FSD, 노랑 주의, 빨강 경고, 초록 충전. 방향이 없으면 전체(네 변 모두), 있으면 그 변들만.
-    /// 문·벨트 자리: 운전석 왼쪽, 조수석 오른쪽, 뒤쪽 아래, 프렁크 위. docs/face.md '테두리' 표와 같음
-    var border: Border? {
-        let y = FaceLibrary.yellow, r = FaceLibrary.red
-        func side(_ s: Int) -> Border.Sides { s == 0 ? [.left, .right] : (s < 0 ? .left : .right) }
-        switch self {
-        case .fsd: return Border(sides: .all, color: FaceLibrary.blue, period: 4, blink: false, low: 0.3, high: 0.65)
-        case .charging: return Border(sides: .all, color: FaceLibrary.green, period: 3, blink: false, low: 0.3, high: 0.7)
-        case .camera: return Border(sides: .all, color: y, period: 2, blink: false, low: 0.3, high: 0.75)
-        case .speeding(let strong):
-            return strong ? Border(sides: .all, color: r, period: 0.5, blink: true, low: 0.15, high: 1)
-                          : Border(sides: .all, color: r, period: 1.6, blink: false, low: 0.3, high: 0.75)
-        case .hazard: return Border(sides: .all, color: r, period: 0.74, blink: true, low: 0, high: 0.9)
-        case .turn(let s): return Border(sides: side(s), color: y, period: 0.74, blink: true, low: 0, high: 0.9)
-        case .blind(let s): return Border(sides: side(s), color: r, period: 0.5, blink: true, low: 0.2, high: 0.95)
-        case .blindTurn(let s): return Border(sides: side(s), color: r, period: 0.3, blink: true, low: 0.2, high: 1)
-        case .attention: return Border(sides: .top, color: y, period: 0.5, blink: true, low: 0.15, high: 1)
-        case .reverse: return Border(sides: .bottom, color: r, period: 1.4, blink: false, low: 0.35, high: 0.85)
-        case .belt(let s):
-            var b: Border.Sides = []
-            if s & 1 != 0 { b.insert(.left) }
-            if s & 2 != 0 { b.insert(.right) }
-            if s & 4 != 0 { b.insert(.bottom) }
-            return Border(sides: s == 0 ? .all : b, color: y, period: 1, blink: true, low: 0.2, high: 0.9)
-        case .door(let m):
-            var b: Border.Sides = []
-            if m & 1 != 0 { b.insert(.left) }
-            if m & 2 != 0 { b.insert(.right) }
-            if m & 16 != 0 { b.insert(.top) }
-            if m & (4 | 8 | 32) != 0 { b.insert(.bottom) }
-            return Border(sides: b, color: y, period: 2.2, blink: false, low: 0.35, high: 0.8)
-        default: return nil
+        case .fsd: return 12...25
+        case .drive: return 10...18
+        case .waiting, .parked, .neutral, .charging, .door: return 8...15
+        case .asleep, .lost: return 10...20
+        default: return 4...8
         }
     }
 }
 
-/// 화면 테두리 빛: 두께는 늘 같고 밝기만 바뀜
-struct Border {
-    struct Sides: OptionSet {
-        let rawValue: Int
-        static let left = Sides(rawValue: 1), right = Sides(rawValue: 2), top = Sides(rawValue: 4), bottom = Sides(rawValue: 8)
-        static let all: Sides = [.left, .right, .top, .bottom]
-    }
-    var sides: Sides
-    var color: Color
-    var period: Double          // 한 번 밝아졌다 어두워지는 데 걸리는 초 (짧을수록 급함)
-    var blink: Bool             // true 깜빡임(켜짐·꺼짐이 또렷), false 숨쉬듯 부드럽게
-    var low: Double, high: Double
+/// 눈이 볼 방향. 방향끼리는 같은 순위라 여럿이면 번갈아 봄 [기본 < 위 = 아래 = 왼쪽 = 오른쪽 = 뒤]
+enum Dir: Int, CaseIterable {
+    case up, down, left, right, back
+    var name: String { ["위", "아래", "왼쪽", "오른쪽", "뒤"][rawValue] }
+}
 
-    func level(_ now: Double) -> Double {
+/// 화면 테두리의 변
+struct Sides: OptionSet {
+    let rawValue: Int
+    static let left = Sides(rawValue: 1), right = Sides(rawValue: 2), top = Sides(rawValue: 4), bottom = Sides(rawValue: 8)
+    static let all: Sides = [.left, .right, .top, .bottom]
+}
+
+/// 테두리 색. 순위: 없음 < 파랑(FSD) = 초록(충전) < 노랑(주의) < 빨강(경고)
+enum Tone: Int {
+    case blue, green, yellow, red
+    var rank: Int { self == .blue || self == .green ? 1 : (self == .yellow ? 2 : 3) }
+    var color: Color {
+        switch self {
+        case .blue: return FaceLibrary.blue
+        case .green: return FaceLibrary.green
+        case .yellow: return FaceLibrary.yellow
+        case .red: return FaceLibrary.red
+        }
+    }
+}
+
+/// 한 변의 빛: 색과 깜빡임 단계. 1 느린 숨쉬기(4초), 2 보통 깜빡임(1.4초), 3 빠른 깜빡임(0.45초).
+/// 모든 변이 같은 시계를 써서 박자가 맞음. 두께는 늘 같고 밝기만 바뀜
+struct Glow: Equatable {
+    var tone: Tone
+    var level: Int
+
+    /// 같은 변에 둘이 겹치면: 색 순위가 높은 쪽, 같으면 더 빠른 쪽
+    func beats(_ o: Glow?) -> Bool {
+        guard let o else { return true }
+        return tone.rank != o.tone.rank ? tone.rank > o.tone.rank : level > o.level
+    }
+
+    func alpha(_ now: Double) -> Double { Glow.wave(level, now) }
+
+    static func wave(_ lv: Int, _ now: Double) -> Double {
+        let period: Double, low: Double, high: Double
+        switch lv {
+        case ...1: period = 4; low = 0.3; high = 0.7
+        case 2: period = 1.4; low = 0.06; high = 0.9
+        default: period = 0.45; low = 0.1; high = 1
+        }
         let u = now.truncatingRemainder(dividingBy: period) / period
         var v = 0.5 - 0.5 * cos(2 * .pi * u)
-        if blink { v = min(1, max(0, (v - 0.25) / 0.5)); v = v * v * (3 - 2 * v) }
+        if lv >= 2 { v = min(1, max(0, (v - 0.25) / 0.5)); v = v * v * (3 - 2 * v) }   // 켜짐·꺼짐이 또렷하게
         return low + (high - low) * v
+    }
+}
+
+/// 네 변의 빛
+struct Glows: Equatable {
+    var left: Glow?, right: Glow?, top: Glow?, bottom: Glow?
+
+    mutating func add(_ s: Sides, _ tone: Tone, _ level: Int) {
+        let g = Glow(tone: tone, level: level)
+        if s.contains(.left), g.beats(left) { left = g }
+        if s.contains(.right), g.beats(right) { right = g }
+        if s.contains(.top), g.beats(top) { top = g }
+        if s.contains(.bottom), g.beats(bottom) { bottom = g }
+    }
+    var isEmpty: Bool { left == nil && right == nil && top == nil && bottom == nil }
+}
+
+/// 배경
+struct Backdrop: Equatable {
+    var step = 0                   // 바람선: 0 없음(10km/h 이하), 1 11~30, 2 31~50, 3 51~70, 4 71~90, 5 91~110, 6 110 넘음
+    var windL = false, windR = false   // 옆바람: 그쪽 문(주차 중)이나 창문이 열림
+    var stars = false              // 잠들면 별
+
+    static func step(_ kmh: Double) -> Int { kmh <= 10 ? 0 : min(6, Int(ceil((kmh - 10) / 20))) }
+}
+
+/// 한 장면에 필요한 것: 상황(감정·아이템 후보), 볼 방향들, 테두리, 배경
+struct FaceScene {
+    var sit: Situation
+    var dirs: [Dir] = []
+    var glows = Glows()
+    var bg = Backdrop()
+
+    static func of(_ i: FaceInput, waiting: Bool) -> FaceScene {
+        var s = FaceScene(sit: .parked)
+        s.bg.step = Backdrop.step(i.kmh)
+        guard i.connected else { s.sit = .lost; return s }
+        let moving = i.gear == "D" || i.gear == "R" || i.gear == "N" || i.kmh > 3
+        var g = Glows()
+        var d: [Dir] = []
+        func look(_ x: Dir) { if !d.contains(x) { d.append(x) } }
+        func dir(_ v: Int) -> Dir { v < 0 ? .left : .right }
+        func side(_ v: Int) -> Sides { v < 0 ? .left : .right }
+
+        // 바탕 (1단계 느린 숨쉬기)
+        if i.fsd && i.gear == "D" { g.add(.all, .blue, 1) }
+        if i.charging { g.add(.all, .green, 1) }
+        if i.gear == "R" { g.add(.bottom, .red, 1); look(.back) }
+        let door = moving ? 0 : (i.door ?? 0)
+        if door & 1 != 0 { g.add(.left, .yellow, 1); look(.left) }
+        if door & 2 != 0 { g.add(.right, .yellow, 1); look(.right) }
+        if door & 16 != 0 { g.add(.top, .yellow, 1); look(.up) }
+        if door & (4 | 8 | 32) != 0 { g.add(.bottom, .yellow, 1); look(.down) }
+        // 주의·경고 (2단계 보통, 3단계 빠름)
+        let beltOff = i.belt == false && moving
+        if i.camera && !i.speeding { g.add(.all, .yellow, 2) }
+        if i.speeding { g.add(.all, .red, i.over >= 10 ? 3 : 2) }
+        if i.hazard { g.add(.all, .red, 3) }
+        if beltOff { g.add(.all, .yellow, 2); look(.down) }      // 벨트 자리를 몰라 전체 (TITA 한 비트)
+        if i.attention { g.add(.top, .yellow, 2); look(.up) }
+        let turn = moving && !i.hazard ? i.turn : 0
+        let blinds: [Int] = i.blind == 2 ? [-1, 1] : (i.blind != 0 ? [i.blind] : [])
+        if turn != 0 { g.add(side(turn), .yellow, 2); look(dir(turn)) }
+        for b in blinds { g.add(side(b), .red, b == turn ? 3 : 2); look(dir(b)) }   // 깜빡이 쪽 사각지대는 빨강 빠르게
+        s.glows = g
+        s.dirs = d
+
+        s.bg.windL = i.winL || door & (1 | 4) != 0
+        s.bg.windR = i.winR || door & (2 | 8) != 0
+
+        let base: Situation
+        switch i.gear {
+        case "R": base = .reverse
+        case "D": base = waiting ? .waiting : (i.fsd ? .fsd : .drive)
+        case "N": base = .neutral
+        default:
+            if door != 0 { base = .door }
+            else if i.charging { base = .charging }
+            else if i.locked == true || i.asleep { base = .asleep }
+            else { base = .parked }
+        }
+        if turn != 0 && blinds.contains(turn) { s.sit = .blindTurn }
+        else if !blinds.isEmpty { s.sit = .blind }
+        else if i.attention { s.sit = .attention }
+        else if i.speeding { s.sit = i.over >= 10 ? .speedingStrong : .speedingMild }
+        else if i.hazard { s.sit = .hazard }
+        else if i.camera { s.sit = .camera }
+        else if turn != 0 { s.sit = .turn }
+        else if beltOff { s.sit = .belt }
+        else { s.sit = base }
+        s.bg.stars = s.sit == .asleep
+        return s
     }
 }
 
 /// 한 번만 하는 반응
 enum FaceEvent { case depart, fsdOn, fsdOff, relief, dazzle, chargeOn, chargeOff }
 
-// MARK: 고르고 이어 붙이기
+// MARK: 고르고 겹치기
 
 final class FaceDirector {
     static let shared = FaceDirector()
 
     struct Frame {
-        var pose: Pose
-        var clip: Clip
-        var t: Double              // 동작 안 시각
-        var blink: CGFloat         // 0~1 감김
-        var mood: Mood
-        var inset: CGFloat
+        var pose = Pose()
+        var marks: FX = []                    // 감정·반응 동작이 가진 표시 (물음표·땀·눈물·색종이 등)
+        var items: FX = []                    // 아이템 (커피·선글라스 등)
+        var itemsA = 1.0                      // 아이템이 나타난 정도 0~1
+        var oldItems: FX = []                 // 사라지는 중인 아이템
+        var oldA = 0.0
+        var blink: CGFloat = 0                // 0~1 감김
+        var glows = Glows()
+        var bg = Backdrop()
+        var speed = 0.0                       // 바람선 세기 0~1 (속도 단계/6을 부드럽게 따라감)
+        var flow = 0.0                        // 바람선 흐름 (시간에 따라 쌓여 빨라져도 끊기지 않음)
+        var inset: CGFloat = 0
+        var label = ""                        // 미리보기용: 상황 · 감정 · 동작 · 방향
     }
 
     private struct Run { var clip: Clip; var start: Date; var speed: Double; var mirror: Bool }
+    private struct LookRun { var dir: Dir; var clip: Clip; var start: Date; var until: Date }
+
     private var run: Run?
-    private var mood: Mood?
+    private var sit: Situation?
+    private var emotion: Emotion?
+    private var emoName = ""
     private var swapAt = Date.distantPast
     private var recent: [String] = []
     private var from: Pose?
@@ -403,9 +511,25 @@ final class FaceDirector {
     private var prev: FaceInput?
     private var stoppedSince: Date?
     private var blinkAt = Date().addingTimeInterval(2)
-    private var lastPose = Pose()
+    private var lastBase = Pose()
     private var inset: CGFloat = 0
     private var lastNow = Date()
+    // 방향
+    private var look: LookRun?
+    private var lookFrom: Pose?
+    private var lookFromAt = Date.distantPast
+    private var lookW: CGFloat = 0
+    private var lastDirs: [Dir] = []
+    private var lastLook = Pose()
+    private var lookRecent: [String] = []
+    // 아이템
+    private var items: FX = []
+    private var itemsAt = Date.distantPast
+    private var oldItems: FX = []
+    private var oldAt = Date.distantPast
+    // 배경
+    private var speedK = 0.0
+    private var flow = 0.0
 
     /// 기어가 바뀐 순간 (페이지가 바뀌는 중이라 화면이 아직 없을 수 있어 따로 받음)
     func noteGear(from old: String, to new: String) {
@@ -421,7 +545,8 @@ final class FaceDirector {
         // 신호 대기: D에서 1초 넘게 멈춤 (v1.0.16, TITA에 신호등 신호가 없어 멈춘 시간으로 봄)
         if i.gear == "D" && i.kmh < 1 { if stoppedSince == nil { stoppedSince = now } } else { stoppedSince = nil }
         let waiting = stoppedSince.map { now.timeIntervalSince($0) > 1 } ?? false
-        let m = Mood.of(i, waiting: waiting)
+        let sc = FaceScene.of(i, waiting: waiting)
+        let s = sc.sit
 
         if let p = prev {
             if !p.fsd && i.fsd { pending = (.fsdOn, now) }
@@ -434,23 +559,21 @@ final class FaceDirector {
         prev = i
         if let pd = pending, now.timeIntervalSince(pd.1) > 4 { pending = nil }   // 오래된 반응은 버림
 
-        if m != mood {
-            mood = m
+        // 1) 감정 (가운데 기본 동작)
+        if s != sit {
+            sit = s
             recent.removeAll()
-            if !playPending(now, i, m) { start(pick(m, i), now, m) }
+            if !playPending(now, s) { startEmotion(sc, i, now) }
         } else if let r = run {
             let t = now.timeIntervalSince(r.start) * r.speed
             if !r.clip.loop && t >= r.clip.length + 0.6 {
-                if !playPending(now, i, m) { start(pick(m, i), now, m) }
+                if !playPending(now, s) { startEmotion(sc, i, now) }
             } else if r.clip.loop {
-                if playPending(now, i, m) {
-                } else if now >= swapAt {
-                    let all = FaceLibrary.clips(m, music: i.music)
-                    if all.count > 1 { start(pick(m, i), now, m) } else { swapAt = now.addingTimeInterval(10) }
-                }
+                if playPending(now, s) {
+                } else if now >= swapAt { startEmotion(sc, i, now) }
             }
         } else {
-            start(pick(m, i), now, m)
+            startEmotion(sc, i, now)
         }
 
         let r = run!
@@ -461,12 +584,27 @@ final class FaceDirector {
             let u = min(1, now.timeIntervalSince(fromAt) / fade)
             if u < 1 { p = Pose.mix(f, p, CGFloat(u * u * (3 - 2 * u))) } else { from = nil }
         }
-        lastPose = p
+        lastBase = p
+
+        // 2) 방향 보기: 방향 신호가 있으면 눈길·얼굴 자리는 방향 동작을, 표정은 감정을 따름
+        updateLook(sc.dirs, now)
+        lookW += ((sc.dirs.isEmpty ? 0 : 1) - lookW) * CGFloat(min(1, dt * 7))
+        if sc.dirs.isEmpty && lookW < 0.01 { look = nil; lookW = 0 }
+        if let L = look {
+            var g = L.clip.pose(now.timeIntervalSince(L.start))
+            if let f = lookFrom {
+                let u = min(1, now.timeIntervalSince(lookFromAt) / 0.3)
+                if u < 1 { g = Pose.mix(f, g, CGFloat(u * u * (3 - 2 * u))) } else { lookFrom = nil }
+            }
+            lastLook = g
+            p = p.blend(look: g, lookW)
+        }
+
         // 핸들 각도: 도는 쪽으로 얼굴이 살짝 기울고 그쪽을 봄 (−364~364도, 음수 = 오른쪽)
-        if m.driving && i.kmh > 3 {
-            let s = CGFloat(max(-1, min(1, -i.steer / 180)))
-            p.rot += s * 9
-            p.x += s * 0.12
+        if i.gear == "D" && i.kmh > 3 {
+            let k = CGFloat(max(-1, min(1, -i.steer / 180)))
+            p.rot += k * 9
+            p.x += k * 0.12
         }
         if r.clip.shake > 0 {
             let k = now.timeIntervalSinceReferenceDate
@@ -475,44 +613,89 @@ final class FaceDirector {
         }
         // 카드가 나오고 들어갈 때 얼굴도 부드럽게 비켜남
         inset += (i.leftInset - inset) * CGFloat(min(1, dt * 6))
+        // 3) 배경 바람선: 속도 단계가 바뀌면 세기가 부드럽게 따라감
+        speedK += (Double(sc.bg.step) / 6 - speedK) * min(1, dt * 1.5)
+        flow += dt * (0.25 + 2.1 * speedK)
 
-        return Frame(pose: p, clip: r.clip, t: t, blink: blink(now, r.clip.blink), mood: m, inset: inset)
+        var f = Frame()
+        f.pose = p
+        f.marks = r.clip.fx
+        f.items = items
+        f.itemsA = min(1, now.timeIntervalSince(itemsAt) / 0.5)
+        f.oldItems = oldItems
+        f.oldA = max(0, 1 - now.timeIntervalSince(oldAt) / 0.4)
+        f.blink = blink(now, r.clip.blink)
+        f.glows = sc.glows
+        f.bg = sc.bg
+        f.speed = speedK
+        f.flow = flow
+        f.inset = inset
+        f.label = "\(s.rawValue) · \(emoName) · \(r.clip.name)" + (look.map { sc.dirs.isEmpty ? "" : " · \($0.dir.name): \($0.clip.name)" } ?? "")
+        return f
     }
 
-    private func playPending(_ now: Date, _ i: FaceInput, _ m: Mood) -> Bool {
-        guard let pd = pending, m.calm else { return false }
+    private func playPending(_ now: Date, _ s: Situation) -> Bool {
+        guard let pd = pending, s.calm else { return false }
         pending = nil
-        let e = pd.0
-        let list = FaceLibrary.event(e).filter { !recent.contains($0.name) }
-        guard let c = list.randomElement() ?? FaceLibrary.event(e).first else { return false }
-        start(c, now, m)
+        let all = FaceLibrary.event(pd.0)
+        guard let c = all.filter({ !recent.contains($0.name) }).randomElement() ?? all.first else { return false }
+        emoName = "반응"
+        start(c, now, s)
         return true
     }
 
-    private func pick(_ m: Mood, _ i: FaceInput) -> Clip {
-        let all = FaceLibrary.clips(m, music: i.music)
-        let keep = m == .fsd ? 3 : 1                  // FSD는 최근 3개, 그 밖은 바로 앞 것만 다시 안 고름
-        let fresh = all.filter { !recent.suffix(min(keep, max(0, all.count - 1))).contains($0.name) }
-        return (fresh.randomElement() ?? all.randomElement()) ?? Clip("기본", [(0, Pose())])
+    /// 상황의 감정 후보 중 무작위로 하나, 그 감정의 동작 중 무작위로 하나. 아이템도 이때 다시 고름
+    private func startEmotion(_ sc: FaceScene, _ i: FaceInput, _ now: Date) {
+        let cast = FaceLibrary.cast(sc.sit, music: i.music)
+        var es = cast.emotions
+        // 바로 앞과 같은 감정은 덜 고름 (후보가 여럿일 때)
+        if let e = emotion, Double.random(in: 0..<1) < 0.6 {
+            let other = es.filter { $0 != e }
+            if !other.isEmpty { es = other }
+        }
+        let e = es.randomElement() ?? .calm
+        let all = FaceLibrary.emotion(e)
+        let c = all.filter { !recent.contains($0.name) }.randomElement() ?? all.randomElement() ?? Clip("기본", [(0, Pose())])
+        emotion = e
+        emoName = e.rawValue
+        start(c, now, sc.sit)
+        var it: FX = []
+        if let pick = cast.items.randomElement(), Double.random(in: 0..<1) < cast.chance { it = pick }
+        if it != items {
+            oldItems = items; oldAt = now
+            items = it; itemsAt = now
+        }
     }
 
-    private func start(_ c: Clip, _ now: Date, _ m: Mood) {
-        from = run == nil ? nil : lastPose
+    private func start(_ c: Clip, _ now: Date, _ s: Situation) {
+        from = run == nil ? nil : lastBase
         fromAt = now
-        fade = m.warning ? 0.15 : 0.35
+        fade = s.urgent ? 0.15 : 0.35
         // 같은 동작이라도 빠르기·방향을 조금씩 흔듦
         run = Run(clip: c, start: now, speed: Double.random(in: 0.88...1.12), mirror: c.mirror && Bool.random())
         recent.append(c.name)
         if recent.count > 6 { recent.removeFirst() }
-        let span: ClosedRange<Double>
-        switch m {
-        case .fsd: span = 12...25
-        case .drive: span = 10...18
-        case .waiting, .parked, .neutral, .charging: span = 8...15
-        case .asleep, .lost: span = 10...20
-        default: span = 4...8
-        }
-        swapAt = now.addingTimeInterval(max(Double.random(in: span), c.length * 1.5))
+        swapAt = now.addingTimeInterval(max(Double.random(in: s.swap), c.length * 1.5))
+    }
+
+    /// 새로 켜진 방향을 바로 봄. 방향이 여럿이면 1.6~2.4초마다 번갈아, 하나면 5~9초마다 다른 보기 동작으로
+    private func updateLook(_ dirs: [Dir], _ now: Date) {
+        defer { lastDirs = dirs }
+        guard !dirs.isEmpty else { return }
+        if let d = dirs.last(where: { !lastDirs.contains($0) }) { startLook(d, now, dirs.count); return }
+        guard let L = look, let k = dirs.firstIndex(of: L.dir) else { startLook(dirs[0], now, dirs.count); return }
+        if now >= L.until { startLook(dirs[(k + 1) % dirs.count], now, dirs.count) }
+    }
+
+    private func startLook(_ d: Dir, _ now: Date, _ n: Int) {
+        let all = FaceLibrary.look(d)
+        guard let c = all.filter({ !lookRecent.contains($0.name) }).randomElement() ?? all.randomElement() else { return }
+        lookFrom = look != nil && lookW > 0.01 ? lastLook : nil
+        lookFromAt = now
+        let stay = n > 1 ? Double.random(in: 1.6...2.4) : max(Double.random(in: 5...9), c.length)
+        look = LookRun(dir: d, clip: c, start: now, until: now.addingTimeInterval(stay))
+        lookRecent.append(c.name)
+        if lookRecent.count > 2 { lookRecent.removeFirst() }
     }
 
     /// 저절로 깜빡임: 2.2~5.5초마다, 가끔 두 번
@@ -529,18 +712,40 @@ final class FaceDirector {
     }
 }
 
+// MARK: 테마 (v1.0.21)
+
+/// 얼굴 테마. 설정 → '얼굴 테마'에서 고름 (지금은 왕눈이 하나)
+enum FaceTheme: String, CaseIterable, Identifiable {
+    case bigEyes
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bigEyes: return "왕눈이"
+        }
+    }
+    static let key = "faceTheme"
+
+    func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, now: Double) {
+        switch self {
+        case .bigEyes: FaceDraw.draw(ctx, size: size, f: f, now: now)
+        }
+    }
+}
+
 // MARK: 화면
 
 struct FaceView: View {
     @EnvironmentObject var store: CarStore
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
     let leftInset: CGFloat
 
     var body: some View {
+        let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
         TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
             Canvas { ctx, size in
                 let inp = FaceInput(store, leftInset: leftInset)
                 let f = FaceDirector.shared.frame(tl.date, inp)
-                FaceDraw.draw(ctx, size: size, f: f, kmh: inp.kmh, now: tl.date.timeIntervalSinceReferenceDate)
+                theme.draw(ctx, size: size, f: f, now: tl.date.timeIntervalSinceReferenceDate)
             }
         }
         .allowsHitTesting(false)
@@ -561,31 +766,14 @@ enum FaceDraw {
     /// 테두리 빛 두께 (v1.0.17: 예전 가장 넓을 때의 2/3쯤, 늘 같음)
     static let band: CGFloat = 56
 
-    static func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, kmh: Double, now: Double) {
+    static func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, now: Double) {
         let W = size.width, H = size.height
         let D = min(H * 0.5, W * 0.235)                // 눈 지름 (v1.0.19: 손·큰 입이 빠져 다시 키우고 가운데로)
-        let c = f.clip
         let p = f.pose
+        let marks = f.marks
 
-        if let b = f.mood.border { drawBorder(ctx, b, W: W, H: H, now: now) }
-
-        // 속도선: 달릴 때 화면 양쪽에서 바깥으로 흘러감, 빠를수록 길고 진함
-        if f.mood.driving && kmh > 15 {
-            let k = min(1, kmh / 130)
-            for n in 0..<14 {
-                let seed = Double(n) * 12.9898
-                let fy = (sin(seed) * 43758.5453).truncatingRemainder(dividingBy: 1)
-                let y = H * CGFloat(0.06 + 0.88 * abs(fy))
-                let ph = (now * (0.5 + 1.4 * k) + Double(n) * 0.37).truncatingRemainder(dividingBy: 1)
-                let len = CGFloat(24 + 120 * k)
-                let left = n % 2 == 0
-                let x0 = left ? W * 0.26 * CGFloat(1 - ph) : W - W * 0.26 * CGFloat(1 - ph)
-                var line = Path()
-                line.move(to: CGPoint(x: x0, y: y))
-                line.addLine(to: CGPoint(x: left ? x0 - len : x0 + len, y: y))
-                ctx.stroke(line, with: .color(.white.opacity((0.05 + 0.22 * k) * sin(.pi * ph))), lineWidth: 2)
-            }
-        }
+        drawBackdrop(ctx, f, W: W, H: H, now: now)
+        drawGlows(ctx, f.glows, W: W, H: H, now: now)
 
         // 얼굴 자리
         let cx = W / 2 + f.inset / 2 + p.x * W * 0.30
@@ -602,13 +790,13 @@ enum FaceDraw {
         for left in [true, false] {
             var e = left ? p.l : p.r
             if f.blink > 0 { e.top = e.top + (1 - e.top) * f.blink * (1 - max(e.arc, e.sq)) }
-            if c.fx.contains(.roll) {
+            if marks.contains(.roll) {
                 // 눈동자가 각자 다른 쪽으로 빙글
                 let a = now * (left ? 4.2 : -3.4) + (left ? 0 : 2.2)
                 e.px = 0.75 * CGFloat(cos(a)); e.py = 0.75 * CGFloat(sin(a))
             }
             let center = CGPoint(x: left ? -sep : sep, y: 0)
-            bottom = max(bottom, drawEye(g, center: center, e: e, D: D, left: left, clip: c, now: now))
+            bottom = max(bottom, drawEye(g, center: center, e: e, D: D, left: left, fx: marks, now: now))
         }
         // 볼
         if p.cheek > 0.01 {
@@ -624,36 +812,107 @@ enum FaceDraw {
         }
         drawMouth(g, p.m, D: D, eyeBottom: bottom, now: now)
         let shut = Double(max(0, min(1, (min(p.l.top, p.r.top) - 0.55) / 0.3)))   // 동작에서 두 눈이 감긴 정도
-        drawFX(g, c: c, p: p, D: D, sep: sep, now: now, shut: shut)
+        // 감정 표시는 그대로, 아이템은 나타나고 사라질 때 흐려짐
+        drawFX(g, fx: marks, p: p, D: D, sep: sep, now: now, shut: shut)
+        let gone = f.oldItems.subtracting(f.items).subtracting(marks)
+        if f.oldA > 0.01 && !gone.isEmpty { var o = g; o.opacity = f.oldA; drawFX(o, fx: gone, p: p, D: D, sep: sep, now: now, shut: shut) }
+        let shown = f.items.subtracting(marks)
+        if !shown.isEmpty { var o = g; o.opacity = f.itemsA; drawFX(o, fx: shown, p: p, D: D, sep: sep, now: now, shut: shut) }
     }
 
     /// 크기 배율을 실제보다 크게: 1에서 벗어난 만큼 2.2배 (0.6~1.34, v1.0.19: 커진 눈이 화면 밖으로 안 나가게)
     static func amp(_ v: CGFloat) -> CGFloat { max(0.6, min(1.34, 1 + (v - 1) * 2.2)) }
 
-    // MARK: 테두리
+    // MARK: 테두리 (v1.0.21: 변마다 따로)
 
-    /// 정해진 변마다 가장자리에서 안쪽으로 옅어지는 띠. 두께는 그대로, 밝기만 깜빡임
-    private static func drawBorder(_ ctx: GraphicsContext, _ b: Border, W: CGFloat, H: CGFloat, now: Double) {
-        let a = b.level(now)
-        guard a > 0.01 else { return }
-        let stops: [Gradient.Stop] = [.init(color: b.color.opacity(a), location: 0), .init(color: b.color.opacity(a * 0.55), location: 0.25),
-                                      .init(color: b.color.opacity(a * 0.15), location: 0.6), .init(color: b.color.opacity(0), location: 1)]
-        let gr = Gradient(stops: stops)
+    /// 변마다 가장자리에서 안쪽으로 옅어지는 띠. 두께는 그대로, 밝기만 깜빡임.
+    /// 옆 변도 빛나면 모서리를 대각선으로 나눠 두 색이 겹치지 않게 함
+    private static func drawGlows(_ ctx: GraphicsContext, _ gs: Glows, W: CGFloat, H: CGFloat, now: Double) {
         let w = band
-        func strip(_ r: CGRect, _ from: CGPoint, _ to: CGPoint) {
-            ctx.fill(Path(r), with: .linearGradient(gr, startPoint: from, endPoint: to))
+        let L = gs.left != nil, R = gs.right != nil, T = gs.top != nil, B = gs.bottom != nil
+        func strip(_ glow: Glow?, _ pts: [CGPoint], _ from: CGPoint, _ to: CGPoint) {
+            guard let glow else { return }
+            let a = glow.alpha(now)
+            guard a > 0.01 else { return }
+            let c = glow.tone.color
+            let gr = Gradient(stops: [.init(color: c.opacity(a), location: 0), .init(color: c.opacity(a * 0.55), location: 0.25),
+                                      .init(color: c.opacity(a * 0.15), location: 0.6), .init(color: c.opacity(0), location: 1)])
+            var path = Path()
+            path.addLines(pts)
+            path.closeSubpath()
+            ctx.fill(path, with: .linearGradient(gr, startPoint: from, endPoint: to))
         }
-        if b.sides.contains(.left) { strip(CGRect(x: 0, y: 0, width: w, height: H), .zero, CGPoint(x: w, y: 0)) }
-        if b.sides.contains(.right) { strip(CGRect(x: W - w, y: 0, width: w, height: H), CGPoint(x: W, y: 0), CGPoint(x: W - w, y: 0)) }
-        if b.sides.contains(.top) { strip(CGRect(x: 0, y: 0, width: W, height: w), .zero, CGPoint(x: 0, y: w)) }
-        if b.sides.contains(.bottom) { strip(CGRect(x: 0, y: H - w, width: W, height: w), CGPoint(x: 0, y: H), CGPoint(x: 0, y: H - w)) }
+        strip(gs.left, [CGPoint(x: 0, y: 0), CGPoint(x: w, y: T ? w : 0), CGPoint(x: w, y: B ? H - w : H), CGPoint(x: 0, y: H)],
+              .zero, CGPoint(x: w, y: 0))
+        strip(gs.right, [CGPoint(x: W, y: 0), CGPoint(x: W - w, y: T ? w : 0), CGPoint(x: W - w, y: B ? H - w : H), CGPoint(x: W, y: H)],
+              CGPoint(x: W, y: 0), CGPoint(x: W - w, y: 0))
+        strip(gs.top, [CGPoint(x: 0, y: 0), CGPoint(x: W, y: 0), CGPoint(x: R ? W - w : W, y: w), CGPoint(x: L ? w : 0, y: w)],
+              .zero, CGPoint(x: 0, y: w))
+        strip(gs.bottom, [CGPoint(x: 0, y: H), CGPoint(x: W, y: H), CGPoint(x: R ? W - w : W, y: H - w), CGPoint(x: L ? w : 0, y: H - w)],
+              CGPoint(x: 0, y: H), CGPoint(x: 0, y: H - w))
+    }
+
+    // MARK: 배경 (v1.0.21)
+
+    /// 0~1 사이 고정 난수 (n번째 선·별 자리)
+    private static func rnd(_ n: Int, _ k: Double) -> Double {
+        let v = sin(Double(n) * 12.9898 + k * 78.233) * 43758.5453
+        return v - floor(v)
+    }
+
+    /// 바람선(속도 6단계, 빠를수록 많고 길고 빠름), 옆바람(문·창문 열린 쪽), 별(잠듦)
+    private static func drawBackdrop(_ ctx: GraphicsContext, _ f: FaceDirector.Frame, W: CGFloat, H: CGFloat, now: Double) {
+        if f.bg.stars {
+            for n in 0..<22 {
+                let x = W * CGFloat(0.04 + 0.92 * rnd(n, 1)), y = H * CGFloat(0.05 + 0.9 * rnd(n, 2))
+                let a = 0.12 + 0.45 * (0.5 + 0.5 * sin(now * (0.6 + rnd(n, 3)) + rnd(n, 4) * 6))
+                let r = CGFloat(1 + 1.4 * rnd(n, 5))
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(a)))
+            }
+        }
+        // 바람선: 얼굴 양옆에서 바깥으로 흘러감
+        let k = f.speed
+        if k > 0.01 {
+            let count = 4 + 20 * k                      // 1단계 약 7개 ~ 6단계 24개
+            let len = CGFloat(20 + 170 * k)
+            let reach = W * CGFloat(0.24 + 0.1 * k)
+            for n in 0..<24 {
+                let vis = min(1, max(0, count - Double(n)))
+                guard vis > 0 else { break }
+                let y = H * CGFloat(0.06 + 0.88 * rnd(n, 7))
+                var ph = f.flow * (0.85 + 0.3 * rnd(n, 8)) + rnd(n, 9)
+                ph -= floor(ph)
+                let left = n % 2 == 0
+                let x0 = left ? reach * CGFloat(1 - ph) : W - reach * CGFloat(1 - ph)
+                var line = Path()
+                line.move(to: CGPoint(x: x0, y: y))
+                line.addLine(to: CGPoint(x: left ? x0 - len : x0 + len, y: y))
+                ctx.stroke(line, with: .color(.white.opacity((0.12 + 0.22 * k) * sin(.pi * ph) * vis)), lineWidth: 2)
+            }
+        }
+        // 옆바람: 열린 쪽 가장자리에서 안쪽으로 물결치며 들어옴
+        for (on, s) in [(f.bg.windL, CGFloat(1)), (f.bg.windR, CGFloat(-1))] where on {
+            for n in 0..<5 {
+                var u = now * 0.32 + Double(n) / 5
+                u -= floor(u)
+                let y = H * CGFloat(0.14 + 0.72 * rnd(n, s > 0 ? 11 : 12))
+                let x0 = s > 0 ? -W * 0.1 + W * 0.42 * CGFloat(u) : W * 1.1 - W * 0.42 * CGFloat(u)
+                var w = Path()
+                for i in 0...18 {
+                    let v = CGFloat(i) / 18
+                    let pt = CGPoint(x: x0 + s * v * W * 0.13, y: y + CGFloat(sin(Double(v) * 6 + now * 4 + Double(n))) * H * 0.018)
+                    if i == 0 { w.move(to: pt) } else { w.addLine(to: pt) }
+                }
+                ctx.stroke(w, with: .color(.white.opacity(0.28 * sin(.pi * u))), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+        }
     }
 
     // MARK: 눈
 
     /// 눈 하나를 그리고, 입 자리를 정하려고 눈 아래 끝 y를 돌려줌.
     /// v1.0.19 XiaoMu 모양: 살짝 세로로 긴 흰 눈이 바깥으로 조금 기울고, 눈 너비의 반이 넘는 큰 검은 눈동자에 반짝이 점 셋
-    private static func drawEye(_ ctx: GraphicsContext, center: CGPoint, e: Eye, D: CGFloat, left: Bool, clip c: Clip, now: Double) -> CGFloat {
+    private static func drawEye(_ ctx: GraphicsContext, center: CGPoint, e: Eye, D: CGFloat, left: Bool, fx: FX, now: Double) -> CGFloat {
         let w = D * amp(e.w), h = D * amp(e.h) * 1.06
         let cc = CGPoint(x: center.x + e.dx * D, y: center.y + e.dy * D)
         let rect = CGRect(x: cc.x - w / 2, y: cc.y - h / 2, width: w, height: h)
@@ -686,12 +945,8 @@ enum FaceDraw {
                 g.translateBy(x: 0, y: -cc.y)
                 g.clip(to: lid)
                 g.clip(to: white)
+                // 밝은 눈(smile): 눈 모양은 그대로, 눈동자가 살짝 올라가고 반짝이가 커짐 (v1.0.21: 눈 아래를 반달로 파던 것 뺌)
                 let s = min(1, max(0, e.smile))
-                if s > 0.01 {
-                    // 웃는 눈 (v1.0.19): 눈 아래쪽을 둥글게 파서 흰 눈 전체가 반달(∩). 눈동자는 위로 올라감
-                    let r = w * 0.62, y = cc.y + h * (1.15 - 0.55 * s)
-                    g.clip(to: Path(ellipseIn: CGRect(x: cc.x - r, y: y - r, width: r * 2, height: r * 2)), options: .inverse)
-                }
                 g.fill(white, with: .color(eyeWhite))
                 // 눈동자: 거의 감기면 흐려지며 사라짐
                 let alpha = Double(min(1, max(0, (open - 0.14) / 0.16)))
@@ -704,16 +959,17 @@ enum FaceDraw {
                                  y: cc.y + e.py * ty + D * 0.03 * (1 - abs(e.py)) - s * h * 0.14)
                 var pg = g
                 pg.opacity = alpha
-                if c.fx.contains(.starEye) {
-                    pg.fill(star(pc, pr * 1.25, now), with: .color(gold))
-                } else if c.fx.contains(.spiral) {
-                    pg.stroke(spiral(pc, pr * 1.1, now * (left ? 5 : -5)), with: .color(c.tint ?? .black),
+                // v1.0.21: 눈동자는 늘 기본 색(검정) — 별·빙글 눈동자도 색 없이
+                if fx.contains(.starEye) {
+                    pg.fill(star(pc, pr * 1.25, now), with: .color(.black))
+                } else if fx.contains(.spiral) {
+                    pg.stroke(spiral(pc, pr * 1.1, now * (left ? 5 : -5)), with: .color(.black),
                               style: StrokeStyle(lineWidth: pr * 0.22, lineCap: .round))
                 } else {
-                    pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(c.tint ?? .black))
+                    pg.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(.black))
                     // 반짝이 점 셋: 위쪽 큰 점, 아래 양쪽 작은 점. shine이면 더 크고 반짝임(부탁하는 눈)
-                    let big = c.fx.contains(.shine)
-                    let tw = big ? 1 + 0.12 * CGFloat(sin(now * 5)) : 1
+                    let big = fx.contains(.shine)
+                    let tw = (big ? 1 + 0.12 * CGFloat(sin(now * 5)) : 1) * (1 + 0.25 * s)
                     let dots: [(CGFloat, CGFloat, CGFloat)] = [(-0.06, -0.24, big ? 0.3 : 0.21), (-0.42, 0.18, big ? 0.17 : 0.12), (0.3, 0.3, big ? 0.14 : 0.1)]
                     for d in dots {
                         let r = pr * d.2 * tw
@@ -854,8 +1110,7 @@ enum FaceDraw {
         g.draw(Text(s).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundColor(col), at: p)
     }
 
-    private static func drawFX(_ g: GraphicsContext, c: Clip, p: Pose, D: CGFloat, sep: CGFloat, now: Double, shut: Double) {
-        let fx = c.fx
+    private static func drawFX(_ g: GraphicsContext, fx: FX, p: Pose, D: CGFloat, sep: CGFloat, now: Double, shut: Double) {
         func ph(_ speed: Double, _ off: Double = 0) -> Double { (now * speed + off).truncatingRemainder(dividingBy: 1) }
         if fx.contains(.question) {
             let bob = CGFloat(sin(now * 2.4)) * D * 0.04

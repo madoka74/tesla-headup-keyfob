@@ -211,6 +211,9 @@ struct MainView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 30).onEnded { v in
                     guard !store.showSettings else { return }
+                    // v1.0.21: 화면 끝 44pt 안에서 시작한 밀기는 무시 (홈으로 가기·앱 전환 같은 시스템 밀기와 겹치지 않게)
+                    let s = v.startLocation, edge: CGFloat = 44
+                    guard s.x > edge, s.x < W - edge, s.y > edge, s.y < H - edge else { return }
                     let dx = v.translation.width, dy = v.translation.height
                     guard abs(dx) > 80, abs(dx) > abs(dy) * 2 else { return }
                     store.showPage(store.page == .ring ? .face : .ring, fromLeft: dx > 0, why: "밀어서")

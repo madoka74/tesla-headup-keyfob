@@ -28,6 +28,7 @@ final class CarStore: ObservableObject {
     @Published var outsideC: Double?
     @Published var windowsOpen: Bool?
     var winLine = ""                          // 창문 4장 기록 (바뀔 때만 남김)
+    @Published var windows4: [Bool]?          // 창문 4장 열림 [운전석, 조수석, 운전석 뒤, 조수석 뒤] (왕눈이 옆바람, v1.0.21)
     @Published var keeper: String?            // off·on·dog·camp
     @Published var climateOn: Bool?
     @Published var bioOn: Bool?
@@ -255,6 +256,7 @@ final class CarStore: ObservableObject {
         }
         if now.timeIntervalSince(cabinAt) > 90 {
             if windowsOpen != nil { windowsOpen = nil }
+            if windows4 != nil { windows4 = nil; winLine = "" }
             if keeper != nil { keeper = nil }
             if climateOn != nil { climateOn = nil }
             if bioOn != nil { bioOn = nil }
@@ -296,7 +298,7 @@ final class CarStore: ObservableObject {
         set(\.windowsOpen, j["windows"] as? Bool, "창문 열림")
         if let w = j["win"] as? [Bool] {
             let line = w.map { $0 ? "1" : "0" }.joined(separator: ",")
-            if line != winLine { winLine = line; DriveLog.shared.log("창문 4장 \(line) (운전석, 조수석, 운전석 뒤, 조수석 뒤)") }
+            if line != winLine { winLine = line; windows4 = w; DriveLog.shared.log("창문 4장 \(line) (운전석, 조수석, 운전석 뒤, 조수석 뒤)") }
         }
         set(\.keeper, j["keeper"] as? String, "공조 유지 모드")
         set(\.climateOn, j["climate"] as? Bool, "공조")

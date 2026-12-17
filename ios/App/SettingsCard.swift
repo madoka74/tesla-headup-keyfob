@@ -7,6 +7,8 @@ struct SettingsCard: View {
     @State private var keyMsg = ""
     @State private var showFacePreview = false
     @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
+    @State private var themeOpen = false     // 얼굴 테마 목록 펼침
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
     @FocusState private var vinFocus: Bool
 
     private var version: String {
@@ -81,9 +83,54 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            // 왕눈이 동작 전부(v1.0.17 105개)를 차 없이 하나씩 틀어 봄 (docs/face.md 3장 번호)
+            // 얼굴 테마 (v1.0.21): 지금은 왕눈이 하나. 버튼 설정처럼 카드 안에 목록을 펼침
+            VStack(spacing: 0) {
+                let cur = FaceTheme(rawValue: themeID) ?? .bigEyes
+                HStack {
+                    Text("얼굴 테마").font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { themeOpen.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(cur.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                                .rotationEffect(.degrees(themeOpen ? 180 : 0))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10).frame(minHeight: 34)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(themeOpen ? 0.18 : 0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                if themeOpen {
+                    VStack(spacing: 0) {
+                        ForEach(FaceTheme.allCases) { t in
+                            Button {
+                                themeID = t.rawValue
+                                withAnimation(.easeInOut(duration: 0.2)) { themeOpen = false }
+                            } label: {
+                                HStack {
+                                    Text(t.title).font(.system(size: 14))
+                                    Spacer()
+                                    if t == cur { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.blue) }
+                                }
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 12).frame(minHeight: 40)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                    .padding(.top, 6)
+                    .transition(.opacity)
+                }
+            }
+
+            // 고른 테마의 요소(감정·방향·아이템·배경·테두리·반응)와 상황 조합을 차 없이 틀어 봄 (docs/face.md)
             Button { showFacePreview = true } label: {
-                Text("왕눈이 동작 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
+                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 요소·상황 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
                     .foregroundStyle(Color.white)

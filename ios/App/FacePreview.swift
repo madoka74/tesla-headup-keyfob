@@ -1,104 +1,170 @@
 import SwiftUI
 
-// 왕눈이 동작 미리보기 (v1.0.10) — 설정 → '왕눈이 동작 미리보기'
-// 차 연결 없이 모든 동작(v1.0.17 105개)을 실제 왕눈이 화면 크기 그대로 하나씩 틀어 봄. 번호·이름은 docs/face.md 3장과 같음
+// 왕눈이 요소·상황 미리보기 (v1.0.21) — 설정 → '왕눈이 요소·상황 미리보기'
+// 차 연결 없이 실제 화면 크기로 봄. 이름·묶음은 docs/face.md와 같음
+//   요소: 감정·방향·아이템·배경·테두리·반응을 하나씩 ('다른 동작' 단추로 같은 묶음의 다른 동작)
+//   상황: 차 상태를 꾸며 실제 화면과 같은 고르기·겹치기로 틀어 봄 ('다시 고르기'로 무작위 다시)
+
+/// 요소 하나를 그릴 재료
+struct FacePart {
+    var clip: Clip
+    var look: Clip? = nil       // 방향 보기 (감정 동작 위에 겹침)
+    var items: FX = []
+    var glows = Glows()
+    var bg = Backdrop()
+}
 
 /// 미리보기 목록 한 칸
 struct FacePreviewItem {
     let group: String
-    let variants: [String]   // 방향·자리 고르기 (깜빡이·사각지대는 왼쪽·오른쪽, 문·벨트는 자리). 비면 하나뿐
-    let mood: (Int) -> Mood  // 테두리·속도선을 실제처럼 그리려고 (고른 방향·자리에 따라 다름)
-    let make: (Int) -> Clip
+    let name: String
+    let variants: [String]          // 같은 묶음의 다른 동작 이름 (비면 하나뿐)
+    let part: ((Int) -> FacePart)?  // 요소
+    let scene: FaceInput?           // 상황 (실제 고르기)
 }
 
 enum FaceCatalog {
-    static let sides = ["왼쪽", "오른쪽"]
-    /// 문: 이름과 열린 곳 비트 (1 운전석 2 조수석 4·8 뒷문 16 프렁크 32 트렁크)
-    static let doors: [(String, Int)] = [("운전석 문", 1), ("조수석 문", 2), ("앞문 둘", 3), ("뒷문", 12), ("트렁크", 32), ("프렁크", 16), ("네 문 + 트렁크", 47)]
-    /// 벨트: 이름과 자리 비트 (1 운전석 2 조수석 4 뒷자리, 0 모름 = 지금 차에서 실제로 나오는 것)
-    static let belts: [(String, Int)] = [("자리 모름 (지금 실제)", 0), ("운전석", 1), ("조수석", 2), ("앞 둘", 3), ("뒷자리", 4), ("모두", 7)]
+    private static let calm = FaceLibrary.calm[0]   // 편안히 앞 (방향·아이템·배경·테두리를 볼 때 바탕)
 
-    /// face.md 3장 순서 그대로 (1번부터)
+    private static func input(_ gear: String, _ kmh: Double, _ set: (inout FaceInput) -> Void = { _ in }) -> FaceInput {
+        var i = FaceInput()
+        i.connected = true; i.gear = gear; i.kmh = kmh; i.belt = true
+        set(&i)
+        return i
+    }
+
+    /// 상황: 이름과 꾸민 차 상태
+    static let scenes: [(String, FaceInput)] = [
+        ("FSD 주행", input("D", 70) { $0.fsd = true; $0.music = true }),
+        ("FSD + 왼쪽 사각 + 오른쪽 깜빡이", input("D", 70) { $0.fsd = true; $0.blind = -1; $0.turn = 1 }),
+        ("FSD + 왼쪽 깜빡이 + 왼쪽 사각", input("D", 70) { $0.fsd = true; $0.turn = -1; $0.blind = -1 }),
+        ("FSD + 양쪽 사각", input("D", 70) { $0.fsd = true; $0.blind = 2 }),
+        ("FSD 고속 (120km/h)", input("D", 120) { $0.fsd = true }),
+        ("직접 운전", input("D", 60) { $0.music = true }),
+        ("직접 운전 + 오른쪽 깜빡이", input("D", 40) { $0.turn = 1 }),
+        ("신호 대기", input("D", 0)),
+        ("과속 카메라 앞", input("D", 75) { $0.camera = true }),
+        ("과속 조금", input("D", 85) { $0.camera = true; $0.speeding = true; $0.over = 5 }),
+        ("과속 많이", input("D", 100) { $0.camera = true; $0.speeding = true; $0.over = 20 }),
+        ("비상등", input("D", 40) { $0.hazard = true }),
+        ("전방 주시 경고", input("D", 80) { $0.fsd = true; $0.attention = true }),
+        ("벨트 풂", input("D", 50) { $0.belt = false }),
+        ("후진", input("R", 4)),
+        ("중립", input("N", 0)),
+        ("운전석 창문 열고 달리기", input("D", 50) { $0.winL = true }),
+        ("운전석 문 열림", input("P", 0) { $0.door = 1 }),
+        ("조수석 문 + 트렁크", input("P", 0) { $0.door = 2 | 32 }),
+        ("충전 중", input("P", 0) { $0.charging = true }),
+        ("주차", input("P", 0) { $0.music = true }),
+        ("잠듦", input("P", 0) { $0.locked = true }),
+        ("연결 없음", FaceInput()),
+    ]
+
     static let items: [FacePreviewItem] = {
         var a: [FacePreviewItem] = []
-        func add(_ g: String, _ m: Mood, _ list: [Clip]) {
-            for i in list.indices { a.append(FacePreviewItem(group: g, variants: [], mood: { _ in m }) { _ in list[i] }) }
+        func el(_ g: String, _ n: String, _ part: FacePart) {
+            a.append(FacePreviewItem(group: g, name: n, variants: [], part: { _ in part }, scene: nil))
         }
-        func addSide(_ g: String, _ m: @escaping (Int) -> Mood, _ list: @escaping (Int) -> [Clip], count: Int) {
-            for i in 0..<count {
-                a.append(FacePreviewItem(group: g, variants: sides, mood: { v in m(v == 0 ? -1 : 1) }) { v in list(v == 0 ? -1 : 1)[i] })
+        // 1) 감정: 감정 하나에 동작 여럿
+        for e in Emotion.allCases {
+            let list = FaceLibrary.emotion(e)
+            a.append(FacePreviewItem(group: "감정", name: e.rawValue, variants: list.map { $0.name },
+                                     part: { v in FacePart(clip: list[v % list.count]) }, scene: nil))
+        }
+        // 2) 방향: 편안한 얼굴 위에 보기 동작을 겹침 (실제와 같음)
+        for d in Dir.allCases {
+            let list = FaceLibrary.look(d)
+            var gl = Glows()
+            switch d {
+            case .up: gl.add(.top, .yellow, 2)
+            case .down: gl.add(.bottom, .yellow, 2)
+            case .left: gl.add(.left, .yellow, 2)
+            case .right: gl.add(.right, .yellow, 2)
+            case .back: gl.add(.bottom, .red, 1)
             }
+            let glows = gl
+            a.append(FacePreviewItem(group: "방향", name: d.name + " 보기", variants: list.map { $0.name },
+                                     part: { v in FacePart(clip: calm, look: list[v % list.count], glows: glows) }, scene: nil))
         }
-        func addSeat(_ g: String, _ opts: [(String, Int)], _ m: @escaping (Int) -> Mood, _ list: @escaping (Int) -> [Clip], count: Int) {
-            for i in 0..<count {
-                a.append(FacePreviewItem(group: g, variants: opts.map { $0.0 }, mood: { v in m(opts[v].1) }) { v in list(opts[v].1)[i] })
-            }
+        // 3) 아이템
+        for (n, fx) in FaceLibrary.items { el("아이템", n, FacePart(clip: calm, items: fx)) }
+        // 4) 배경
+        let speeds = ["11~30", "31~50", "51~70", "71~90", "91~110", "110 넘음"]
+        for s in 1...6 { var b = Backdrop(); b.step = s; el("배경", "바람 \(s)단계 (\(speeds[s - 1])km/h)", FacePart(clip: calm, bg: b)) }
+        var wl = Backdrop(); wl.windL = true
+        el("배경", "왼쪽에서 바람 (운전석 쪽 문·창문)", FacePart(clip: calm, bg: wl))
+        var wr = Backdrop(); wr.windR = true
+        el("배경", "오른쪽에서 바람 (조수석 쪽 문·창문)", FacePart(clip: calm, bg: wr))
+        var st = Backdrop(); st.stars = true
+        el("배경", "별 (잠듦)", FacePart(clip: FaceLibrary.asleep[0], bg: st))
+        // 5) 테두리: 깜빡임 3단계와 겹침
+        func border(_ n: String, _ set: (inout Glows) -> Void) { var g = Glows(); set(&g); el("테두리", n, FacePart(clip: calm, glows: g)) }
+        border("1단계 느리게: FSD 파랑") { $0.add(.all, .blue, 1) }
+        border("1단계 느리게: 충전 초록") { $0.add(.all, .green, 1) }
+        border("2단계 보통: 깜빡이 노랑 (오른쪽)") { $0.add(.right, .yellow, 2) }
+        border("2단계 보통: 과속 조금 빨강") { $0.add(.all, .red, 2) }
+        border("3단계 빠르게: 과속 많이·비상등") { $0.add(.all, .red, 3) }
+        border("겹침: FSD + 왼쪽 사각 + 오른쪽 깜빡이") { $0.add(.all, .blue, 1); $0.add(.left, .red, 2); $0.add(.right, .yellow, 2) }
+        border("겹침: FSD + 왼쪽 깜빡이 쪽 사각") { $0.add(.all, .blue, 1); $0.add(.left, .yellow, 2); $0.add(.left, .red, 3) }
+        border("겹침: 후진 + 운전석 문") { $0.add(.bottom, .red, 1); $0.add(.left, .yellow, 1) }
+        // 6) 한 번만 하는 반응
+        let events: [(String, FaceEvent)] = [("출발", .depart), ("FSD 켬", .fsdOn), ("FSD 끔", .fsdOff), ("안도", .relief),
+                                             ("눈부심", .dazzle), ("충전 시작", .chargeOn), ("충전 끝", .chargeOff)]
+        for (n, e) in events {
+            let list = FaceLibrary.event(e)
+            a.append(FacePreviewItem(group: "반응", name: n, variants: list.map { $0.name },
+                                     part: { v in FacePart(clip: list[v % list.count]) }, scene: nil))
         }
-        add("FSD 주행", .fsd, FaceLibrary.fsd)
-        add("직접 운전", .drive, FaceLibrary.drive)
-        add("신호 대기", .waiting, FaceLibrary.waiting)
-        addSide("깜빡이", { .turn($0) }, FaceLibrary.turn, count: 3)
-        addSide("사각지대 한쪽", { .blind($0) }, FaceLibrary.blind, count: 3)
-        add("사각지대 양쪽", .blind(0), FaceLibrary.blindBoth)
-        addSide("사각지대 쪽 깜빡이", { .blindTurn($0) }, FaceLibrary.blindTurn, count: 2)
-        add("비상등", .hazard, FaceLibrary.hazard)
-        add("후진", .reverse, FaceLibrary.reverse)
-        add("중립", .neutral, FaceLibrary.neutral)
-        add("주차", .parked, FaceLibrary.parked)
-        addSeat("문 열림", doors, { .door($0) }, FaceLibrary.door, count: 4)
-        add("잠듦", .asleep, FaceLibrary.asleep)
-        add("연결 없음", .lost, FaceLibrary.lost)
-        add("과속 카메라 앞", .camera, FaceLibrary.camera)
-        add("과속 조금", .speeding(false), FaceLibrary.speedingMild)
-        add("과속 많이", .speeding(true), FaceLibrary.speedingStrong)
-        addSeat("벨트 풂", belts, { .belt($0) }, FaceLibrary.belt, count: 3)
-        add("전방 주시 경고", .attention, FaceLibrary.attention)
-        add("충전 중", .charging, FaceLibrary.charging)
-        add("반응: 출발", .drive, FaceLibrary.depart)
-        add("반응: FSD 켬", .fsd, FaceLibrary.fsdOn)
-        add("반응: FSD 끔", .drive, FaceLibrary.fsdOff)
-        add("반응: 안도", .drive, FaceLibrary.relief)
-        add("반응: 눈부심", .drive, FaceLibrary.dazzle)
-        add("반응: 충전 시작", .charging, FaceLibrary.chargeOn)
-        add("반응: 충전 끝", .parked, FaceLibrary.chargeOff)
+        // 7) 상황: 실제처럼 섞어서
+        for (n, i) in scenes { a.append(FacePreviewItem(group: "상황", name: n, variants: [], part: nil, scene: i)) }
         return a
     }()
 }
 
 struct FacePreview: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
     @State private var index = 0
-    @State private var variant = 0       // 방향·자리 (FacePreviewItem.variants)
+    @State private var variant = 0
     @State private var start = Date()
     @State private var showList = false
-    @State private var lines = true        // 달리는 상황이면 속도선 (60km/h로 봄)
+    @State private var director = FaceDirector()   // 상황 미리보기 전용 (실제 화면과 따로)
 
     private var items: [FacePreviewItem] { FaceCatalog.items }
 
     var body: some View {
         let item = items[index]
-        let v = item.variants.isEmpty ? 0 : min(variant, item.variants.count - 1)
-        let clip = item.make(v)
+        let v = item.variants.isEmpty ? 0 : variant % item.variants.count
+        let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
+        let dir = director
+        let t0 = start
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 Palette.bg
                 TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
                     Canvas { ctx, size in
-                        let t = tl.date.timeIntervalSince(start)
-                        // 한 번만 하는 반응은 끝나고 1.2초 쉬었다 다시
-                        let ct = clip.loop ? t : t.truncatingRemainder(dividingBy: clip.length + 1.2)
-                        let f = FaceDirector.Frame(pose: clip.pose(ct), clip: clip, t: ct,
-                                                   blink: blink(t, clip.blink), mood: item.mood(v), inset: 0)
-                        FaceDraw.draw(ctx, size: size, f: f, kmh: lines ? 60 : 0, now: tl.date.timeIntervalSinceReferenceDate)
+                        let now = tl.date.timeIntervalSinceReferenceDate
+                        var f = FaceDirector.Frame()
+                        if let sc = item.scene {
+                            f = dir.frame(tl.date, sc)
+                        } else if let make = item.part {
+                            f = FacePreview.frame(make(v), tl.date.timeIntervalSince(t0))
+                        }
+                        theme.draw(ctx, size: size, f: f, now: now)
+                        if item.scene != nil {
+                            // 지금 고른 것: 상황 · 감정 · 동작 · 방향
+                            ctx.draw(Text(f.label).font(.system(size: 13)).foregroundColor(Color.white.opacity(0.75)),
+                                     at: CGPoint(x: 20, y: 58), anchor: .topLeading)
+                        }
                     }
                 }
                 .frame(width: g.size.width, height: g.size.height)
 
-                // 위: 번호·이름, 닫기
+                // 위: 묶음·이름, 닫기
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(index + 1). \(clip.name)").font(.system(size: 18, weight: .bold))
-                        Text(item.group + (item.variants.isEmpty ? "" : " · " + item.variants[v]) + "  \(index + 1)/\(items.count)")
+                        Text(item.name + (item.variants.isEmpty ? "" : " · " + item.variants[v])).font(.system(size: 18, weight: .bold))
+                        Text(item.group + (item.variants.count > 1 ? "  \(v + 1)/\(item.variants.count)" : "") + "   \(index + 1)/\(items.count)")
                             .font(.system(size: 13)).foregroundStyle(Palette.sub)
                     }
                     Spacer()
@@ -111,17 +177,17 @@ struct FacePreview: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 20).padding(.top, 10)
 
-                // 아래: 앞·뒤, 좌우, 속도선, 목록
+                // 아래: 앞·뒤, 다른 동작(또는 다시 고르기), 목록
                 VStack {
                     Spacer()
                     HStack(spacing: 10) {
                         bar("chevron.left", "이전") { go(-1) }
-                        bar("arrow.counterclockwise", "처음부터") { start = Date() }
-                        if !item.variants.isEmpty {
-                            // 누를 때마다 다음 방향·자리로 (왼쪽 → 오른쪽, 문·벨트는 자리 차례로)
-                            bar("arrow.triangle.2.circlepath", "다음 방향·자리") { variant = (v + 1) % item.variants.count; start = Date() }
+                        bar("arrow.counterclockwise", "처음부터") { restart() }
+                        if item.scene != nil {
+                            bar("shuffle", "다시 고르기") { restart() }
+                        } else if item.variants.count > 1 {
+                            bar("arrow.triangle.2.circlepath", "다른 동작") { variant = (v + 1) % item.variants.count; start = Date() }
                         }
-                        bar(lines ? "wind" : "wind.slash", lines ? "속도선 끄기" : "속도선 켜기") { lines.toggle() }
                         bar("list.bullet", "목록") { showList = true }
                         bar("chevron.right", "다음") { go(1) }
                     }
@@ -141,16 +207,40 @@ struct FacePreview: View {
         })
     }
 
-    private func go(_ d: Int) {
-        index = (index + d + items.count) % items.count
-        start = Date()
+    /// 요소 한 장면: 감정 동작 + (방향 보기) + 아이템 + 테두리 + 배경
+    static func frame(_ part: FacePart, _ t: Double) -> FaceDirector.Frame {
+        let c = part.clip
+        // 한 번만 하는 반응은 끝나고 1.2초 쉬었다 다시
+        let ct = c.loop ? t : t.truncatingRemainder(dividingBy: c.length + 1.2)
+        var f = FaceDirector.Frame()
+        f.pose = c.pose(ct)
+        if let L = part.look { f.pose = f.pose.blend(look: L.pose(t), 1) }
+        f.marks = c.fx
+        f.items = part.items
+        f.blink = blink(t, c.blink)
+        f.glows = part.glows
+        f.bg = part.bg
+        f.speed = Double(part.bg.step) / 6
+        f.flow = t * (0.25 + 2.1 * f.speed)
+        return f
     }
 
     /// 미리보기용 깜빡임: 4초마다 한 번 (실제 화면은 2.2~5.5초 사이 무작위)
-    private func blink(_ t: Double, _ on: Bool) -> CGFloat {
+    static func blink(_ t: Double, _ on: Bool) -> CGFloat {
         guard on else { return 0 }
         let d = (t + 1.5).truncatingRemainder(dividingBy: 4)
         return d < 0.17 ? CGFloat(sin(.pi * d / 0.17)) : 0
+    }
+
+    private func go(_ d: Int) {
+        index = (index + d + items.count) % items.count
+        variant = 0
+        restart()
+    }
+
+    private func restart() {
+        start = Date()
+        director = FaceDirector()
     }
 
     private func bar(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {
@@ -176,9 +266,9 @@ struct FacePreview: View {
                                     .padding(.top, i == 0 ? 0 : 12).padding(.bottom, 4)
                             }
                             Button {
-                                index = i; start = Date(); showList = false
+                                index = i; variant = 0; restart(); showList = false
                             } label: {
-                                Text("\(i + 1). \(items[i].make(0).name)")
+                                Text(items[i].name + (items[i].variants.count > 1 ? " (\(items[i].variants.count))" : ""))
                                     .font(.system(size: 15, weight: i == index ? .bold : .regular))
                                     .foregroundStyle(i == index ? Palette.blue : .white)
                                     .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
