@@ -28,13 +28,13 @@ enum DropLibrary {
     static func mood(_ e: Emotion) -> DropMood {
         var m = DropMood()
         switch e {
-        case .blank: m.size = 0.97; m.st = -0.03; m.y = 0.03; m.w = 9; m.z = 0.5; m.tint = (0.62, 0.80, 0.95); m.bright = 0.92
-        case .surprised: m.size = 1.04; m.st = 0.06; m.w = 18; m.z = 0.32; m.tint = (0.50, 0.86, 1.0); m.bright = 1.08
-        case .happy: m.size = 1.02; m.st = 0.02; m.w = 15; m.z = 0.26; m.tint = (0.42, 0.88, 1.0); m.bright = 1.1; m.glow = 0.1
+        case .blank: m.roamY = 0.1; m.size = 0.97; m.st = -0.03; m.y = 0.03; m.w = 9; m.z = 0.5; m.tint = (0.62, 0.80, 0.95); m.bright = 0.92
+        case .surprised: m.roamY = -0.15; m.size = 1.04; m.st = 0.06; m.w = 18; m.z = 0.32; m.tint = (0.50, 0.86, 1.0); m.bright = 1.08
+        case .happy: m.roamY = -0.1; m.size = 1.02; m.st = 0.02; m.w = 15; m.z = 0.26; m.tint = (0.42, 0.88, 1.0); m.bright = 1.1; m.glow = 0.1
         case .shy: m.size = 0.95; m.st = -0.04; m.y = 0.04; m.w = 12; m.z = 0.38; m.tint = (0.70, 0.74, 1.0)
-        case .sleepy: m.size = 0.98; m.st = -0.1; m.y = 0.06; m.sag = 0.1; m.w = 6; m.z = 0.6; m.tint = (0.56, 0.62, 0.95); m.bright = 0.8
-        case .sad: m.size = 0.94; m.st = -0.06; m.y = 0.09; m.sag = 0.16; m.w = 7; m.z = 0.55; m.tint = (0.36, 0.54, 0.92); m.bright = 0.82
-        case .moved: m.size = 1.03; m.st = 0.03; m.w = 12; m.z = 0.34; m.tint = (0.58, 0.82, 1.0); m.bright = 1.14; m.glow = 0.25
+        case .sleepy: m.roamY = 0.3; m.size = 0.98; m.st = -0.1; m.y = 0.06; m.sag = 0.1; m.w = 6; m.z = 0.6; m.tint = (0.56, 0.62, 0.95); m.bright = 0.8
+        case .sad: m.roamY = 0.35; m.size = 0.94; m.st = -0.06; m.y = 0.09; m.sag = 0.16; m.w = 7; m.z = 0.55; m.tint = (0.36, 0.54, 0.92); m.bright = 0.82
+        case .moved: m.roamY = -0.25; m.size = 1.03; m.st = 0.03; m.w = 12; m.z = 0.34; m.tint = (0.58, 0.82, 1.0); m.bright = 1.14; m.glow = 0.25
         case .angry: m.st = -0.1; m.w = 20; m.z = 0.38; m.tint = (1.0, 0.56, 0.50); m.wob = 0.016
         case .calm: m.w = 9; m.z = 0.45
         case .focus: m.size = 0.98; m.st = 0.04; m.w = 14; m.z = 0.55; m.tint = (0.38, 0.82, 0.98); m.bright = 1.05; m.wob = 0.008
@@ -54,9 +54,9 @@ enum DropLibrary {
                          gz(-0.1, 0.1, 0.15, 0.3, 3...5), .dim(0.06)]),
         DropAct("멀뚱멀뚱", [P(size: r(1.02, 1.05), st: r(0, 0.04), every: 2...3.5), .twitch(st: -0.14, size: 0, every: 1.8...3.6),
                           gz(-0.15, 0.15, 0, 0.2, 2...3), .bob(0.015, period: 2.4)]),
-        DropAct("초점 없이", [P(st: r(-0.1, -0.06), every: 2...3), .wander(x: 0.14, y: 0.03, every: 2...3.5),
+        DropAct("초점 없이", [.roam(x: 0...0.9, y: -0.4...0.6, every: 1.8...3), P(st: r(-0.1, -0.06), every: 2...3), .wander(x: 0.14, y: 0.03, every: 2...3.5),
                           gz(-0.5, 0.5, 0.15, 0.35, 1.8...3), .dim(0.08), .wobble(0.01)]),
-        DropAct("딴생각", [.split(.bud(deg: -40, dist: 1.42, r: 0.22)), gz(-0.55, -0.4, -0.6, -0.45, 2...4),
+        DropAct("딴생각", [.roam(x: 0.4...0.9, y: -0.8 ... -0.3, every: 3...5), .split(.bud(deg: -40, dist: 1.42, r: 0.22)), gz(-0.55, -0.4, -0.6, -0.45, 2...4),
                          P(lean: r(-0.08, -0.04), tilt: r(-5, -2), every: 2...4), .bob(0.02, period: 2.8)]),
         // 놀라움
         DropAct("깜짝", loop: 2.8, [.at(0.05, .jump(0.55)), .at(0.12, .spit), P(size: r(1.06, 1.1), st: r(0.12, 0.18), every: 1...2),
@@ -65,7 +65,7 @@ enum DropLibrary {
                           .glow(0.35), gz(-0.1, 0.1, -0.1, 0.1, 1...2), .twitch(st: 0.08, size: 0.03, every: 1.4...2.4)]),
         DropAct("어머", loop: 3.6, [P(st: r(0.1, 0.14), tilt: r(3, 6), every: 1.5...2.5), .at(0.1, .pop(0.1)), .at(0.3, .emit(.bubble)),
                                   .wobble(0.015), gz(-0.1, 0.1, -0.35, -0.2, 1.5...2.5)]),
-        DropAct("화들짝", loop: 3.4, [.at(0.12, .jump(0.35)), .split(.burst(n: 3, at: 0.15, hold: 0.55)), .shiver(0.006),
+        DropAct("화들짝", loop: 3.4, [.roam(x: 0.5...0.9, y: -0.6...0.6, every: 0.8...1.4), .at(0.12, .jump(0.35)), .split(.burst(n: 3, at: 0.15, hold: 0.55)), .shiver(0.006),
                                    P(size: r(1.05, 1.1), st: r(0.06, 0.12), every: 0.8...1.5)]),
         DropAct("어? 직접", [.at(0.05, .pop(0.12)), .at(0.1, .spit), P(st: r(0.06, 0.1), tilt: r(-4, 4), every: 0.6...1),
                           gz(-0.1, 0.1, -0.5, -0.3, 0.8...1.2)]),
@@ -74,15 +74,15 @@ enum DropLibrary {
         // 즐거움
         DropAct("싱글벙글", [.sway(x: 0.04, lean: 0.07, tilt: 6, period: 1.5), .bob(0.03, period: 0.75), .blush(0.45),
                           .emit(.glint, every: 1...2.2), .glow(0.15)]),
-        DropAct("들썩들썩", [.hop(0.28, every: 0.3...0.45), .emit(.glint, every: 0.4...0.9), P(st: r(0.02, 0.06), every: 1...2),
+        DropAct("들썩들썩", [.roam(x: 0...0.9, y: -0.5...0.4, every: 0.8...1.4), .hop(0.28, every: 0.3...0.45), .emit(.glint, every: 0.4...0.9), P(st: r(0.02, 0.06), every: 1...2),
                           .blush(0.3), .glow(0.2)]),
-        DropAct("흥얼흥얼", [.sway(x: 0.05, lean: 0.08, tilt: 7, period: 1.2), .bob(0.03, period: 0.6), .emit(.bubble, every: 0.7...1.3), .glow(0.12)]),
-        DropAct("신나서 통통", [.split(.twin(gap: 0.72, bounce: true, every: 1.6...3)), .beat(0.22, period: 0.5), .glow(0.2), .blush(0.25)]),
+        DropAct("흥얼흥얼", [.roam(x: 0...0.85, y: -0.4...0.4, every: 1.2...2), .sway(x: 0.05, lean: 0.08, tilt: 7, period: 1.2), .bob(0.03, period: 0.6), .emit(.bubble, every: 0.7...1.3), .glow(0.12)]),
+        DropAct("신나서 통통", [.roam(x: 0...0.9, y: -0.5...0.4, every: 0.9...1.6), .split(.twin(gap: 0.72, bounce: true, every: 1.6...3)), .beat(0.22, period: 0.5), .glow(0.2), .blush(0.25)]),
         DropAct("메롱 윙크", loop: 4, [.emit(.poke, every: 2.2...3.6), P(lean: r(-0.05, 0), tilt: r(-6, -2), every: 1.5...2.5),
                                     .at(1.7, .lean(0.25)), .bob(0.02, period: 1.1)]),
-        DropAct("출발!", [.at(0.1, .squash(0.25)), .at(0.4, .jump(0.6)), .at(0.55, .splash(10)), .emit(.glint, every: 0.2...0.4),
+        DropAct("출발!", [.roam(x: 0...0.3, y: -0.9 ... -0.6, every: 3...4), .at(0.1, .squash(0.25)), .at(0.4, .jump(0.6)), .at(0.55, .splash(10)), .emit(.glint, every: 0.2...0.4),
                         P(st: r(0.08, 0.14), every: 0.8...1.2), .glow(0.3)]),
-        DropAct("야호", [.at(0.3, .jump(0.5)), .at(0.45, .splash(7)), .at(1.5, .jump(0.45)), .at(1.65, .splash(7)), .glow(0.25),
+        DropAct("야호", [.roam(x: 0...0.9, y: -0.7...0.2, every: 0.8...1.3), .at(0.3, .jump(0.5)), .at(0.45, .splash(7)), .at(1.5, .jump(0.45)), .at(1.65, .splash(7)), .glow(0.25),
                        .sway(x: 0.03, lean: 0.06, tilt: 5, period: 1.2)]),
         DropAct("윙크 맡김", [.at(0.45, .lean(0.3)), .at(0.5, .squash(0.12)), .emit(.glint, every: 0.5...0.9),
                           P(tilt: r(-5, -3), every: 1...2), .glow(0.2)]),
@@ -93,37 +93,37 @@ enum DropLibrary {
         DropAct("배불러", [P(size: r(1.08, 1.13), st: r(-0.08, -0.04), every: 0.9...1.2), .blush(0.8), .emit(.glint, every: 0.5...1),
                          .at(1.0, .pop(0.08)), .bob(0.02, period: 1.2)]),
         // 부끄러움
-        DropAct("발그레", [P(size: r(0.92, 0.95), lean: r(0.07, 0.12), tilt: r(2, 5), y: r(0.03, 0.06), every: 2...3),
+        DropAct("발그레", [.roam(x: 0.6...0.92, y: 0.2...0.7, every: 2...3.5), P(size: r(0.92, 0.95), lean: r(0.07, 0.12), tilt: r(2, 5), y: r(0.03, 0.06), every: 2...3),
                          gz(0.4, 0.6, 0.35, 0.5, 2...3), .blush(1), .bob(0.012, period: 2)]),
-        DropAct("수줍은 웃음", [.sway(x: 0.02, lean: 0.05, tilt: 6, period: 1.6), .blush(0.9), P(size: r(0.95, 0.98), y: r(0.03, 0.05), every: 1.5...2.5),
+        DropAct("수줍은 웃음", [.roam(x: 0.5...0.9, y: 0.1...0.6, every: 2...3.5), .sway(x: 0.02, lean: 0.05, tilt: 6, period: 1.6), .blush(0.9), P(size: r(0.95, 0.98), y: r(0.03, 0.05), every: 1.5...2.5),
                            .emit(.glint, every: 1.6...3)]),
         DropAct("눈 피하기", [.alternate(x: 0.22, lean: 0.1, tilt: 4, every: 1.5...2.3), .blush(0.85), P(size: r(0.93, 0.96), every: 2...3)]),
         DropAct("볼 부풀리기", [P(size: r(1.06, 1.1), st: r(-0.12, -0.08), every: 1.2...2), .pulse(0.03, period: 1.5, double: false), .blush(1),
                            gz(-0.3, 0.3, -0.5, -0.4, 1.2...2), .wobble(0.008)]),
         // 졸림
-        DropAct("꾸벅꾸벅", [.doze(every: 2.2...3.2, startle: false), .dim(0.12), P(st: r(-0.08, -0.04), every: 2...3)]),
+        DropAct("꾸벅꾸벅", [.roam(x: 0...0.6, y: 0.4...0.8, every: 4...6), .doze(every: 2.2...3.2, startle: false), .dim(0.12), P(st: r(-0.08, -0.04), every: 2...3)]),
         DropAct("하품", loop: 6, [P(st: r(-0.06, -0.02), every: 2...3), .at(0.9, .stretch(0.3)), .at(1.3, .emit(.zzz)), .at(1.8, .emit(.bubble)),
                                 .at(2.3, .squash(0.2)), .dim(0.1)]),
-        DropAct("게슴츠레", [P(st: r(-0.16, -0.11), y: r(0.04, 0.07), every: 2.5...4), .sag(0.1), gz(-0.3, 0.3, 0.2, 0.35, 2.5...4),
+        DropAct("게슴츠레", [.roam(x: 0...0.6, y: 0.4...0.85, every: 4...6), P(st: r(-0.16, -0.11), y: r(0.04, 0.07), every: 2.5...4), .sag(0.1), gz(-0.3, 0.3, 0.2, 0.35, 2.5...4),
                           .dim(0.14), .wobble(0.006)]),
         DropAct("졸다 깜짝", [.doze(every: 4.5...6, startle: true), P(st: r(-0.06, -0.03), every: 2...3), .dim(0.06)]),
         // 슬픔
-        DropAct("시무룩", [P(size: r(0.92, 0.95), st: r(-0.1, -0.06), y: r(0.09, 0.13), every: 3...4.5), .sag(0.18), .dim(0.15),
+        DropAct("시무룩", [.roam(x: 0.3...0.85, y: 0.6...0.95, every: 4...6), P(size: r(0.92, 0.95), st: r(-0.1, -0.06), y: r(0.09, 0.13), every: 3...4.5), .sag(0.18), .dim(0.15),
                          gz(-0.15, 0.15, 0.4, 0.55, 3...4), .bob(0.01, period: 3.5)]),
         DropAct("글썽글썽", [.wobble(0.02), .boil(0.008), .glow(0.35), .shiver(0.0025), P(size: r(0.96, 0.99), st: r(-0.04, 0), y: r(0.04, 0.06), every: 1.5...2.5),
                           .emit(.glint, every: 1.2...2.4)]),
         DropAct("눈물 뚝뚝", [.emit(.tear, every: 0.55...1.1), .sag(0.16), P(st: r(-0.08, -0.04), y: r(0.07, 0.1), every: 2...3), .dim(0.12),
                           gz(-0.1, 0.1, 0.35, 0.5, 2...3)]),
-        DropAct("축 처짐", [.sag(0.3), P(size: r(0.95, 0.98), st: r(-0.2, -0.15), tilt: r(-5, -2), y: r(0.12, 0.16), every: 3...4.5),
+        DropAct("축 처짐", [.roam(x: 0.3...0.85, y: 0.7...1, every: 4...6), .sag(0.3), P(size: r(0.95, 0.98), st: r(-0.2, -0.15), tilt: r(-5, -2), y: r(0.12, 0.16), every: 3...4.5),
                           .sway(x: 0.02, lean: 0.03, tilt: 3, period: 4.5), .dim(0.18)]),
         // 감동
-        DropAct("감탄 반짝", [P(size: r(1.06, 1.1), st: r(0.06, 0.1), y: r(-0.06, -0.03), every: 1...2), .emit(.glint, every: 0.15...0.35),
+        DropAct("감탄 반짝", [.roam(x: 0...0.4, y: -0.9 ... -0.5, every: 1.5...3), P(size: r(1.06, 1.1), st: r(0.06, 0.1), y: r(-0.06, -0.03), every: 1...2), .emit(.glint, every: 0.15...0.35),
                           .glow(0.5), gz(-0.1, 0.1, -0.4, -0.2, 1...2), .at(0.3, .pop(0.1))]),
         DropAct("뭉클", [.pulse(0.04, period: 2.4, double: false), P(size: r(1.04, 1.08), every: 1.5...2.5), .glow(0.4), .wobble(0.012),
                        .shiver(0.0015), .emit(.glint, every: 1.5...3)]),
-        DropAct("고마워", loop: 3.5, [.at(0.4, .sink(0.15)), .at(0.45, .squash(0.12)), .sway(x: 0.02, lean: 0.05, tilt: 6, period: 2.2),
+        DropAct("고마워", loop: 3.5, [.roam(x: 0...0.5, y: 0.1...0.5, every: 2.5...4), .at(0.4, .sink(0.15)), .at(0.45, .squash(0.12)), .sway(x: 0.02, lean: 0.05, tilt: 6, period: 2.2),
                                    .blush(0.7), .glow(0.2), .emit(.heart, every: 1.8...3)]),
-        DropAct("두근두근", [.pulse(0.07, period: 0.85, double: true), .blush(0.7), .emit(.heart, every: 1.2...2.2), .glow(0.25)]),
+        DropAct("두근두근", [.roam(x: 0...0.5, y: -0.5...0.2, every: 1.5...2.5), .pulse(0.07, period: 0.85, double: true), .blush(0.7), .emit(.heart, every: 1.2...2.2), .glow(0.25)]),
         // 화남
         DropAct("째려보기", [P(st: r(-0.14, -0.1), lean: r(-0.12, -0.08), x: r(-0.06, -0.03), every: 2...3), .tip(0.22, deg: -90),
                           gz(-0.75, -0.6, 0, 0.1, 2...3), .wobble(0.006)]),
@@ -136,7 +136,7 @@ enum DropLibrary {
         DropAct("편안히 앞", [.pulse(0.02, period: 3.6, double: false), .bob(0.015, period: 3.6), gz(-0.15, 0.15, -0.1, 0.1, 2.5...4), .wobble(0.006)]),
         DropAct("느긋하게 기대기", [.alternate(x: 0.1, lean: 0.1, tilt: 6, every: 2.6...3.6), P(st: r(-0.06, -0.03), y: r(0.03, 0.05), every: 3...4)]),
         DropAct("창밖 구경", [.alternate(x: 0.24, lean: 0.1, tilt: 3, every: 2.2...3.2), P(size: r(1, 1.04), every: 2...3)]),
-        DropAct("하늘 보기", [P(st: r(0.1, 0.15), y: r(-0.06, -0.03), every: 2...3.5), .tip(0.12, deg: 0), gz(-0.2, 0.2, -0.8, -0.6, 2...3),
+        DropAct("하늘 보기", [.roam(x: 0...0.4, y: -0.95 ... -0.6, every: 3...5), P(st: r(0.1, 0.15), y: r(-0.06, -0.03), every: 2...3.5), .tip(0.12, deg: 0), gz(-0.2, 0.2, -0.8, -0.6, 2...3),
                           .glow(0.2), .bob(0.015, period: 3)]),
         DropAct("미소", [.bob(0.02, period: 1.6), .blush(0.4), .emit(.glint, every: 1.5...3), gz(-0.3, 0.3, -0.1, 0.1, 1.5...3),
                        .sway(x: 0.015, lean: 0.03, tilt: 3, period: 3)]),
@@ -156,9 +156,9 @@ enum DropLibrary {
         // 걱정
         DropAct("조심 땀", [.emit(.sweat, every: 0.9...1.6), P(size: r(0.94, 0.97), st: r(-0.04, 0), every: 1.5...2.5), .wobble(0.012), .shiver(0.0015),
                           gz(-0.2, 0.2, 0.1, 0.3, 1.2...2)]),
-        DropAct("절레절레", [.sway(x: 0.07, lean: 0.1, tilt: 5, period: 0.38), P(size: r(0.95, 0.98), st: r(-0.04, -0.01), every: 1...2), .wobble(0.012)]),
+        DropAct("절레절레", [.roam(x: 0...0.4, y: -0.2...0.3, every: 1...1.8), .sway(x: 0.07, lean: 0.1, tilt: 5, period: 0.38), P(size: r(0.95, 0.98), st: r(-0.04, -0.01), every: 1...2), .wobble(0.012)]),
         DropAct("천천히~", [.bob(0.06, period: 2.4), P(st: r(-0.06, -0.02), every: 2...3), gz(-0.1, 0.1, -0.2, 0.4, 1.2...2.4), .wobble(0.01)]),
-        DropAct("움츠림", [P(size: r(0.84, 0.88), st: r(-0.12, -0.08), y: r(0.05, 0.08), every: 1.5...2.5), .shiver(0.004),
+        DropAct("움츠림", [.roam(x: 0.7...0.95, y: 0.4...0.9, every: 2.5...4), P(size: r(0.84, 0.88), st: r(-0.12, -0.08), y: r(0.05, 0.08), every: 1.5...2.5), .shiver(0.004),
                          .emit(.sweat, every: 1.4...2.4), .dim(0.08)]),
         // 궁금
         DropAct("갸웃", [P(lean: r(0.06, 0.1), tilt: r(9, 13), every: 1.5...2.5), .split(.bud(deg: 40, dist: 1.45, r: 0.18)),
@@ -168,8 +168,8 @@ enum DropLibrary {
                        gz(-0.05, 0.05, -0.1, 0.05, 2...3), .wobble(-0.004)]),
         DropAct("갸우뚱 반대로", [.alternate(x: 0.04, lean: 0.08, tilt: 11, every: 1.7...2.3), .split(.bud(deg: 0, dist: 1.5, r: 0.17))]),
         // 어질어질
-        DropAct("티타 비상등", [.split(.orbit(n: 2, speed: 2.2)), .wobble(0.03), .swirl(2.5), .sway(x: 0.03, lean: 0.05, tilt: 5, period: 1.3)]),
-        DropAct("빙글빙글", [.swirl(3.5), .sway(x: 0.04, lean: 0.08, tilt: 8, period: 2), .wobble(0.04), .split(.orbit(n: 1, speed: 1.6))]),
+        DropAct("티타 비상등", [.roam(x: 0...0.7, y: -0.5...0.5, every: 0.7...1.2), .split(.orbit(n: 2, speed: 2.2)), .wobble(0.03), .swirl(2.5), .sway(x: 0.03, lean: 0.05, tilt: 5, period: 1.3)]),
+        DropAct("빙글빙글", [.roam(x: 0...0.8, y: -0.6...0.6, every: 0.8...1.4), .swirl(3.5), .sway(x: 0.04, lean: 0.08, tilt: 8, period: 2), .wobble(0.04), .split(.orbit(n: 1, speed: 1.6))]),
         // 잠듦
         DropAct("새근새근", [.pulse(0.035, period: 3.2, double: false), P(st: r(-0.16, -0.12), y: r(0.08, 0.11), every: 3...4),
                           .emit(.zzz, every: 1.4...2.2), .dim(0.2), .sag(0.1)]),

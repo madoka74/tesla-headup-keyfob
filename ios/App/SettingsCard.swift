@@ -6,6 +6,7 @@ struct SettingsCard: View {
     @State private var vinInput = ""
     @State private var keyMsg = ""
     @State private var showFacePreview = false
+    @State private var showDrive = false          // 가상주행 (v1.0.24)
     @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
     @State private var themeOpen = false     // 캐릭터 테마 목록 펼침
     @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
@@ -136,6 +137,16 @@ struct SettingsCard: View {
                     .foregroundStyle(Color.white)
             }
             .buttonStyle(.plain)
+
+            // 가상주행 (v1.0.24): 주행 한 바퀴를 꾸며 지금 캐릭터가 상황마다 이어서 움직이는 것을 봄
+            Button { showDrive = true } label: {
+                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 가상주행 (약 3분, 되풀이)").font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
+                    .foregroundStyle(Color.white)
+            }
+            .buttonStyle(.plain)
+            .fullScreenCover(isPresented: $showDrive) { FaceDrive().keepLandscape() }
 
             // 차 안 버튼 1~3: 누르면 기능 목록, 다른 버튼에 이미 할당된 기능은 고를 수 없음
             VStack(alignment: .leading, spacing: 6) {
