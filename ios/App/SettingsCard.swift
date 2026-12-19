@@ -83,7 +83,7 @@ struct SettingsCard: View {
                 if !keyMsg.isEmpty { Text(keyMsg).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
 
-            // 캐릭터 테마 (v1.0.21): 지금은 왕눈이 하나. 버튼 설정처럼 카드 안에 목록을 펼침
+            // 캐릭터 테마 (v1.0.21, v1.0.23 물방울 더함). 버튼 설정처럼 카드 안에 목록을 펼침
             VStack(spacing: 0) {
                 let cur = FaceTheme(rawValue: themeID) ?? .bigEyes
                 HStack {
@@ -130,7 +130,7 @@ struct SettingsCard: View {
 
             // 고른 테마의 요소(감정·방향·아이템·배경·테두리·반응)와 상황 조합을 차 없이 틀어 봄 (docs/face.md)
             Button { showFacePreview = true } label: {
-                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 요소·상황 미리보기 (\(FaceCatalog.items.count)개)").font(.system(size: 15, weight: .semibold))
+                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 요소·상황 미리보기 (\(FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .bigEyes).count)개)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
                     .foregroundStyle(Color.white)

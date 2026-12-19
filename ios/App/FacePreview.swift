@@ -12,6 +12,7 @@ struct FacePart {
     var items: FX = []
     var glows = Glows()
     var bg = Backdrop()
+    var lookDir: Dir? = nil     // 방향 보기의 방향 (물방울이 씀, v1.0.23)
 }
 
 /// 미리보기 목록 한 칸
@@ -62,7 +63,12 @@ enum FaceCatalog {
         ("연결 없음", FaceInput()),
     ]
 
-    static let items: [FacePreviewItem] = {
+    /// 테마마다 목록 (v1.0.23: 물방울은 안 어울리는 아이템을 빼고 물방울 이름으로)
+    static func list(_ t: FaceTheme) -> [FacePreviewItem] { t == .droplet ? dropItems : items }
+    static let items: [FacePreviewItem] = build(drop: false)
+    static let dropItems: [FacePreviewItem] = build(drop: true)
+
+    private static func build(drop: Bool) -> [FacePreviewItem] {
         var a: [FacePreviewItem] = []
         func el(_ g: String, _ n: String, _ part: FacePart) {
             a.append(FacePreviewItem(group: g, name: n, variants: [], part: { _ in part }, scene: nil))
@@ -85,10 +91,16 @@ enum FaceCatalog {
             }
             let glows = gl
             a.append(FacePreviewItem(group: "방향", name: d.name + " 보기", variants: list.map { $0.name },
-                                     part: { v in FacePart(clip: calm, look: list[v % list.count], glows: glows) }, scene: nil))
+                                     part: { v in FacePart(clip: calm, look: list[v % list.count], glows: glows, lookDir: d) }, scene: nil))
         }
         // 3) 아이템
-        for (n, fx) in FaceLibrary.items { el("아이템", n, FacePart(clip: calm, items: fx)) }
+        for (n, fx) in FaceLibrary.items {
+            if drop {
+                if let dn = DropLibrary.itemName(fx) { el("아이템", dn, FacePart(clip: calm, items: fx)) }
+            } else {
+                el("아이템", n, FacePart(clip: calm, items: fx))
+            }
+        }
         // 4) 배경
         let speeds = ["11~30", "31~50", "51~70", "71~90", "91~110", "110 넘음"]
         for s in 1...6 { var b = Backdrop(); b.step = s; el("배경", "바람 \(s)단계 (\(speeds[s - 1])km/h)", FacePart(clip: calm, bg: b)) }
@@ -111,7 +123,7 @@ enum FaceCatalog {
         // 6) 상황: 실제처럼 섞어서
         for (n, i) in scenes { a.append(FacePreviewItem(group: "상황", name: n, variants: [], part: nil, scene: i)) }
         return a
-    }()
+    }
 }
 
 struct FacePreview: View {
@@ -122,14 +134,16 @@ struct FacePreview: View {
     @State private var start = Date()
     @State private var showList = false
     @State private var director = FaceDirector()   // 상황 미리보기 전용 (실제 화면과 따로)
+    @State private var drop = DropEngine()         // 물방울 미리보기 전용 (v1.0.23)
 
-    private var items: [FacePreviewItem] { FaceCatalog.items }
+    private var items: [FacePreviewItem] { FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .bigEyes) }
 
     var body: some View {
         let item = items[index]
         let v = item.variants.isEmpty ? 0 : variant % item.variants.count
         let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
         let dir = director
+        let de = drop
         let t0 = start
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
@@ -138,12 +152,13 @@ struct FacePreview: View {
                     Canvas { ctx, size in
                         let now = tl.date.timeIntervalSinceReferenceDate
                         var f = FaceDirector.Frame()
+                        dir.pace = theme.pace
                         if let sc = item.scene {
                             f = dir.frame(tl.date, sc)
                         } else if let make = item.part {
                             f = FacePreview.frame(make(v), tl.date.timeIntervalSince(t0))
                         }
-                        theme.draw(ctx, size: size, f: f, now: now)
+                        theme.draw(ctx, size: size, f: f, now: now, drop: de)
                         if item.scene != nil {
                             // 지금 고른 것: 상황 · 감정 · 동작 · 방향
                             ctx.draw(Text(f.label).font(.system(size: 13)).foregroundColor(Color.white.opacity(0.75)),
@@ -208,6 +223,9 @@ struct FacePreview: View {
         var f = FaceDirector.Frame()
         f.pose = c.pose(ct)
         if let L = part.look { f.pose = f.pose.blend(look: L.pose(t), 1) }
+        // 물방울용: 동작 이름과 방향 (v1.0.23)
+        f.act = c.name
+        if let L = part.look, let d = part.lookDir { f.look = d; f.lookAct = L.name; f.lookW = 1 }
         f.marks = c.fx
         f.items = part.items
         f.blink = blink(t, c.blink)
@@ -234,6 +252,7 @@ struct FacePreview: View {
     private func restart() {
         start = Date()
         director = FaceDirector()
+        drop = DropEngine()
     }
 
     private func bar(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {

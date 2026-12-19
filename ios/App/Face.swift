@@ -484,6 +484,16 @@ final class FaceDirector {
         var flow = 0.0                        // 바람선 흐름 (시간에 따라 쌓여 빨라져도 끊기지 않음)
         var inset: CGFloat = 0
         var label = ""                        // 미리보기용: 상황 · 감정 · 동작 · 방향
+        // v1.0.23: 물방울 테마가 같은 고르기를 이름으로 읽음 (왕눈이는 안 씀)
+        var sit: Situation? = nil
+        var emotion: Emotion? = nil
+        var act = ""                          // 지금 감정 동작 이름
+        var actSerial = 0                     // 새 동작이 시작될 때마다 늘어남
+        var look: Dir? = nil                  // 지금 보는 방향 (방향 신호가 없으면 nil)
+        var lookAct = ""                      // 방향 보기 동작 이름
+        var lookSerial = 0
+        var lookW: CGFloat = 0                // 방향 보기 섞임 0~1
+        var steer: CGFloat = 0                // 핸들: −1 왼쪽 ~ 1 오른쪽 (D, 3km/h 넘을 때)
     }
 
     private struct Run { var clip: Clip; var start: Date; var speed: Double; var mirror: Bool }
@@ -519,6 +529,10 @@ final class FaceDirector {
     // 배경
     private var speedK = 0.0
     private var flow = 0.0
+    /// 감정 동작이 흐르고 바뀌는 빠르기. 왕눈이 1, 물방울 DropEngine.directorPace (v1.0.23)
+    var pace = 1.0
+    private var serial = 0
+    private var lookSerial = 0
 
     func frame(_ now: Date, _ i: FaceInput) -> Frame {
         let gapSec = now.timeIntervalSince(lastNow)
@@ -538,7 +552,7 @@ final class FaceDirector {
             recent.removeAll()
             startEmotion(sc, i, now)
         } else if let r = run {
-            let t = now.timeIntervalSince(r.start) * r.speed
+            let t = now.timeIntervalSince(r.start) * r.speed * pace
             if !r.clip.loop && t >= r.clip.length + 0.6 {
                 startEmotion(sc, i, now)
             } else if r.clip.loop && now >= swapAt {
@@ -549,7 +563,7 @@ final class FaceDirector {
         }
 
         let r = run!
-        let t = now.timeIntervalSince(r.start) * r.speed
+        let t = now.timeIntervalSince(r.start) * r.speed * pace
         var p = r.clip.pose(t)
         if r.mirror { p = p.mirrored }
         if let f = from {
@@ -573,8 +587,10 @@ final class FaceDirector {
         }
 
         // 핸들 각도: 도는 쪽으로 얼굴이 살짝 기울고 그쪽을 봄 (−364~364도, 음수 = 오른쪽)
+        var steerK: CGFloat = 0
         if i.gear == "D" && i.kmh > 3 {
             let k = CGFloat(max(-1, min(1, -i.steer / 180)))
+            steerK = k
             p.rot += k * 9
             p.x += k * 0.12
         }
@@ -603,6 +619,15 @@ final class FaceDirector {
         f.flow = flow
         f.inset = inset
         f.label = "\(s.rawValue) · \(emoName) · \(r.clip.name)" + (look.map { sc.dirs.isEmpty ? "" : " · \($0.dir.name): \($0.clip.name)" } ?? "")
+        f.sit = s
+        f.emotion = emotion
+        f.act = r.clip.name
+        f.actSerial = serial
+        f.look = sc.dirs.isEmpty ? nil : look?.dir
+        f.lookAct = look?.clip.name ?? ""
+        f.lookSerial = lookSerial
+        f.lookW = lookW
+        f.steer = steerK
         return f
     }
 
@@ -637,7 +662,8 @@ final class FaceDirector {
         run = Run(clip: c, start: now, speed: Double.random(in: 0.88...1.12), mirror: c.mirror && Bool.random())
         recent.append(c.name)
         if recent.count > 6 { recent.removeFirst() }
-        swapAt = now.addingTimeInterval(max(Double.random(in: s.swap), c.length * 1.5))
+        swapAt = now.addingTimeInterval(max(Double.random(in: s.swap), c.length * 1.5) / pace)
+        serial += 1
     }
 
     /// 새로 켜진 방향을 바로 봄. 방향이 여럿이면 1.6~2.4초마다 번갈아, 하나면 5~9초마다 다른 보기 동작으로
@@ -656,6 +682,7 @@ final class FaceDirector {
         lookFromAt = now
         let stay = n > 1 ? Double.random(in: 1.6...2.4) : max(Double.random(in: 5...9), c.length)
         look = LookRun(dir: d, clip: c, start: now, until: now.addingTimeInterval(stay))
+        lookSerial += 1
         lookRecent.append(c.name)
         if lookRecent.count > 2 { lookRecent.removeFirst() }
     }
@@ -676,20 +703,27 @@ final class FaceDirector {
 
 // MARK: 테마 (v1.0.21)
 
-/// 캐릭터 테마. 설정 → '캐릭터 테마'에서 고름 (지금은 왕눈이 하나)
+/// 캐릭터 테마. 설정 → '캐릭터 테마'에서 고름. v1.0.23: 물방울 더함 (Drop.swift, docs/droplet.md)
+/// 상황 → 장면(감정·방향·아이템·테두리·배경) 고르기는 두 테마가 같고, 그리는 쪽만 다름
 enum FaceTheme: String, CaseIterable, Identifiable {
     case bigEyes
+    case droplet
     var id: String { rawValue }
     var title: String {
         switch self {
         case .bigEyes: return "왕눈이"
+        case .droplet: return "물방울"
         }
     }
     static let key = "faceTheme"
+    /// 감정 동작이 흐르고 바뀌는 빠르기 (FaceDirector.pace)
+    var pace: Double { self == .droplet ? DropEngine.directorPace : 1 }
 
-    func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, now: Double) {
+    /// drop: 물방울은 움직임을 이어 가는 상태가 있어 화면마다 따로 씀 (실제 화면은 shared, 미리보기는 자기 것)
+    func draw(_ ctx: GraphicsContext, size: CGSize, f: FaceDirector.Frame, now: Double, drop: DropEngine = .shared) {
         switch self {
         case .bigEyes: FaceDraw.draw(ctx, size: size, f: f, now: now)
+        case .droplet: DropDraw.draw(ctx, size: size, f: f, now: now, e: drop)
         }
     }
 }
@@ -706,13 +740,14 @@ struct FaceView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
             Canvas { ctx, size in
                 let inp = FaceInput(store, leftInset: leftInset)
+                FaceDirector.shared.pace = theme.pace
                 let f = FaceDirector.shared.frame(tl.date, inp)
                 theme.draw(ctx, size: size, f: f, now: tl.date.timeIntervalSinceReferenceDate)
             }
         }
         .allowsHitTesting(false)
         .accessibilityElement()
-        .accessibilityLabel("왕눈이 얼굴")
+        .accessibilityLabel(theme == .droplet ? "물방울 캐릭터" : "왕눈이 얼굴")
     }
 }
 
@@ -789,7 +824,7 @@ enum FaceDraw {
 
     /// 변마다 가장자리에서 안쪽으로 옅어지는 띠. 두께는 그대로, 밝기만 깜빡임.
     /// 옆 변도 빛나면 모서리를 대각선으로 나눠 두 색이 겹치지 않게 함
-    private static func drawGlows(_ ctx: GraphicsContext, _ gs: Glows, W: CGFloat, H: CGFloat, now: Double) {
+    static func drawGlows(_ ctx: GraphicsContext, _ gs: Glows, W: CGFloat, H: CGFloat, now: Double) {
         let w = band
         let L = gs.left != nil, R = gs.right != nil, T = gs.top != nil, B = gs.bottom != nil
         func strip(_ glow: Glow?, _ pts: [CGPoint], _ from: CGPoint, _ to: CGPoint) {
@@ -823,7 +858,7 @@ enum FaceDraw {
     }
 
     /// 바람선(속도 6단계, 빠를수록 많고 길고 빠름), 옆바람(문·창문 열린 쪽), 별(잠듦)
-    private static func drawBackdrop(_ ctx: GraphicsContext, _ f: FaceDirector.Frame, W: CGFloat, H: CGFloat, now: Double) {
+    static func drawBackdrop(_ ctx: GraphicsContext, _ f: FaceDirector.Frame, W: CGFloat, H: CGFloat, now: Double) {
         if f.bg.stars {
             for n in 0..<22 {
                 let x = W * CGFloat(0.04 + 0.92 * rnd(n, 1)), y = H * CGFloat(0.05 + 0.9 * rnd(n, 2))
