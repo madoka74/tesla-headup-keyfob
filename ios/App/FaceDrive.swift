@@ -28,9 +28,10 @@ enum DriveScript {
         s("FSD + 왼쪽 사각지대", 5, "D", 72) { $0.fsd = true; $0.blind = -1 },
         s("FSD + 오른쪽 깜빡이 + 오른쪽 사각지대", 5, "D", 70) { $0.fsd = true; $0.turn = 1; $0.blind = 1 },
         s("FSD + 왼쪽 사각 + 오른쪽 깜빡이 + 전방 주시", 5, "D", 70) { $0.fsd = true; $0.blind = -1; $0.turn = 1; $0.attention = true },
-        s("과속 카메라 앞", 6, "D", 78) { $0.fsd = true; $0.camera = true },
-        s("과속 조금", 5, "D", 86) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 6 },
-        s("과속 많이", 5, "D", 102) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 22 },
+        s("과속 카메라 앞 (제한 80)", 6, "D", 78) { $0.fsd = true; $0.camera = true },
+        s("과속 조금 (제한 80)", 5, "D", 86) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 6 },
+        s("과속 많이 (제한 80)", 5, "D", 102) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 22 },
+        s("과속 카메라 + 오른쪽 사각지대", 5, "D", 79) { $0.fsd = true; $0.camera = true; $0.blind = 1 },
         s("FSD 고속", 10, "D", 118) { $0.fsd = true },
         s("전방 주시 경고", 6, "D", 100) { $0.fsd = true; $0.attention = true },
         s("신호 대기", 12, "D", 0),
@@ -52,6 +53,24 @@ enum DriveScript {
         var k = 0
         while k < steps.count - 1 && u >= steps[k].dur { u -= steps[k].dur; k += 1 }
         return (k, u)
+    }
+
+    /// 과속 카메라 단계가 이어지는 동안의 시간 (카드가 나오는 데 씀, v1.0.25)
+    static func cameraTime(_ t: Double) -> Double? {
+        var (k, u) = locate(t)
+        var i = FaceInput()
+        steps[k].make(&i)
+        guard i.camera else { return nil }
+        // 앞 단계도 카메라면 그만큼 더함 (카드가 단계마다 다시 나오지 않게)
+        var n = 0
+        while n < steps.count {
+            let p = (k - 1 + steps.count) % steps.count
+            var j = FaceInput()
+            steps[p].make(&j)
+            guard j.camera else { break }
+            u += steps[p].dur; k = p; n += 1
+        }
+        return u
     }
 
     /// t초의 차 상태. 속도는 앞 단계 속도에서 3초에 걸쳐 바뀜, 깜빡이 때는 핸들을 살짝 돌림
@@ -86,11 +105,16 @@ struct FaceDrive: View {
                 TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
                     Canvas { ctx, size in
                         let t = tl.date.timeIntervalSince(t0) + off
-                        let inp = DriveScript.input(at: t)
+                        var inp = DriveScript.input(at: t)
+                        // 과속 카메라 단계: 실제 화면처럼 왼쪽에 카드가 나오고 캐릭터는 그 오른쪽 공간만 씀 (v1.0.25)
+                        let camT = DriveScript.cameraTime(t)
+                        let card = FaceDrive.cardRect(size, lead: g.safeAreaInsets.leading)
+                        if camT != nil { inp.leftInset = card.maxX }
                         let k = DriveScript.locate(t).k
                         dir.pace = theme.pace
                         let f = dir.frame(tl.date, inp)
                         theme.draw(ctx, size: size, f: f, now: tl.date.timeIntervalSinceReferenceDate, drop: de)
+                        if let ct = camT { FaceDrive.drawCard(ctx, card, inp, ct) }
                         let gear = inp.gear.isEmpty ? "-" : inp.gear
                         ctx.draw(Text("\(k + 1)/\(n)  \(DriveScript.steps[k].name)").font(.system(size: 16, weight: .bold)).foregroundColor(.white.opacity(0.9)),
                                  at: CGPoint(x: 20, y: 12), anchor: .topLeading)
@@ -125,6 +149,34 @@ struct FaceDrive: View {
         }
         .ignoresSafeArea()
         .statusBarHidden()
+    }
+
+    /// 가짜 과속 카드 자리: 실제 화면과 같은 너비·높이, 왼쪽 안전 영역 옆 (MainView leftOpen)
+    static func cardRect(_ size: CGSize, lead: CGFloat) -> CGRect {
+        let h: CGFloat = 222
+        return CGRect(x: max(lead, 44) + 8, y: (size.height - h) / 2 + 4, width: CameraCard.width, height: h)
+    }
+
+    /// 가짜 과속 카드 (제한 80, 지금 속도, 카메라까지 남은 거리). 들어올 때 0.35초 동안 왼쪽에서 밀려 나옴
+    static func drawCard(_ ctx: GraphicsContext, _ r0: CGRect, _ i: FaceInput, _ ct: Double) {
+        let k = min(1, ct / 0.35)
+        let e = k * k * (3 - 2 * k)
+        let r = r0.offsetBy(dx: -(r0.maxX + 10) * CGFloat(1 - e), dy: 0)
+        let box = Path(roundedRect: r, cornerRadius: 18)
+        ctx.fill(box, with: .color(Palette.card))
+        ctx.stroke(box, with: .color(Palette.line), lineWidth: 1)
+        let cx = r.midX
+        let sign = CGRect(x: cx - 28, y: r.minY + 16, width: 56, height: 56)
+        ctx.fill(Path(ellipseIn: sign), with: .color(.white))
+        ctx.stroke(Path(ellipseIn: sign.insetBy(dx: 3.5, dy: 3.5)), with: .color(Palette.red), lineWidth: 7)
+        ctx.draw(Text("80").font(.system(size: 22, weight: .heavy)).foregroundColor(.black), at: CGPoint(x: cx, y: sign.midY))
+        ctx.draw(Text("현재").font(.system(size: 11)).foregroundColor(Palette.sub), at: CGPoint(x: cx, y: r.minY + 92))
+        ctx.draw(Text("\(Int(i.kmh.rounded()))").font(.system(size: 30, weight: .bold)).foregroundColor(i.speeding ? Palette.red : .white),
+                 at: CGPoint(x: cx, y: r.minY + 118))
+        ctx.draw(Text("km/h").font(.system(size: 11)).foregroundColor(Palette.sub), at: CGPoint(x: cx, y: r.minY + 141))
+        ctx.draw(Text("카메라까지").font(.system(size: 11)).foregroundColor(Palette.sub), at: CGPoint(x: cx, y: r.minY + 168))
+        ctx.draw(Text("\(max(20, 500 - Int(ct * 22)))m").font(.system(size: 20, weight: .semibold)).foregroundColor(.white),
+                 at: CGPoint(x: cx, y: r.minY + 192))
     }
 
     /// 앞·뒤 단계로 건너뜀 (얼굴은 이어서 움직임). 뒤로는 단계 시작 1.5초 안이면 앞 단계로, 아니면 이 단계 처음으로

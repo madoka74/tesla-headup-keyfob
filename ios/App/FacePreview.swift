@@ -47,6 +47,8 @@ enum FaceCatalog {
         ("과속 카메라 앞", input("D", 75) { $0.camera = true }),
         ("과속 조금", input("D", 85) { $0.camera = true; $0.speeding = true; $0.over = 5 }),
         ("과속 많이", input("D", 100) { $0.camera = true; $0.speeding = true; $0.over = 20 }),
+        ("FSD + 과속 카메라 + 오른쪽 사각지대", input("D", 79) { $0.fsd = true; $0.camera = true; $0.blind = 1 }),
+        ("FSD + 과속 조금 + 왼쪽 깜빡이", input("D", 86) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 6; $0.turn = -1 }),
         ("비상등", input("D", 40) { $0.hazard = true }),
         ("전방 주시 경고", input("D", 80) { $0.fsd = true; $0.attention = true }),
         ("벨트 풂", input("D", 50) { $0.belt = false }),
@@ -153,12 +155,16 @@ struct FacePreview: View {
                         let now = tl.date.timeIntervalSinceReferenceDate
                         var f = FaceDirector.Frame()
                         dir.pace = theme.pace
-                        if let sc = item.scene {
+                        // 과속 카메라 상황: 실제 화면처럼 왼쪽에 카드를 띄우고 캐릭터는 그 오른쪽 공간만 씀 (v1.0.25)
+                        let card = FaceDrive.cardRect(size, lead: g.safeAreaInsets.leading)
+                        if var sc = item.scene {
+                            if sc.camera { sc.leftInset = card.maxX }
                             f = dir.frame(tl.date, sc)
                         } else if let make = item.part {
                             f = FacePreview.frame(make(v), tl.date.timeIntervalSince(t0))
                         }
                         theme.draw(ctx, size: size, f: f, now: now, drop: de)
+                        if let sc = item.scene, sc.camera { FaceDrive.drawCard(ctx, card, sc, tl.date.timeIntervalSince(t0)) }
                         if item.scene != nil {
                             // 지금 고른 것: 상황 · 감정 · 동작 · 방향
                             ctx.draw(Text(f.label).font(.system(size: 13)).foregroundColor(Color.white.opacity(0.75)),

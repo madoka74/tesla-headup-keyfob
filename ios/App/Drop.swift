@@ -537,7 +537,8 @@ final class DropEngine {
         if hypot(vx, vy) > 2.2 && clock >= trailNext { spawn(.trail); trailNext = clock + Double.random(in: 0.06...0.14) }
         // 4) 가끔 시선을 끄는 큰 몸짓 (급하지 않고, 방향을 안 볼 때)
         if clock < puddleUntil { T.st -= 0.55; T.sag += 0.3; T.y += 0.25 }
-        let calm = !urgent && lookDir == nil && f.sit != .asleep && f.sit != .lost
+        // 과속 카메라 앞(카드가 나와 있음)에서도 큰 몸짓은 안 함: 운전자가 카드를 봐야 할 때라 (v1.0.25)
+        let calm = !urgent && lookDir == nil && f.sit != .asleep && f.sit != .lost && f.sit != .camera
         if calm && clock >= flourishNext {
             var k = Int.random(in: 0..<6)
             if k == lastFlourish { k = (k + 1) % 6 }
