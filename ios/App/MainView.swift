@@ -406,7 +406,7 @@ struct LimitSign: View {
 /// 버튼 상태 규칙 (문·프렁크·트렁크 공통)
 /// - 비활성: 어두운 바탕 + 점선 테두리 + 흐린 글자
 /// - 활성: 밝은 바탕 + 실선 테두리 + 밝은 글자
-/// - 보내는 중: 활성 모양 + 테두리가 깜빡임
+/// - 보내는 중: 버튼 전체가 흰빛으로 번쩍임(최소 두 번, v1.0.27 BusyFlash)
 /// - 열림: 파란 바탕
 /// 어느 상태든 바탕은 불투명이라 뒤의 차 선이 비치지 않음.
 enum PartState { case disabled, enabled, busy, open }
@@ -423,30 +423,55 @@ struct PillButton: View {
     let state: PartState
     var tapWhenOpen = false        // 트렁크처럼 열린 상태에서 눌러 닫을 수 있을 때
     let action: () -> Void
-    @State private var blink = false
+    @State private var flash = BusyFlashState()
 
     var body: some View {
         let fill: Color = state == .open ? Palette.blue
             : (state == .disabled ? Palette.card : Color(red: 0.19, green: 0.21, blue: 0.25))
         let text: Color = state == .open ? Color(red: 0.02, green: 0.07, blue: 0.16)
             : (state == .disabled ? Color(white: 0.38) : Color(white: 0.95))
-        let edge: Color = state == .open ? Palette.blue
-            : (state == .disabled ? Palette.part : Color.white.opacity(state == .busy && blink ? 0.95 : 0.6))
+        let weight: Font.Weight = state == .disabled ? .regular : .semibold
         Button { if state == .enabled || (state == .open && tapWhenOpen) { action() } } label: {
-            Image(systemName: icon)
-                .font(.system(size: 27, weight: state == .disabled ? .regular : .semibold))
-                .foregroundStyle(text)
+            // 보내는 중: 알약 전체가 흰빛으로 번쩍이고 아이콘이 어둡게 뒤집힘 (v1.0.27, BusyFlash)
+            TimelineView(.animation(minimumInterval: nil, paused: !flash.on)) { ctx in
+                let a = BusyFlash(start: flash.start).level(ctx.date)
+                let edge: Color = state == .open ? Palette.blue
+                    : (state == .disabled ? Palette.part : Color.white.opacity(0.6 + 0.4 * a))
+                ZStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 27, weight: weight))
+                        .foregroundStyle(text)
+                        .opacity(1 - a)
+                    if a > 0.001 {
+                        Image(systemName: icon)
+                            .font(.system(size: 27, weight: .bold))
+                            .foregroundStyle(BusyFlash.ink)
+                            .opacity(a)
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Capsule().fill(fill).background(Capsule().fill(Palette.bg)))
-                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6,
+                .background(
+                    ZStack {
+                        Capsule().fill(Palette.bg)
+                        Capsule().fill(fill)
+                        if a > 0.001 {
+                            Capsule().fill(Color.white.opacity(0.82 * a))
+                                .shadow(color: Color.white.opacity(0.75 * a), radius: 6 + 14 * a)
+                        }
+                    }
+                )
+                .overlay(Capsule().stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6 + 1.4 * a,
                                                                    dash: state == .disabled ? [4, 4] : [])))
-                .contentShape(Capsule().inset(by: -8))
+            }
+            .contentShape(Capsule().inset(by: -8))
         }
         .buttonStyle(.plain)
         .animation(.easeInOut(duration: 0.25), value: state)
+        .onAppear { _ = flash.update(busy: state == .busy) }
         .onChange(of: state) { _, s in
-            if s == .busy { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
-            else { withAnimation(.default) { blink = false } }
+            if let stop = flash.update(busy: s == .busy) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + stop.0) { flash.clear(stop.1) }
+            }
         }
         .accessibilityLabel(title + (state == .open ? " 열림" : "") + (state == .disabled ? ", 지금은 누를 수 없음" : ""))
     }

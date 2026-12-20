@@ -108,8 +108,55 @@ enum Part {
     }
 }
 
+/// 보내는 중 깜빡임 (v1.0.27): 예전엔 테두리만 0.55 → 0.95로 밝아졌고, 명령이 0.2~0.5초면 끝나 한 번도 다 깜빡이기 전에
+/// 끝나서 눌렸는지 알아보기 어려웠음. 이제는 조각(알약) 전체가 흰빛으로 번쩍이고 빛이 번지며 아이콘이 어둡게 뒤집힘.
+/// 누르자마자 가장 밝게 시작, 0.5초에 한 번씩 밝음↔원래, 명령이 빨리 끝나도 최소 두 번은 번쩍인 뒤 어두운 쪽에서 멈춤.
+struct BusyFlash {
+    static let period = 0.5          // 한 번 번쩍이는 데 걸리는 시간(초)
+    static let minShow = 0.75        // 적어도 이만큼(두 번 번쩍) 보임
+    let start: Date?
+
+    /// 0(원래 모양) ~ 1(가장 밝음)
+    func level(_ now: Date) -> Double {
+        guard let start else { return 0 }
+        let t = max(0, now.timeIntervalSince(start))
+        let c = 0.5 + 0.5 * cos(2 * .pi * t / Self.period)
+        return c * c * (3 - 2 * c)    // 밝음·어두움 끝에서 조금 더 머물러 또렷하게
+    }
+
+    /// 보내기가 끝났을 때 언제 멈출지: 최소 시간 뒤, 반 바퀴(어두운 쪽) 끝에 맞춤
+    static func stopDelay(since start: Date) -> Double {
+        let t = max(minShow, Date().timeIntervalSince(start))
+        let n = ceil((t / period) - 0.5)
+        return (n + 0.5) * period - Date().timeIntervalSince(start)
+    }
+
+    static let ink = Color(red: 0.07, green: 0.08, blue: 0.10)
+}
+
+/// 깜빡임 시작·끝을 정하는 공통 상태 (링 조각 버튼·차 안 버튼)
+struct BusyFlashState {
+    var start: Date?
+    var token = 0
+    var on: Bool { start != nil }
+
+    /// 상태가 바뀔 때 부름. 끝나면 정해진 때에 clear를 불러 달라고 (지연, 토큰)을 돌려줌
+    mutating func update(busy: Bool) -> (Double, Int)? {
+        if busy {
+            if start == nil { start = Date() }
+            token += 1
+            return nil
+        }
+        guard let s = start else { return nil }
+        token += 1
+        return (BusyFlash.stopDelay(since: s), token)
+    }
+
+    mutating func clear(_ t: Int) { if t == token { start = nil } }
+}
+
 /// 링 조각 버튼: 굵은 조각 + 또렷한 테두리, 조각끼리 10° 틈으로 분리, 가운데 아이콘
-/// 비활성 = 어두운 바탕 + 점선 테두리 + 흐린 아이콘 / 활성 = 밝은 바탕 + 실선 / 보내는 중 = 테두리 깜빡임 / 열림 = 파랑
+/// 비활성 = 어두운 바탕 + 점선 테두리 + 흐린 아이콘 / 활성 = 밝은 바탕 + 실선 / 보내는 중 = 조각 전체가 흰빛으로 번쩍임 / 열림 = 파랑
 struct ArcButton: View {
     let center: CGPoint
     let radius: CGFloat
@@ -120,7 +167,7 @@ struct ArcButton: View {
     let state: PartState
     let tapWhenOpen: Bool
     let action: () -> Void
-    @State private var blink = false
+    @State private var flash = BusyFlashState()
 
     var body: some View {
         // 둥근 끝이 틈을 먹지 않도록 끝 반지름만큼 각도를 줄임
@@ -129,25 +176,46 @@ struct ArcButton: View {
         let band = arc.path(in: .zero).strokedPath(StrokeStyle(lineWidth: width, lineCap: .round))
         let fill: Color = state == .open ? Palette.blue
             : (state == .disabled ? Color(red: 0.10, green: 0.11, blue: 0.13) : Color(red: 0.25, green: 0.28, blue: 0.33))
-        let edge: Color = state == .open ? Color(red: 0.62, green: 0.76, blue: 1.0)
-            : (state == .disabled ? Color(white: 0.30) : Color.white.opacity(state == .busy && blink ? 0.95 : 0.55))
         let ink: Color = state == .open ? .white : (state == .disabled ? Color(white: 0.34) : Color(white: 0.96))
         let mid = (start + end) / 2 * .pi / 180
-        ZStack(alignment: .topLeading) {
-            band.fill(fill)
-                .shadow(color: state == .open ? Palette.blue.opacity(0.65) : .clear, radius: 10)
-            band.stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6, dash: state == .disabled ? [4, 4] : []))
-            Image(systemName: part.icon)
-                .font(.system(size: width * 0.62, weight: state == .disabled ? .regular : .semibold))
-                .foregroundStyle(ink)
-                .position(x: center.x + radius * CGFloat(sin(mid)), y: center.y - radius * CGFloat(cos(mid)))
+        let iconAt = CGPoint(x: center.x + radius * CGFloat(sin(mid)), y: center.y - radius * CGFloat(cos(mid)))
+        let weight: Font.Weight = state == .disabled ? .regular : .semibold
+        TimelineView(.animation(minimumInterval: nil, paused: !flash.on)) { ctx in
+            let a = BusyFlash(start: flash.start).level(ctx.date)
+            let edge: Color = state == .open ? Color(red: 0.62, green: 0.76, blue: 1.0)
+                : (state == .disabled ? Color(white: 0.30) : Color.white.opacity(0.55 + 0.45 * a))
+            ZStack(alignment: .topLeading) {
+                band.fill(fill)
+                    .shadow(color: state == .open ? Palette.blue.opacity(0.65) : .clear, radius: 10)
+                if a > 0.001 {
+                    // 흰빛이 조각을 덮고 바깥으로 번짐
+                    band.fill(Color.white.opacity(0.82 * a))
+                        .shadow(color: Color.white.opacity(0.75 * a), radius: 6 + 14 * a)
+                }
+                band.stroke(edge, style: StrokeStyle(lineWidth: state == .disabled ? 1.2 : 1.6 + 1.4 * a,
+                                                     dash: state == .disabled ? [4, 4] : []))
+                Image(systemName: part.icon)
+                    .font(.system(size: width * 0.62, weight: weight))
+                    .foregroundStyle(ink)
+                    .opacity(1 - a)
+                    .position(iconAt)
+                if a > 0.001 {
+                    Image(systemName: part.icon)
+                        .font(.system(size: width * 0.62, weight: .bold))
+                        .foregroundStyle(BusyFlash.ink)
+                        .opacity(a)
+                        .position(iconAt)
+                }
+            }
         }
         .contentShape(arc.path(in: .zero).strokedPath(StrokeStyle(lineWidth: width + 22, lineCap: .round)))
         .onTapGesture { if state == .enabled || (state == .open && tapWhenOpen) { action() } }
         .animation(.easeInOut(duration: 0.25), value: state)
+        .onAppear { _ = flash.update(busy: state == .busy) }
         .onChange(of: state) { _, s in
-            if s == .busy { withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { blink = true } }
-            else { withAnimation(.default) { blink = false } }
+            if let stop = flash.update(busy: s == .busy) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + stop.0) { flash.clear(stop.1) }
+            }
         }
         .accessibilityElement()
         .accessibilityLabel(part.title + (state == .open ? " 열림" : (state == .disabled ? ", 지금은 누를 수 없음" : "")))
