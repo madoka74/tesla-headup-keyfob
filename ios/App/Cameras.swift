@@ -225,6 +225,8 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         guard let loc = locs.last else { return }
         fix = loc
         lastLoc = loc
+        // 물방울 밤·비 효과용 대략 위치 (약 5km 단위, v1.0.28)
+        if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 3000 { Ambience.coarse = (lat: loc.coordinate.latitude, lon: loc.coordinate.longitude) }
         trail.append((loc.coordinate.latitude, loc.coordinate.longitude, loc.horizontalAccuracy, loc.course))
         if trail.count > 90 { trail.removeFirst(trail.count - 90) }
         if loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 50 && loc.speed >= 0 { onGPS?(loc.speed * 3.6) }

@@ -41,9 +41,10 @@ enum DropEmit {
     case tear, sweat, drip, spit, peel, poke     // 물 (몸과 이어졌다 떨어짐)
     case bubble, steam, zzz, snot, glint, heart, splash
     case trail                                   // 빨리 움직일 때 뒤로 흩어지는 작은 방울 (v1.0.24)
+    case rain                                    // 빗방울: 위에서 떨어져 몸에 붙었다 스며듦 (v1.0.28)
     var water: Bool {
         switch self {
-        case .tear, .sweat, .drip, .spit, .peel, .poke: return true
+        case .tear, .sweat, .drip, .spit, .peel, .poke, .rain: return true
         default: return false
         }
     }
@@ -190,6 +191,32 @@ final class DropEngine {
     private var puddleUntil = 0.0, scatterUntil = 0.0
     private var pending: [(Double, DropKick)] = []
     private var trailNext = 0.0
+    private var trailDir: (Double, Double)?
+    // v1.0.28 관성: 차가 빨라지면 뒤(아래)로, 느려지면 앞(위)으로, 커브는 바깥쪽으로 쏠림. 무리 자리 위에 따로 더함
+    private var inX = Spring(0), inY = Spring(0)
+    private var vF = 0.0, vPrev: Double?
+    private(set) var aLong = 0.0, aLat = 0.0       // m/s² (앞 +, 오른쪽 +)
+    private var acc = (x: 0.0, y: 0.0)              // 화면 기준 가속 (오른쪽 +, 아래 +)
+    private var hardBrake = false, hardGo = false
+    private var inOff = (x: 0.0, y: 0.0)            // 실제로 더한 관성 자리 (화면 끝을 넘지 않게 줄인 값)
+    // v1.0.28 인사
+    private var greetSerial = 0, greetKind = 0, greetStart = -100.0, greetVar = 0, greetScale = 1.0
+    private var lastGreet = [-1, -1, -1]
+    // v1.0.28 충전 채우기
+    private var fillS = Spring(0)
+    private var wasCharging = false
+    private(set) var fill = 0.0, fillPh = 0.0
+    // v1.0.28 비·밤
+    private var rainNext = 0.0
+    private(set) var rainK = 0.0, nightK = 0.0
+    // v1.0.28 집(연결 없음): 톡 치기·기울이기·소리
+    private var pokes: [(x: Double, y: Double)] = []
+    private(set) var rings: [(x: Double, y: Double, t: Double)] = []   // 친 곳에 퍼지는 물결
+    private var homeTilt = (x: 0.0, y: 0.0)
+    private var beatSeen = 0
+    private(set) var home = false
+    /// 그리기가 넣는 화면 자리 (친 곳을 물방울 단위로 바꾸는 데 씀)
+    var layout = (hx: 0.0, hy: 0.0, R: 1.0)
 
     // 그리기에 넘기는 값 (단위: 물방울 기본 반지름 R)
     private(set) var bits: [Bit] = []
@@ -203,6 +230,13 @@ final class DropEngine {
     private(set) var jitter = (x: 0.0, y: 0.0)
     private(set) var lens = 0.0, lensPh = 0.0, moon = 0.0
     private var cosT = 1.0, sinT = 0.0
+
+    /// 화면을 톡 친 곳 (연결 없을 때). 그리기 좌표(pt)
+    func poke(_ p: CGPoint) {
+        guard layout.R > 0 else { return }
+        pokes.append(((Double(p.x) - layout.hx) / layout.R, (Double(p.y) - layout.hy) / layout.R))
+    }
+    var now: Double { clock }
 
     // MARK: 한 장면
 
@@ -260,6 +294,12 @@ final class DropEngine {
         if let L = curLook, let d = lookDir, f.lookW > 0.001 { applyLook(L, d, Double(f.lookW), clock - lookStart, &T) }
         // 3) 아이템
         applyItems(f, &T)
+        // 3-1) v1.0.28: 탈 때 인사·내릴 때 마무리, 집(연결 없음)에서 톡·기울이기·소리, 관성, 충전 채우기, 비
+        applyGreet(f, &T)
+        applyHome(f, dt, &T)
+        applyInertia(f, dt, &T)
+        updateFill(f, dt)
+        updateRain(f, dt)
         // 4) 화면 위 자리: 상황·감정·방향·큰 몸짓에 따라 화면 전체로 옮겨 다님 (v1.0.24)
         updateStage(f, pace, &T)
         // 5) 핸들·속도
@@ -284,6 +324,7 @@ final class DropEngine {
             sagS.go(max(0, min(0.55, T.sag)), w * 0.7, 0.7, h)
             let sw = stageW * (0.8 + 0.2 * pace) * ((f.sit?.urgent ?? false) ? 1.6 : 1)
             stX.go(stageT.0, sw, 0.62, h); stY.go(stageT.1, sw, 0.62, h)
+            inX.go(inT.x, inW, inZ, h); inY.go(inT.y, inW, inZ, h)
             gx.go(max(-1, min(1, T.gx)), w * 1.2, 0.75, h); gy.go(max(-1, min(1, T.gy)), w * 1.2, 0.75, h)
             glowS.go(T.glow, 5, 1, h); blushS.go(T.blush, 4, 1, h); dimS.go(T.dim, 4, 1, h)
         }
@@ -480,6 +521,255 @@ final class DropEngine {
         }
     }
 
+    // MARK: 관성 (v1.0.28)
+
+    private var inT = (x: 0.0, y: 0.0)
+    private var inW = 5.5, inZ = 0.3
+
+    /// 감정마다 쏠림 성격: 크기, 따라가는 빠르기, 덜 출렁임 (작을수록 더 출렁)
+    private static func inertiaStyle(_ e: Emotion?) -> (amp: Double, w: Double, z: Double) {
+        switch e ?? .calm {
+        case .happy: return (1.3, 0.95, 0.2)          // 신나서 크게 출렁
+        case .surprised: return (1.35, 1.15, 0.24)
+        case .moved: return (1.2, 0.85, 0.26)
+        case .curious: return (1.2, 1.0, 0.28)
+        case .dizzy: return (1.45, 0.7, 0.16)          // 어질어질: 가장 크게 흔들흔들
+        case .calm: return (1.0, 0.8, 0.34)
+        case .blank: return (1.1, 0.6, 0.38)           // 멍: 늦게 따라감
+        case .sleepy, .asleep: return (1.15, 0.5, 0.42) // 졸림: 축 늘어져 느릿하게
+        case .sad: return (0.95, 0.55, 0.48)
+        case .shy: return (0.9, 0.9, 0.34)
+        case .angry: return (0.8, 1.45, 0.5)            // 화남: 단단하게 버팀
+        case .focus: return (0.8, 1.25, 0.55)           // 집중: 덜 흔들림
+        case .worried: return (1.1, 1.15, 0.3)
+        }
+    }
+
+    /// 차 속도·핸들로 가속을 구해 물방울을 반대로 쏠리게 함. 무리 자리(상황·방향이 정한 곳)는 그대로 두고 그 위에 더함
+    /// → 쏠렸다가도 하던 일(방향 보기·떠다니기)은 그대로 함. 집(연결 없음)에서는 폰을 움직이는 가속을 씀
+    private func applyInertia(_ f: FaceDirector.Frame, _ dt: Double, _ T: inout Target) {
+        let st = DropEngine.inertiaStyle(f.emotion)
+        let moving = f.gear == "D" || f.gear == "R" || f.gear == "N"
+        // 앞뒤: 속도(2km/h 단위 계단)를 부드럽게 한 뒤 미분. 후진은 방향이 반대
+        let v = f.kmh / 3.6
+        vF += (v - vF) * min(1, dt / 0.45)
+        let dv = vPrev.map { (vF - $0) / max(dt, 0.001) } ?? 0
+        vPrev = vF
+        let lRaw = moving ? max(-8, min(8, dv * (f.gear == "R" ? -1 : 1))) : 0
+        aLong += (lRaw - aLong) * min(1, dt / 0.25)
+        // 옆: v² × tan(바퀴 각도) / 축거. 바퀴 각도 ≈ 핸들 각도 / 12 (Model Y 대략), 축거 2.89m. 오른쪽이 +
+        let wheel = -f.steerDeg / 12 * .pi / 180
+        let latRaw = moving && v > 1 ? max(-6, min(6, v * v * tan(wheel) / 2.89)) : 0
+        aLat += (latRaw - aLat) * min(1, dt / 0.3)
+        // 화면 기준 가속 (위 = 차 앞, 아래 = 차 뒤)
+        var ax = aLat, ay = -aLong
+        if home {
+            let m = MotionFeed.shared.accel
+            ax = m.x * 9.8 * 0.45; ay = m.y * 9.8 * 0.45
+        }
+        // 0.15 아래는 무시 (멈춰 있을 때 흔들림 없게)
+        func dead(_ a: Double) -> Double { abs(a) < 0.15 ? 0 : a - 0.15 * (a > 0 ? 1 : -1) }
+        ax = dead(ax); ay = dead(ay)
+        let prev = acc
+        acc = (ax, ay)
+        // 자리: 가속 반대쪽으로 (2m/s²면 몸 반지름의 0.85배쯤, 끝으로 갈수록 덜 늚)
+        func soft(_ x: Double) -> Double { 1.35 * tanh(x / 1.35) }
+        let k = 0.42 * st.amp
+        inT = (soft(-k * ax), soft(-k * ay))
+        inW = 5.5 * st.w * (0.8 + 0.2 * DropEngine.pace(f.sit))
+        inZ = st.z
+        // 모양: 가속 반대쪽으로 꼬리가 늘어남(가속 = 뒤로 늘어남), 옆으로 쏠리면 위가 바깥으로 기울고 넓적해짐
+        let mag = hypot(ax, ay)
+        if mag > 0.01 {
+            T.tipX += soft(-ax * 0.16 * st.amp) * 0.6; T.tipY += soft(-ay * 0.16 * st.amp) * 0.6
+            T.lean += max(-0.45, min(0.45, -ax * 0.13 * st.amp))
+            T.st += max(-0.3, min(0.3, (abs(ay) - abs(ax)) * 0.1 * st.amp))
+            T.wob += min(0.03, mag * 0.006)
+        }
+        // 확 바뀌는 순간: 출렁 + 감정에 맞는 작은 반응
+        let jerk = hypot(ax - prev.x, ay - prev.y) / max(dt, 0.001)
+        if jerk > 6 { ripple(min(0.1, 0.02 + jerk * 0.003)) }
+        let e = f.emotion ?? .calm
+        if !home {
+            if aLong < -2.0 && !hardBrake {
+                // 세게 멈춤: 앞으로 쏠리며 앞쪽(위)으로 물보라
+                hardBrake = true
+                kick(.ripple(0.09))
+                for _ in 0..<(e == .happy || e == .surprised ? 8 : 4) { spawnForward() }
+                if e == .worried || e == .surprised { kick(.shiver(0.4)) }
+                if e == .angry { kick(.squash(0.2)) }
+            } else if aLong > -1.2 { hardBrake = false }
+            if aLong > 1.6 && !hardGo {
+                // 세게 나감: 뒤(아래)로 작은 방울이 흩날림, 즐거우면 반짝
+                hardGo = true
+                for _ in 0..<5 { trailDir = (0, -3); spawn(.trail) }
+                trailDir = nil
+                if e == .happy || e == .moved || e == .curious { spawn(.glint); spawn(.glint) }
+            } else if aLong < 0.8 { hardGo = false }
+        }
+    }
+
+    /// 세게 멈출 때 앞(위)으로 튀는 물보라
+    private func spawnForward() {
+        guard bits.count < 40 else { return }
+        var b = Bit(kind: .splash)
+        let a = Double.random(in: -130 ... -50)
+        let p = surface(a, 0.95)
+        b.x = bc.x + p.x; b.y = bc.y + p.y
+        let v = Double.random(in: 2.2...3.6), r = a * .pi / 180
+        b.vx = cos(r) * v * 0.6; b.vy = sin(r) * v - 0.6
+        b.r = Double.random(in: 0.035...0.06); b.free = true; b.life = Double.random(in: 0.7...1.1)
+        bits.append(b)
+    }
+
+    // MARK: 탈 때 인사·내릴 때 마무리 (v1.0.28)
+
+    private func applyGreet(_ f: FaceDirector.Frame, _ T: inout Target) {
+        if f.greetSerial != greetSerial {
+            greetSerial = f.greetSerial
+            guard f.greet != 0 else { return }
+            greetKind = f.greet
+            greetStart = clock
+            // 셋 중 무작위, 바로 앞과 같은 것은 피함
+            var v = Int.random(in: 0..<3)
+            if v == lastGreet[greetKind] { v = (v + 1) % 3 }
+            lastGreet[greetKind] = v
+            greetVar = v
+            greetScale = max(0.75, min(1.4, 0.75 + f.greetDrive / 40))
+            let c = clock, s = greetScale
+            func at(_ t: Double, _ k: DropKick) { pending.append((c + t, k)) }
+            if greetKind == 1 {
+                switch v {
+                case 0:   // 바닥에서 쏙 솟아오름
+                    at(0.85, .stretch(0.35)); at(0.9, .jump(0.55)); at(1.35, .splash(10))
+                    at(1.4, .emit(.glint)); at(1.6, .emit(.glint)); at(1.8, .emit(.glint))
+                case 1:   // 기지개: 웅크렸다 쭉 늘어나 부르르
+                    at(0.45, .stretch(0.3)); at(1.7, .ripple(0.1)); at(1.7, .shiver(0.35)); at(2.05, .pop(0.2))
+                    at(2.1, .emit(.glint)); at(2.3, .emit(.glint))
+                default:  // 흩어져 있다 반갑게 모여듦
+                    scatterUntil = clock + 1.0
+                    at(1.0, .pop(0.25)); at(1.0, .ripple(0.12)); at(1.5, .emit(.heart)); at(1.2, .emit(.glint))
+                }
+            } else {
+                switch v {
+                case 0:   // 꾸벅 인사 두 번, 거품 하나
+                    at(0.2, .sink(0.35)); at(1.2, .sink(0.3)); at(1.9, .emit(.bubble))
+                case 1:   // 휴~ 납작하게 퍼졌다 다시 둥글게
+                    at(0.4, .emit(.steam)); at(0.6, .emit(.steam)); at(0.8, .emit(.steam)); at(1.3, .stretch(0.25))
+                    at(1.6, .emit(.glint))
+                default:  // 뿌듯: 통 뛰며 물보라 (오래 달렸으면 더 크게, 하트)
+                    at(0.2, .jump(0.45 * s)); at(0.6, .splash(Int(6 * s))); at(0.9, .emit(.glint)); at(1.1, .emit(.glint))
+                    if f.greetDrive > 20 { at(1.3, .emit(.heart)) }
+                }
+            }
+        }
+        let gt = clock - greetStart
+        func bump(_ a: Double, _ b: Double) -> Double {
+            guard gt > a && gt < b else { return 0 }
+            return sin(.pi * (gt - a) / (b - a))
+        }
+        func fall(_ b: Double) -> Double { gt < b ? 1 - gt / b : 0 }
+        guard gt < 3.6 else { return }
+        if greetKind == 1 {
+            switch greetVar {
+            case 0:
+                let u = fall(0.9)
+                T.st -= 0.6 * u; T.sag += 0.32 * u; T.y += 0.5 * u; T.dim += 0.35 * u; T.size *= 1 - 0.12 * u
+                T.glow += 0.7 * bump(1.0, 2.8)
+                T.gy = -0.3
+            case 1:
+                T.st -= 0.28 * bump(0, 0.5)
+                let up = bump(0.5, 1.8)
+                T.st += 0.5 * up; T.y -= 0.25 * up
+                T.glow += 0.5 * bump(1.6, 3.0)
+            default:
+                T.dim += 0.25 * fall(1.0)
+                T.glow += 0.6 * bump(1.0, 2.6); T.blush += 0.5 * bump(1.2, 3.2)
+            }
+        } else {
+            switch greetVar {
+            case 0:
+                T.gy = gt < 1.8 ? 0.6 : T.gy
+                T.blush += 0.3 * bump(0.5, 3.0)
+            case 1:
+                let u = bump(0, 1.4)
+                T.st -= 0.45 * greetScale * u; T.sag += 0.25 * u; T.y += 0.2 * u
+            default:
+                T.glow += 0.5 * bump(0.4, 2.6); T.blush += 0.3 * bump(0.6, 2.8)
+            }
+        }
+    }
+
+    // MARK: 집 — 연결 없을 때 톡·기울이기·소리 (v1.0.28)
+
+    private func applyHome(_ f: FaceDirector.Frame, _ dt: Double, _ T: inout Target) {
+        home = f.sit == .lost
+        rings.removeAll { clock - $0.t > 1.2 }
+        guard home else { pokes.removeAll(); homeTilt = (0, 0); return }
+        // 톡 치기: 몸을 치면 튕겨 나가며 출렁, 빈 곳을 치면 그쪽으로 쪼르르
+        for p in pokes {
+            rings.append((p.x, p.y, clock))
+            let g = group
+            let dx = g.x - p.x, dy = g.y - p.y, d = max(0.05, hypot(dx, dy))
+            if d < max(1.1, extent * 0.95) {
+                kick(.jump(0.45)); kick(.ripple(0.12)); kick(.splash(8))
+                inX.v += dx / d * 6; inY.v += dy / d * 6
+            } else {
+                let xr = max(0.2, halfW - 1.35), yr = max(0.1, halfH - 1.05)
+                roamT = (max(-1, min(1, p.x / xr)), max(-1, min(1, p.y / yr)))
+                roamNext = clock + 3.5
+                kick(.stretch(0.15)); spawn(.glint)
+            }
+        }
+        pokes.removeAll()
+        // 기울이기: 거치대에 세워 둔 모양을 '보통'으로 보고, 거기서 기울인 만큼 흘러감 (가만두면 천천히 제자리)
+        let m = MotionFeed.shared
+        m.want()
+        let tx = m.grav.x - m.base.x, ty = m.grav.y - m.base.y
+        let a = min(1, dt * 4)
+        homeTilt = (homeTilt.x + (max(-0.8, min(0.8, tx)) - homeTilt.x) * a, homeTilt.y + (max(-0.8, min(0.8, ty)) - homeTilt.y) * a)
+        let tm = hypot(homeTilt.x, homeTilt.y)
+        if tm > 0.04 {
+            T.tipX += homeTilt.x * 0.7; T.tipY += homeTilt.y * 0.7
+            T.lean += homeTilt.x * 0.35; T.st -= min(0.3, tm * 0.35)
+            T.gx = homeTilt.x / max(0.3, tm) * 0.7; T.gy = homeTilt.y / max(0.3, tm) * 0.7
+        }
+        // 소리: 크기만큼 부풀고 출렁, 박자(소리가 확 커진 순간)마다 통 (설정에서 켰을 때만)
+        if SoundFeed.enabled {
+            let sf = SoundFeed.shared
+            sf.want()
+            let lv = sf.level
+            T.size *= 1 + 0.14 * lv; T.wob += 0.035 * lv; T.glow += 0.3 * lv
+            if sf.beats != beatSeen {
+                beatSeen = sf.beats
+                let b = sf.beatSize
+                kick(.jump(0.15 + 0.35 * b)); kick(.ripple(0.03 + 0.06 * b))
+                if b > 0.6 { kick(.splash(4)) }
+            }
+        }
+    }
+
+    // MARK: 충전 채우기·비 (v1.0.28)
+
+    private func updateFill(_ f: FaceDirector.Frame, _ dt: Double) {
+        if f.charging && !wasCharging { fillS = Spring(0.02) }      // 충전을 걸면 바닥부터 차오름
+        wasCharging = f.charging
+        let target = f.charging ? max(0.1, min(0.97, (f.battery ?? 60) / 100)) : 0
+        fillS.go(target, f.charging ? 1.3 : 3, 1, dt)
+        fill = max(0, fillS.x)
+        fillPh += dt
+    }
+
+    private func updateRain(_ f: FaceDirector.Frame, _ dt: Double) {
+        rainK += (f.rain - rainK) * min(1, dt * 0.5)
+        nightK += (f.night - nightK) * min(1, dt * 0.5)
+        guard rainK > 0.03 else { return }
+        if clock >= rainNext {
+            spawn(.rain)
+            rainNext = clock + 1 / (0.7 + 4.5 * rainK) * Double.random(in: 0.5...1.5)
+        }
+    }
+
     // MARK: 화면 위 자리 (v1.0.24)
 
     private var stageT = (0.0, 0.0)
@@ -526,6 +816,11 @@ final class DropEngine {
             let gx = d.x != 0 ? d.x * k * xr : tx * 0.35
             let gy = d.y != 0 ? d.y * k * yr : ty * 0.3
             tx += (gx - tx) * w; ty += (gy - ty) * w
+        }
+        // v1.0.28 집: 폰을 기울이면 그쪽으로 흘러감
+        if home {
+            tx = max(-xr, min(xr, tx + homeTilt.x * xr * 1.7))
+            ty = max(-yr, min(yr, ty + homeTilt.y * yr * 1.7))
         }
         stageT = (tx, ty)
         stageW = urgent ? 5.5 : 4.2
@@ -690,7 +985,7 @@ final class DropEngine {
     /// 몸이 차지하는 대략의 반지름 (장을 계산할 범위)
     var extent: Double { sz * max(sx, sy) * (1.25 + min(0.7, hypot(tipX.x, tipY.x)) * 0.85 + abs(leanV) + sagV * 0.6 + wobA * 3 + boilA * 2) + 0.1 }
     /// 지금 무리 자리 (집 자리에서, 단위 R)
-    var group: (x: Double, y: Double) { (stX.x + px.x, stY.x + py.x) }
+    var group: (x: Double, y: Double) { (stX.x + px.x + inOff.x, stY.x + py.x + inOff.y) }
 
     // MARK: 갈라진 방울
 
@@ -752,9 +1047,16 @@ final class DropEngine {
         let rb = max(0.55, (max(0.3, 1 - m * 0.95)).squareRoot())
         sz = size.x * rb
         let b2 = max(0.3, rb * rb)
-        bc = (stX.x + px.x - bal * mx / b2 + jitter.x, stY.x + py.x - bal * my / b2 + bodyBounce + jitter.y)
+        // v1.0.28 관성: 화면 끝을 넘지 않는 만큼만 (원래 자리는 그대로 두고 관성만 줄임)
+        func room(_ b: Double, _ d: Double, _ lim: Double) -> Double {
+            d > 0 ? min(d, max(0, lim - b)) : max(d, min(0, -lim - b))
+        }
+        let bx = stX.x + px.x, by = stY.x + py.x
+        inOff = (room(bx, inX.x, max(0.3, halfW - 0.75)), room(by, inY.x, max(0.2, halfH - 0.7)))
+        let gx0 = bx + inOff.x, gy0 = by + inOff.y
+        bc = (gx0 - bal * mx / b2 + jitter.x, gy0 - bal * my / b2 + bodyBounce + jitter.y)
         var list: [(x: Double, y: Double, r: Double)] = []
-        for s in sats where s.r.x > 0.02 { list.append((stX.x + px.x + s.x.x + jitter.x, stY.x + py.x + s.y.x + jitter.y, s.r.x)) }
+        for s in sats where s.r.x > 0.02 { list.append((gx0 + s.x.x + jitter.x, gy0 + s.y.x + jitter.y, s.r.x)) }
         // 몸에서 아직 안 떨어진 물 조각도 장에 넣음
         for b in bits where b.kind.water && !b.free { list.append((b.x, b.y, b.r)) }
         blobs = list
@@ -787,10 +1089,17 @@ final class DropEngine {
             b.r0 = 0.16; b.r1 = 0.16; b.r = 0.16; b.life = 2.5
         case .trail:
             // 움직이는 반대쪽(뒤)에서 떨어져 나옴
-            let back = atan2(-stY.v, -stX.v) * 180 / .pi
+            let tv = trailDir ?? (stX.v, stY.v)
+            let back = atan2(-tv.1, -tv.0) * 180 / .pi
             let p = surface(back + Double.random(in: -30...30), 0.95)
-            b.x = bc.x + p.x; b.y = bc.y + p.y; b.vx = stX.v * 0.12; b.vy = stY.v * 0.12
+            b.x = bc.x + p.x; b.y = bc.y + p.y; b.vx = tv.0 * 0.12; b.vy = tv.1 * 0.12
             b.r = Double.random(in: 0.04...0.09); b.free = true; b.life = Double.random(in: 0.5...0.8)
+        case .rain:
+            // 화면 위에서 떨어짐. 반은 몸 쪽으로, 반은 화면 아무 데나
+            let x = Bool.random() ? bc.x + Double.random(in: -1.4...1.4) * sz : Double.random(in: -halfW...halfW)
+            b.x = x; b.y = -halfH - Double.random(in: 0.1...0.6)
+            b.vy = Double.random(in: 4.2...5.4) + 1.5 * rainK; b.vx = Double.random(in: -0.35 ... -0.15)
+            b.r0 = Double.random(in: 0.045...0.085); b.r = b.r0; b.free = true; b.life = 3.5
         case .splash:
             let a = Double.random(in: -165 ... -15)
             let p = surface(a, 0.95)
@@ -847,6 +1156,26 @@ final class DropEngine {
                     b.x += b.vx * dt; b.y += b.vy * dt
                     if b.kind == .peel { b.r *= 1 - dt * 0.8 }
                 }
+            case .rain:
+                if b.free {
+                    // 떨어지다 물방울(장)에 닿으면 붙음
+                    b.vy += 2.5 * dt; b.x += b.vx * dt; b.y += b.vy * dt
+                    if b.age > 0.05 && b.y > -halfH && field(b.x, b.y) > DropEngine.T * 0.5 {
+                        b.free = false; b.hold = b.age
+                        b.ang = b.x - bc.x; b.out = b.y - bc.y        // 몸 가운데에서 붙은 자리
+                        ripple(0.012)
+                    }
+                    if b.y > halfH + 0.5 { continue }
+                } else {
+                    // 붙어서 조금 미끄러지며 0.7초에 걸쳐 몸으로 스며듦 (메타볼이라 저절로 합쳐 보임)
+                    let u = (b.age - b.hold) / 0.7
+                    if u >= 1 { continue }
+                    b.out += 0.22 * dt
+                    b.x = bc.x + b.ang; b.y = bc.y + b.out
+                    b.r = b.r0 * (1 - u * u)
+                }
+                keep.append(b)
+                continue
             case .poke:
                 // 작은 혹이 쑥 나왔다 들어감
                 let e = sin(.pi * min(1, b.age / b.life))
@@ -925,6 +1254,7 @@ enum DropDraw {
         // 돌아다닐 수 있는 화면 크기 (단위 R)
         e.halfW = Double((W - f.inset) / 2 / R)
         e.halfH = Double(H / 2 / R)
+        e.layout = (Double(home.x), Double(home.y), Double(R))
 
         // 테두리 빛을 물에 비침: 지금 밝기만큼 색을 섞음
         var amb = (r: 0.0, g: 0.0, b: 0.0, k: 0.0)
@@ -939,15 +1269,20 @@ enum DropDraw {
         if wsum > 0 { amb.r /= wsum; amb.g /= wsum; amb.b /= wsum }
         e.update(f, now: now, ambient: amb)
 
+        // v1.0.28 밤: 몸·광택·바탕을 낮춰 눈부심을 줄임 (테두리는 상태를 알려 주므로 조금만 낮춤)
+        let nk = e.nightK
+        let hl = 1 - 0.42 * nk                       // 흰 광택·반사 세기
+        let bgK = 1 - 0.5 * nk
         // 바탕: 물방울이 그림자와 빛을 드리울 어둡고 부드러운 면 (뉴모피즘)
         let gc = e.group
         let gp0 = pt(gc.x, gc.y)
         ctx.fill(Path(CGRect(x: 0, y: 0, width: W, height: H)),
-                 with: .radialGradient(Gradient(colors: [Color(red: 0.10, green: 0.115, blue: 0.14), Color(red: 0.05, green: 0.056, blue: 0.068),
-                                                         Color(red: 0.03, green: 0.033, blue: 0.04)]),
+                 with: .radialGradient(Gradient(colors: [Color(red: 0.10 * bgK, green: 0.115 * bgK, blue: 0.14 * bgK), Color(red: 0.05 * bgK, green: 0.056 * bgK, blue: 0.068 * bgK),
+                                                         Color(red: 0.03 * bgK, green: 0.033 * bgK, blue: 0.04 * bgK)]),
                                        center: CGPoint(x: (W / 2 + gp0.x) / 2, y: (H / 2 + gp0.y) / 2), startRadius: 0, endRadius: max(W, H) * 0.7))
         FaceDraw.drawBackdrop(ctx, f, W: W, H: H, now: now)
-        FaceDraw.drawGlows(ctx, f.glows, W: W, H: H, now: now)
+        if e.rainK > 0.03 { drawRain(ctx, W: W, H: H, now: now, k: e.rainK, night: nk) }
+        FaceDraw.drawGlows(ctx, f.glows, W: W, H: H, now: now, scale: 1 - 0.2 * nk)
 
         // 장을 계산할 범위 (몸 + 이어진 방울)
         let ext = e.extent
@@ -969,8 +1304,9 @@ enum DropDraw {
         let eo = FillStyle(eoFill: true)
         let bb = body.boundingRect
         guard !bb.isEmpty else { return }
-        let col = e.color
-        let light = mixW(col, 0.6), deep = (col.0 * 0.35, col.1 * 0.42, col.2 * 0.58)
+        let dimK = 1 - 0.3 * nk
+        let col = (e.color.0 * dimK, e.color.1 * dimK, e.color.2 * dimK)
+        let light = mixW(col, 0.6 - 0.18 * nk), deep = (col.0 * 0.35, col.1 * 0.42, col.2 * 0.58)
         let bcP = pt(e.bc.x, e.bc.y)
         let rr = R * CGFloat(e.sz)
         let tl = CGPoint(x: bb.minX, y: bb.minY), br = CGPoint(x: bb.maxX, y: bb.maxY)
@@ -1006,14 +1342,16 @@ enum DropDraw {
 
         var g = ctx
         g.clip(to: body, style: eo)
+        // v1.0.28 충전: 몸 안에 물이 배터리 %만큼 차오름 (물결치는 수면, 올라가는 거품)
+        if e.fill > 0.005 { drawFill(g, bb, e, R: R, col: col, light: light, hl: hl) }
         // 가장자리 두께: 둘레 전체가 조금 더 짙음 (유리·물의 테)
         g.stroke(body, with: .color(c(col, 0.3)), lineWidth: R * 0.5)
         g.stroke(body, with: .color(c(deep, 0.22)), lineWidth: R * 0.2)
         // 볼록함: 왼쪽 위는 밝게, 오른쪽 아래 안쪽은 짙은 그늘
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(0.24), location: 0), .init(color: .clear, location: 0.42),
+        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.24), location: 0), .init(color: .clear, location: 0.42),
                                                               .init(color: c(deep, 0.7), location: 1)]), startPoint: tl, endPoint: br),
                  lineWidth: R * 0.56)
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(0.42), location: 0), .init(color: .clear, location: 0.5),
+        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.42), location: 0), .init(color: .clear, location: 0.5),
                                                               .init(color: c(deep, 0.5), location: 1)]), startPoint: tl, endPoint: br),
                  lineWidth: R * 0.18)
         // 갈라진 방울·물 조각도 저마다 물방울처럼 (왼쪽 위가 밝게)
@@ -1064,7 +1402,7 @@ enum DropDraw {
                 let q = CGPoint(x: bcP.x + CGFloat(cos(a) * u) * rr * 0.62, y: bcP.y + CGFloat(sin(a) * u) * rr * 0.55)
                 if i == 0 { sp.move(to: q) } else { sp.addLine(to: q) }
             }
-            add.stroke(sp, with: .color(.white.opacity(min(0.3, e.swirl * 0.08))), style: StrokeStyle(lineWidth: rr * 0.05, lineCap: .round))
+            add.stroke(sp, with: .color(.white.opacity(hl * min(0.3, e.swirl * 0.08))), style: StrokeStyle(lineWidth: rr * 0.05, lineCap: .round))
         }
         // 안쪽 아래 빛 모임 (빛이 물방울을 지나 반대쪽 안에 모임)
         let cp = e.surface(62, 0.6), cq = pt(e.bc.x + cp.x, e.bc.y + cp.y)
@@ -1079,18 +1417,18 @@ enum DropDraw {
         hl.translateBy(x: hq.x, y: hq.y)
         hl.rotate(by: .degrees(-38))
         hl.fill(Path(ellipseIn: CGRect(x: -rr * 0.44, y: -rr * 0.24, width: rr * 0.88, height: rr * 0.48)),
-                with: .radialGradient(Gradient(colors: [.white.opacity(0.75), .white.opacity(0.25), .white.opacity(0)]), center: .zero, startRadius: 0, endRadius: rr * 0.44))
+                with: .radialGradient(Gradient(colors: [.white.opacity(hl * 0.75), .white.opacity(hl * 0.25), .white.opacity(hl * 0)]), center: .zero, startRadius: 0, endRadius: rr * 0.44))
         // 반짝 반사: 왼쪽 긴 줄과 점 둘
-        g.fill(crescent(e, pt, from: 146, to: 214, frac: 0.85, width: 0.09, R: R), with: .color(.white.opacity(0.92)))
+        g.fill(crescent(e, pt, from: 146, to: 214, frac: 0.85, width: 0.09, R: R), with: .color(.white.opacity(hl * 0.92)))
         for (d, fr, s) in [(232.0, 0.62, 0.05), (-18.0, 0.86, 0.026)] {
             let p = e.surface(d, fr), q = pt(e.bc.x + p.x, e.bc.y + p.y)
             let r = R * CGFloat(s)
-            g.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.95)))
+            g.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(hl * 0.95)))
         }
         // 갈라진 방울마다 작은 반사
         for b in e.blobs where b.r > 0.12 {
             let q = pt(b.x - b.r * 0.42, b.y - b.r * 0.45), r = R * CGFloat(b.r) * 0.16
-            g.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.9)))
+            g.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(hl * 0.9)))
         }
         // 달 아이템: 표면에 비친 초승달
         if e.moon > 0.02 {
@@ -1098,19 +1436,90 @@ enum DropDraw {
             let r = rr * 0.17
             var m = add
             m.clip(to: Path(ellipseIn: CGRect(x: q.x - r * 0.55, y: q.y - r * 1.15, width: r * 2, height: r * 2)), options: .inverse)
-            m.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.55 * e.moon)))
+            m.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(hl * 0.55 * e.moon)))
         }
         // 가장자리 또렷한 빛 (안쪽)과 바깥 가는 테
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(0.75), location: 0), .init(color: .white.opacity(0.05), location: 0.5),
+        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.75), location: 0), .init(color: .white.opacity(hl * 0.05), location: 0.5),
                                                               .init(color: c(light, 0.5), location: 1)]), startPoint: tl, endPoint: br),
                  lineWidth: R * 0.035)
-        ctx.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(0.3), location: 0), .init(color: .white.opacity(0), location: 0.55),
+        ctx.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.3), location: 0), .init(color: .white.opacity(hl * 0), location: 0.55),
                                                                 .init(color: c(deep, 0.5), location: 1)]), startPoint: tl, endPoint: br),
                    lineWidth: max(1, R * 0.012))
 
         // 작은 것들
         for b in e.bits { drawBit(ctx, b, pt, R: R, col: col, light: light, deep: deep) }
         if e.lens > 0.02 { drawLens(ctx, lensP, R * 0.3 * CGFloat(e.lens), col: col, light: light, a: e.lens) }
+        // v1.0.28 집: 톡 친 곳에 물결이 퍼짐
+        for r0 in e.rings {
+            let u = (e.now - r0.t) / 1.2
+            guard u >= 0 && u < 1 else { continue }
+            let q = pt(r0.x, r0.y)
+            for k in 0..<2 {
+                let uk = u - Double(k) * 0.18
+                guard uk > 0 else { continue }
+                let rr = R * CGFloat(0.12 + 0.9 * uk)
+                ctx.stroke(Path(ellipseIn: CGRect(x: q.x - rr, y: q.y - rr * 0.8, width: rr * 2, height: rr * 1.6)),
+                           with: .color(c(light, 0.5 * (1 - uk) * hl)), lineWidth: max(1, R * 0.02 * CGFloat(1 - uk)))
+            }
+        }
+    }
+
+    /// 충전: 몸 안 아래부터 물이 차오름. 수면은 물결치고 거품이 올라감 (v1.0.28)
+    private static func drawFill(_ g: GraphicsContext, _ bb: CGRect, _ e: DropEngine, R: CGFloat, col: (Double, Double, Double),
+                                 light: (Double, Double, Double), hl: Double) {
+        let h = bb.height
+        let top = bb.maxY - h * CGFloat(e.fill)
+        let ph = e.fillPh
+        var p = Path()
+        p.move(to: CGPoint(x: bb.minX - 4, y: bb.maxY + 4))
+        let n = 24
+        var surf: [CGPoint] = []
+        for i in 0...n {
+            let u = Double(i) / Double(n)
+            let x = bb.minX - 4 + (bb.width + 8) * CGFloat(u)
+            let y = top + R * CGFloat(0.035 * sin(u * 9 + ph * 2.6) + 0.02 * sin(u * 17 - ph * 3.7))
+            surf.append(CGPoint(x: x, y: y))
+        }
+        for q in surf { p.addLine(to: q) }
+        p.addLine(to: CGPoint(x: bb.maxX + 4, y: bb.maxY + 4))
+        p.closeSubpath()
+        let deepW = (col.0 * 0.75, col.1 * 0.9, col.2 * 0.95)
+        g.fill(p, with: .linearGradient(Gradient(colors: [c(mixW(col, 0.25), 0.5), c(deepW, 0.62)]),
+                                        startPoint: CGPoint(x: bb.midX, y: top), endPoint: CGPoint(x: bb.midX, y: bb.maxY)))
+        var line = Path()
+        line.addLines(surf)
+        g.stroke(line, with: .color(c(light, 0.75 * hl)), lineWidth: max(1, R * 0.025))
+        // 거품: 바닥에서 수면까지 올라감
+        let span = Double(bb.maxY - top)
+        guard span > 4 else { return }
+        for k in 0..<7 {
+            let sd = Double(k) * 0.37
+            var u = ph * (0.18 + 0.05 * Double(k % 3)) + sd
+            u -= floor(u)
+            let x = bb.minX + bb.width * CGFloat(0.22 + 0.56 * (sd * 1.7).truncatingRemainder(dividingBy: 1)) + R * CGFloat(0.03 * sin(ph * 3 + sd * 9))
+            let y = bb.maxY - CGFloat(span * u) - R * 0.04
+            let r = R * CGFloat(0.022 + 0.014 * Double(k % 3))
+            g.stroke(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.45 * hl * (1 - u * 0.6))), lineWidth: 1)
+        }
+    }
+
+    /// 비: 바탕에 옅은 빗줄기 (물방울에 붙는 빗방울은 엔진의 작은 것들). 시인성을 해치지 않게 아주 옅게
+    private static func drawRain(_ ctx: GraphicsContext, W: CGFloat, H: CGFloat, now: Double, k: Double, night: Double) {
+        func rnd(_ n: Int, _ s: Double) -> Double { let v = sin(Double(n) * 12.9898 + s * 78.233) * 43758.5453; return v - floor(v) }
+        let count = Int(8 + 26 * k)
+        let a = (0.05 + 0.08 * k) * (1 - 0.35 * night)
+        for n in 0..<count {
+            let sp = 0.9 + 0.6 * rnd(n, 1)
+            var u = now * sp * 0.9 + rnd(n, 2)
+            u -= floor(u)
+            let x = W * CGFloat(rnd(n, 3)) - CGFloat(u) * H * 0.12
+            let y = -H * 0.1 + CGFloat(u) * H * 1.2
+            let len = H * CGFloat(0.04 + 0.05 * rnd(n, 4))
+            var p = Path()
+            p.move(to: CGPoint(x: x, y: y))
+            p.addLine(to: CGPoint(x: x - len * 0.1, y: y + len))
+            ctx.stroke(p, with: .color(.white.opacity(a)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+        }
     }
 
     /// 표면을 따라가는 초승달 반사 (각도 도, frac 표면 비율, width 가운데 두께)
@@ -1138,7 +1547,7 @@ enum DropDraw {
         let r = R * CGFloat(b.r)
         let life = b.age / max(0.01, b.life)
         switch b.kind {
-        case .tear, .sweat, .drip, .peel, .spit, .splash, .trail:
+        case .tear, .sweat, .drip, .peel, .spit, .splash, .trail, .rain:
             guard b.free || b.kind == .splash || b.kind == .trail else { return }   // 몸에 붙은 동안은 몸과 함께 그려짐
             let fade = b.kind == .splash || b.kind == .trail ? 1 - life : (life > 0.75 ? (1 - life) / 0.25 : 1)
             var g = ctx

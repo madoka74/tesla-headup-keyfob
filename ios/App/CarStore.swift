@@ -97,6 +97,7 @@ final class CarStore: ObservableObject {
     @Published var highBeam = false
     @Published var attention = false          // 전방 주시 경고 (TITA 4번 칸 비트6이 1초쯤 켜짐 → 6초 동안 경고로 봄, v1.0.15)
     private var attentionAt: Date?
+    var batteryLevel: Double?                 // 배터리 % (차 블루투스 30초마다, 물방울 충전 채우기에 씀, v1.0.28)
     @Published var titaCharge = 0             // TITA 충전 상태: 0 없음, 1 꽂음, 2 시작 중, 3 충전 중, 5 멈춤 (v1.0.15)
     var charging: Bool { titaCharge == 3 }
     @Published var brake = false
@@ -276,6 +277,7 @@ final class CarStore: ObservableObject {
     func applyCharge(_ j: [String: Any]) {
         func n(_ k: String) -> String { (j[k] as? Double).map { String(Int($0.rounded())) } ?? "-" }
         let st = (j["state"] as? String) ?? ""
+        if let lv = j["level"] as? Double { batteryLevel = lv }
         let line = "배터리 \(n("level"))% (쓸 수 있는 \(n("usable"))%) 거리 \(n("km"))km 예상 \(n("estKm"))km 한도 \(n("limit"))% 충전 \(st.isEmpty ? "-" : st)"
         guard line != chargeLine else { return }
         chargeLine = line

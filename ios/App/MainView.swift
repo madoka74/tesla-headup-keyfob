@@ -150,6 +150,7 @@ enum Palette {
 
 struct MainView: View {
     @EnvironmentObject var store: CarStore
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
 
     var body: some View {
         GeometryReader { g in
@@ -258,10 +259,18 @@ struct MainView: View {
     }
 
     /// 왼쪽 페이지: 왕눈이 얼굴만. 표시 버튼은 TITA를 쓸 때(확인 주행 중)만 흐리게
+    /// v1.0.28: 연결 없을 때(집에서 화면 보호기처럼 둘 때)는 표시 버튼을 안 보임. 물방울이면 톡 치면 반응
     @ViewBuilder private func facePage(_ L: ClusterLayout, inset: CGFloat) -> some View {
+        let connected = store.link == .connected || store.titaLink == .live
         ZStack(alignment: .topLeading) {
             FaceView(leftInset: inset)
-            if store.titaLogOn {
+            if !connected && themeID == FaceTheme.droplet.rawValue {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { v in DropEngine.shared.poke(v.location) })
+                    .accessibilityHidden(true)
+            }
+            if store.titaLogOn && connected {
                 MissedButton().opacity(0.45).position(L.flag)
             }
         }

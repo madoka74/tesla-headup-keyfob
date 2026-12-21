@@ -14,6 +14,7 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>차와 블루투스로 연결해 문·트렁크를 열고 공기압과 음악 정보를 읽습니다.</string>
+	<key>NSMicrophoneUsageDescription</key><string>설정에서 켰을 때만, 차와 연결이 없을 때 물방울 캐릭터가 소리 크기에 맞춰 움직이게 합니다. 소리는 저장하지 않습니다.</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>지금 달리는 도로의 제한속도를 찾는 데 씁니다.</string>
 	<key>UIRequiresFullScreen</key><true/>
 	<key>UIStatusBarHidden</key><true/>

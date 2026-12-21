@@ -1,21 +1,24 @@
 import SwiftUI
 
 // 가상주행 (v1.0.24) — 설정 → '가상주행'
-// 차 없이 주행 한 바퀴(약 3분)를 꾸며, 실제 화면과 같은 고르기(FaceDirector)로 지금 고른 캐릭터 테마를 이어서 틀어 봄.
+// 차 없이 주행 한 바퀴(약 4분, v1.0.28)를 꾸며, 실제 화면과 같은 고르기(FaceDirector)로 지금 고른 캐릭터 테마를 이어서 틀어 봄.
 // 상황이 바뀔 때 감정·방향·테두리·배경이 어떻게 넘어가는지 실제처럼 보려는 것. 끝나면 처음부터 되풀이
 
 /// 주행 한 단계: 이름, 길이(초), 목표 속도, 차 상태
+/// v1.0.28: 속도가 바뀌는 시간은 보통 가속(평균 1.8m/s²)에 맞춤. ramp를 주면 그 시간에 바꿈(급제동 등). steer를 주면 그 핸들 각도로 커브
 struct DriveStep {
     let name: String
     let dur: Double
     let kmh: Double
+    var ramp: Double? = nil
+    var steer: Double? = nil
     let make: (inout FaceInput) -> Void
 }
 
 enum DriveScript {
-    private static func s(_ name: String, _ dur: Double, _ gear: String, _ kmh: Double,
+    private static func s(_ name: String, _ dur: Double, _ gear: String, _ kmh: Double, ramp: Double? = nil, steer: Double? = nil,
                           _ set: @escaping (inout FaceInput) -> Void = { _ in }) -> DriveStep {
-        DriveStep(name: name, dur: dur, kmh: kmh) { i in i.gear = gear; set(&i) }
+        DriveStep(name: name, dur: dur, kmh: kmh, ramp: ramp, steer: steer) { i in i.gear = gear; set(&i) }
     }
 
     static let steps: [DriveStep] = [
@@ -24,6 +27,10 @@ enum DriveScript {
         s("타고 D, 벨트 안 맴", 5, "D", 0) { $0.belt = false },
         s("출발, 직접 운전", 10, "D", 45) { $0.music = true },
         s("오른쪽 깜빡이", 5, "D", 45) { $0.turn = 1 },
+        s("왼쪽 커브 (관성: 바깥 오른쪽으로 쏠림)", 7, "D", 50, steer: 40),
+        s("왼쪽 커브 + 왼쪽 사각지대 (쏠려도 왼쪽을 봄)", 7, "D", 50, steer: 40) { $0.blind = -1 },
+        s("급제동 (관성: 앞으로 쏠렸다 출렁)", 4, "D", 12, ramp: 2.6),
+        s("다시 가속", 6, "D", 45) { $0.music = true },
         s("FSD 켬", 14, "D", 70) { $0.fsd = true; $0.music = true },
         s("FSD + 왼쪽 사각지대", 5, "D", 72) { $0.fsd = true; $0.blind = -1 },
         s("FSD + 오른쪽 깜빡이 + 오른쪽 사각지대", 5, "D", 70) { $0.fsd = true; $0.turn = 1; $0.blind = 1 },
@@ -33,16 +40,20 @@ enum DriveScript {
         s("과속 많이 (제한 80)", 5, "D", 102) { $0.fsd = true; $0.camera = true; $0.speeding = true; $0.over = 22 },
         s("과속 카메라 + 오른쪽 사각지대", 5, "D", 79) { $0.fsd = true; $0.camera = true; $0.blind = 1 },
         s("FSD 고속", 10, "D", 118) { $0.fsd = true },
+        s("밤 (어둡고 은은하게)", 9, "D", 110) { $0.fsd = true; $0.night = 1 },
+        s("비 오는 밤", 10, "D", 90) { $0.fsd = true; $0.night = 1; $0.rain = 0.8 },
+        s("비 (낮)", 8, "D", 90) { $0.fsd = true; $0.rain = 0.8 },
         s("전방 주시 경고", 6, "D", 100) { $0.fsd = true; $0.attention = true },
         s("신호 대기", 12, "D", 0),
         s("다시 출발, 운전석 창문 열고", 9, "D", 50) { $0.winL = true },
         s("비상등", 6, "D", 30) { $0.hazard = true },
         s("FSD 자동주차 후진", 8, "R", 3) { $0.fsd = true },
         s("후진", 6, "R", 4),
-        s("주차, 충전", 12, "P", 0) { $0.charging = true },
+        s("주차, 충전 (물이 차오름)", 12, "P", 0) { $0.charging = true; $0.battery = 64 },
+        s("운전석 문 열고 내림 (마무리)", 7, "P", 0) { $0.door = 1 },
         s("조수석 문 + 트렁크", 7, "P", 0) { $0.door = 2 | 32 },
         s("잠금, 잠듦", 12, "P", 0) { $0.locked = true },
-        s("연결 끊김", 6, "", 0) { $0.connected = false },
+        s("연결 끊김 (집: 톡 치기·기울이기)", 12, "", 0) { $0.connected = false },
     ]
     static let total: Double = steps.reduce(0) { $0 + $1.dur }
 
@@ -73,16 +84,24 @@ enum DriveScript {
         return u
     }
 
-    /// t초의 차 상태. 속도는 앞 단계 속도에서 3초에 걸쳐 바뀜, 깜빡이 때는 핸들을 살짝 돌림
+    /// t초의 차 상태. 속도는 앞 단계 속도에서 바뀜(보통 평균 1.8m/s², v1.0.28), 깜빡이 때는 핸들을 살짝 돌림, 커브 단계는 그 각도로
     static func input(at t: Double) -> FaceInput {
         let (k, u) = locate(t)
         var i = FaceInput()
         i.connected = true; i.belt = true
-        steps[k].make(&i)
+        let st = steps[k]
+        st.make(&i)
         let prev = steps[(k - 1 + steps.count) % steps.count].kmh
-        let e = min(1, u / 3)
-        i.kmh = prev + (steps[k].kmh - prev) * e * e * (3 - 2 * e)
-        i.steer = i.turn != 0 ? -Double(i.turn) * 45 * sin(min(1, u / 2.5) * .pi) : 10 * sin(t * 0.35)
+        let ramp = st.ramp ?? min(st.dur * 0.85, max(2.5, abs(st.kmh - prev) / 3.6 / 1.8))
+        let e = min(1, u / ramp)
+        i.kmh = prev + (st.kmh - prev) * e * e * (3 - 2 * e)
+        if let a = st.steer {
+            // 커브: 들어가며 돌리고 나오며 풂
+            i.steer = a * sin(min(1, u / st.dur) * .pi)
+        } else {
+            // 평소 살짝 흔들리는 핸들은 빠를수록 작게 (고속에서 10도면 실제보다 훨씬 센 커브라 관성이 과해짐)
+            i.steer = i.turn != 0 ? -Double(i.turn) * 45 * min(1, 30 / max(1, i.kmh)) * sin(min(1, u / 2.5) * .pi) : 10 * min(1, 35 / max(1, i.kmh)) * sin(t * 0.35)
+        }
         return i
     }
 }
@@ -123,6 +142,9 @@ struct FaceDrive: View {
                     }
                 }
                 .frame(width: g.size.width, height: g.size.height)
+                // v1.0.28: '연결 끊김' 단계에서는 톡 치면 반응 (실제 화면과 같음)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { v in de.poke(v.location) })
 
                 HStack {
                     Spacer()

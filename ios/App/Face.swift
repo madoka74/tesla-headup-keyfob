@@ -254,6 +254,12 @@ struct FaceInput {
     var attention = false        // 전방 주시 경고 (신호 뒤 6초)
     var charging = false         // 충전 중 (TITA 충전 상태 3)
     var leftInset: CGFloat = 0   // 왼쪽에 과속 카드가 나와 있으면 그만큼 얼굴을 오른쪽으로
+    // v1.0.28: 물방울만 씀 (왕눈이는 안 읽음)
+    var battery: Double?         // 배터리 % (충전 때 물이 차오르는 높이)
+    var rain = 0.0               // 비 0~1 (Ambience)
+    var night = 0.0              // 밤 0~1 (Ambience)
+    var demoGreet = 0            // 미리보기용: 1 탈 때 인사, 2 내릴 때 마무리를 몇 초마다 되풀이
+    var demoMotion = false       // 미리보기용: 속도·핸들을 시간에 따라 바꿔 관성을 보여 줌 (FacePreview가 씀)
 }
 
 extension FaceInput {
@@ -285,6 +291,9 @@ extension FaceInput {
         attention = s.attention
         charging = s.charging
         self.leftInset = leftInset
+        battery = s.batteryLevel
+        rain = Ambience.shared.rain
+        night = Ambience.shared.night
     }
 }
 
@@ -494,6 +503,16 @@ final class FaceDirector {
         var lookSerial = 0
         var lookW: CGFloat = 0                // 방향 보기 섞임 0~1
         var steer: CGFloat = 0                // 핸들: −1 왼쪽 ~ 1 오른쪽 (D, 3km/h 넘을 때)
+        // v1.0.28: 물방울 관성·날씨·인사·충전 채우기용 (왕눈이는 안 씀)
+        var kmh = 0.0
+        var gear = ""
+        var steerDeg = 0.0                    // 핸들 각도 그대로 (도, 음수 = 오른쪽)
+        var charging = false
+        var battery: Double?
+        var rain = 0.0, night = 0.0
+        var greet = 0                         // 1 탈 때 인사, 2 내릴 때 마무리
+        var greetSerial = 0                   // 새 인사마다 늘어남
+        var greetDrive = 0.0                  // 마무리 때: 방금 끝난 주행 시간(분)
     }
 
     private struct Run { var clip: Clip; var start: Date; var speed: Double; var mirror: Bool }
@@ -533,6 +552,18 @@ final class FaceDirector {
     var pace = 1.0
     private var serial = 0
     private var lookSerial = 0
+    // 탈 때 인사·내릴 때 마무리 (v1.0.28)
+    private var greet = 0, greetSerial = 0, greetDrive = 0.0
+    private var welcomeAt = Date.distantPast, wrapAt = Date.distantPast
+    private var lastGreetFrame = Date()
+    private var everConn = false
+    private var lastConn: Bool?
+    private var lostSince: Date?
+    private var wasAsleep = false
+    private var lastDoorDriver = false
+    private var driveSec = 0.0              // 이번 주행에서 움직인 시간
+    private var parkedAfterDrive: Date?     // 주행 뒤 P로 바뀐 때
+    private var lastDriveAt = Date.distantPast
 
     func frame(_ now: Date, _ i: FaceInput) -> Frame {
         let gapSec = now.timeIntervalSince(lastNow)
@@ -605,6 +636,8 @@ final class FaceDirector {
         speedK += (Double(sc.bg.step) / 6 - speedK) * min(1, dt * 1.5)
         flow += dt * (0.25 + 2.1 * speedK)
 
+        updateGreet(i, now, dt)
+
         var f = Frame()
         f.pose = p
         f.marks = r.clip.fx
@@ -628,7 +661,77 @@ final class FaceDirector {
         f.lookSerial = lookSerial
         f.lookW = lookW
         f.steer = steerK
+        f.kmh = i.kmh
+        f.gear = i.gear
+        f.steerDeg = i.steer
+        f.charging = i.charging
+        f.battery = i.battery
+        f.rain = i.rain
+        f.night = i.night
+        f.greet = greet
+        f.greetSerial = greetSerial
+        f.greetDrive = greetDrive
         return f
+    }
+
+    /// 탈 때 인사·내릴 때 마무리 (v1.0.28, 물방울이 씀). 신호가 따로 없어 차 상태의 흐름으로 봄 (docs/droplet.md 0-2장)
+    ///  탈 때(멈춰 있을 때만): 앱을 켜고 차와 처음 이어짐, 20초 넘게 끊겼다(앱을 닫았다 연 것 포함) 다시 이어짐,
+    ///         잠듦·잠김에서 깨어남·풀림, 주차 중 운전석 문 열림. 탈 때 인사는 3분에 한 번까지
+    ///  내릴 때: 1분 넘게 달린 뒤 P에서 운전석 문이 열리거나 잠김 (P로 바꾼 뒤 10분 안)
+    private func updateGreet(_ i: FaceInput, _ now: Date, _ dt: Double) {
+        func fire(_ k: Int) {
+            greet = k; greetSerial += 1
+            if k == 1 { welcomeAt = now } else { wrapAt = now }
+        }
+        let gap = now.timeIntervalSince(lastGreetFrame)
+        lastGreetFrame = now
+        if i.demoGreet != 0 {
+            if now.timeIntervalSince(max(welcomeAt, wrapAt)) > 7 || greet != i.demoGreet { greetDrive = 25; fire(i.demoGreet) }
+            return
+        }
+        let conn = i.connected
+        let parked = i.gear == "P" || i.gear.isEmpty
+        let still = parked && i.kmh < 3
+        let asleep = i.asleep || i.locked == true
+        let driverDoor = parked && (i.door ?? 0) & 1 != 0
+        if gap > 20 && lastConn != nil { lostSince = now.addingTimeInterval(-gap) }   // 앱이 뒤에 있었던 동안은 끊긴 것으로 봄
+        guard conn else {
+            if lostSince == nil { lostSince = now }
+            if lastConn == nil { lastConn = false }
+            return
+        }
+        // 달린 시간 쌓기
+        if (i.gear == "D" || i.gear == "R") && i.kmh > 3 {
+            driveSec += dt
+            lastDriveAt = now
+            parkedAfterDrive = nil
+        } else if parked && driveSec > 0 && parkedAfterDrive == nil {
+            parkedAfterDrive = now
+        }
+        // 탈 때
+        let quiet = now.timeIntervalSince(welcomeAt) > 180 && now.timeIntervalSince(wrapAt) > 20 && now.timeIntervalSince(lastDriveAt) > 20
+        if still && quiet {
+            let first = !everConn
+            let back = lostSince.map { now.timeIntervalSince($0) > 20 } ?? false
+            let woke = wasAsleep && !asleep
+            let enter = driverDoor && !lastDoorDriver && driveSec == 0
+            if first || back || woke || enter { fire(1) }
+        }
+        // 내릴 때
+        if let pa = parkedAfterDrive {
+            if driveSec >= 60 && now.timeIntervalSince(pa) < 600 && ((driverDoor && !lastDoorDriver) || (i.locked == true && !wasAsleep)) {
+                greetDrive = driveSec / 60
+                fire(2)
+                driveSec = 0; parkedAfterDrive = nil
+            } else if now.timeIntervalSince(pa) >= 600 {
+                driveSec = 0; parkedAfterDrive = nil      // 오래 서 있다 다시 달리면 새 주행
+            }
+        }
+        everConn = true
+        lostSince = nil
+        lastConn = true
+        wasAsleep = asleep
+        lastDoorDriver = driverDoor
     }
 
     /// 상황의 감정 후보 중 무작위로 하나, 그 감정의 동작 중 무작위로 하나. 아이템도 이때 다시 고름
@@ -739,6 +842,7 @@ struct FaceView: View {
         let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
         TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
             Canvas { ctx, size in
+                if theme == .droplet { Ambience.shared.want(tl.date) }
                 let inp = FaceInput(store, leftInset: leftInset)
                 FaceDirector.shared.pace = theme.pace
                 let f = FaceDirector.shared.frame(tl.date, inp)
@@ -824,12 +928,13 @@ enum FaceDraw {
 
     /// 변마다 가장자리에서 안쪽으로 옅어지는 띠. 두께는 그대로, 밝기만 깜빡임.
     /// 옆 변도 빛나면 모서리를 대각선으로 나눠 두 색이 겹치지 않게 함
-    static func drawGlows(_ ctx: GraphicsContext, _ gs: Glows, W: CGFloat, H: CGFloat, now: Double) {
+    /// scale: 밤에 물방울이 눈부심을 줄이려 조금 낮춤 (v1.0.28, 왕눈이는 늘 1)
+    static func drawGlows(_ ctx: GraphicsContext, _ gs: Glows, W: CGFloat, H: CGFloat, now: Double, scale: Double = 1) {
         let w = band
         let L = gs.left != nil, R = gs.right != nil, T = gs.top != nil, B = gs.bottom != nil
         func strip(_ glow: Glow?, _ pts: [CGPoint], _ from: CGPoint, _ to: CGPoint) {
             guard let glow else { return }
-            let a = glow.alpha(now)
+            let a = glow.alpha(now) * scale
             guard a > 0.01 else { return }
             let c = glow.tone.color
             let gr = Gradient(stops: [.init(color: c.opacity(a), location: 0), .init(color: c.opacity(a * 0.55), location: 0.25),

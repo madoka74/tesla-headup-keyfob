@@ -65,6 +65,29 @@ enum FaceCatalog {
         ("연결 없음", FaceInput()),
     ]
 
+    /// 물방울만: 관성·비·밤·충전 채우기·인사·집 (v1.0.28, docs/droplet.md 0-2장)
+    static let dropScenes: [(String, FaceInput)] = [
+        ("관성: 가속·제동·커브 되풀이", input("D", 50) { $0.demoMotion = true; $0.music = true }),
+        ("관성 + 왼쪽 사각지대 (쏠려도 왼쪽을 봄)", input("D", 50) { $0.demoMotion = true; $0.blind = -1 }),
+        ("관성 + FSD + 오른쪽 깜빡이", input("D", 50) { $0.demoMotion = true; $0.fsd = true; $0.turn = 1 }),
+        ("비 (FSD)", input("D", 60) { $0.fsd = true; $0.rain = 0.8 }),
+        ("밤 (FSD, 어둡고 은은하게)", input("D", 60) { $0.fsd = true; $0.night = 1 }),
+        ("비 오는 밤 + 오른쪽 깜빡이", input("D", 50) { $0.rain = 0.7; $0.night = 1; $0.turn = 1 }),
+        ("충전: 물이 차오름 (배터리 64%)", input("P", 0) { $0.charging = true; $0.battery = 64 }),
+        ("탈 때 인사 (7초마다)", input("P", 0) { $0.demoGreet = 1 }),
+        ("내릴 때 마무리 (7초마다, 운전석 문)", input("P", 0) { $0.door = 1; $0.demoGreet = 2 }),
+        ("연결 없음 (집: 톡 치기·기울이기·소리)", FaceInput()),
+    ]
+
+    /// 관성 미리보기: 속도 25~75km/h를 8초, 핸들 좌우 35도를 11초마다 오감 (가속·제동·커브가 겹쳐 나옴)
+    static func animate(_ i: FaceInput, _ t: Double) -> FaceInput {
+        guard i.demoMotion else { return i }
+        var j = i
+        j.kmh = 50 + 25 * sin(t * 2 * .pi / 8)
+        j.steer = 35 * sin(t * 2 * .pi / 11 + 1)
+        return j
+    }
+
     /// 테마마다 목록 (v1.0.23: 물방울은 안 어울리는 아이템을 빼고 물방울 이름으로)
     static func list(_ t: FaceTheme) -> [FacePreviewItem] { t == .droplet ? dropItems : items }
     static let items: [FacePreviewItem] = build(drop: false)
@@ -124,6 +147,7 @@ enum FaceCatalog {
         border("겹침: 후진 + 운전석 문") { $0.add(.bottom, .red, 1); $0.add(.left, .yellow, 1) }
         // 6) 상황: 실제처럼 섞어서
         for (n, i) in scenes { a.append(FacePreviewItem(group: "상황", name: n, variants: [], part: nil, scene: i)) }
+        if drop { for (n, i) in dropScenes { a.append(FacePreviewItem(group: "물방울 새 효과", name: n, variants: [], part: nil, scene: i)) } }
         return a
     }
 }
@@ -159,6 +183,7 @@ struct FacePreview: View {
                         let card = FaceDrive.cardRect(size, lead: g.safeAreaInsets.leading)
                         if var sc = item.scene {
                             if sc.camera { sc.leftInset = card.maxX }
+                            sc = FaceCatalog.animate(sc, tl.date.timeIntervalSince(t0))
                             f = dir.frame(tl.date, sc)
                         } else if let make = item.part {
                             f = FacePreview.frame(make(v), tl.date.timeIntervalSince(t0))
@@ -173,6 +198,9 @@ struct FacePreview: View {
                     }
                 }
                 .frame(width: g.size.width, height: g.size.height)
+                // v1.0.28: 물방울 '연결 없음'에서는 톡 치면 반응 (실제 화면과 같음)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { v in de.poke(v.location) })
 
                 // 위: 묶음·이름, 닫기
                 HStack(alignment: .top) {
