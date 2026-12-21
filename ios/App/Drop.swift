@@ -1413,10 +1413,10 @@ enum DropDraw {
         add.stroke(body, with: .color(c(light, 0.28)), lineWidth: R * 0.06)
         // 왼쪽 위 크고 부드러운 광택
         let hp = e.surface(228, 0.5), hq = pt(e.bc.x + hp.x, e.bc.y + hp.y)
-        var hl = g
-        hl.translateBy(x: hq.x, y: hq.y)
-        hl.rotate(by: .degrees(-38))
-        hl.fill(Path(ellipseIn: CGRect(x: -rr * 0.44, y: -rr * 0.24, width: rr * 0.88, height: rr * 0.48)),
+        var gloss = g
+        gloss.translateBy(x: hq.x, y: hq.y)
+        gloss.rotate(by: .degrees(-38))
+        gloss.fill(Path(ellipseIn: CGRect(x: -rr * 0.44, y: -rr * 0.24, width: rr * 0.88, height: rr * 0.48)),
                 with: .radialGradient(Gradient(colors: [.white.opacity(hl * 0.75), .white.opacity(hl * 0.25), .white.opacity(hl * 0)]), center: .zero, startRadius: 0, endRadius: rr * 0.44))
         // 반짝 반사: 왼쪽 긴 줄과 점 둘
         g.fill(crescent(e, pt, from: 146, to: 214, frac: 0.85, width: 0.09, R: R), with: .color(.white.opacity(hl * 0.92)))
