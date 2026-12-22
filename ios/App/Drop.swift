@@ -1403,23 +1403,42 @@ enum DropDraw {
         let lensP = pt(e.bc.x + 1.25 * e.sz + 0.08 * sin(e.lensPh * 1.3), e.bc.y - 0.72 + 0.06 * sin(e.lensPh * 1.9))
 
         // 몸: 투명한 물. 가운데는 맑아 뒤가 비치고, 가장자리로 갈수록 물이 두꺼워 짙음
-        ctx.fill(body, with: .radialGradient(Gradient(stops: [.init(color: c(light, 0.36), location: 0),
-                                                              .init(color: c(col, 0.42), location: 0.45),
-                                                              .init(color: c(col, 0.66), location: 0.8),
-                                                              .init(color: c(deep, 0.88), location: 1)]),
+        // v1.0.32 사실감: 실제 물방울은 가운데가 거의 바탕만큼 맑음 → 가운데 색을 옅게 (가장자리 짙음은 그대로)
+        ctx.fill(body, with: .radialGradient(Gradient(stops: [.init(color: c(light, 0.2), location: 0),
+                                                              .init(color: c(col, 0.27), location: 0.45),
+                                                              .init(color: c(col, 0.42), location: 0.78),
+                                                              .init(color: c(deep, 0.8), location: 1)]),
                                              center: CGPoint(x: bb.minX + bb.width * 0.4, y: bb.minY + bb.height * 0.36), startRadius: 0,
                                              endRadius: max(rr * 1.5, hypot(bb.width, bb.height) * 0.6)),
                  style: eo)
 
         var g = ctx
         g.clip(to: body, style: eo)
+        // v1.0.32 굴절: 물방울은 볼록 렌즈라 뒤 화면이 작고 거꾸로 비침 (실제 사진처럼).
+        // 위 테두리 빛은 안쪽 아래 둘레에, 아래 빛은 안쪽 위에 비치고 바람선은 거꾸로 흐름.
+        // 화면을 몸 높이에 맞게 줄여서 좌우 테두리 빛은 몸 밖으로 잘려 나감 → 방향 신호(왼쪽·오른쪽)를 헷갈리게 하지 않음
+        // (빗줄기는 그리기 시간에 비해 안 보여서 뺌)
+        // 세로는 몸 높이에 맞춰 위 빛이 안쪽 아래 둘레에 닿게, 가로는 몸 너비보다 넓게 해서 좌우 빛은 늘 몸 밖 (길쭉해져도 같음)
+        let rs = max(rr * 0.9, bb.height * 0.5) * 1.04 / (H / 2)
+        let rsx = max(rs, bb.width * 0.62 / (W / 2))
+        if rs > 0.05 {
+            var rf = g
+            rf.opacity = 0.5 * hl
+            rf.translateBy(x: bcP.x, y: bcP.y)
+            rf.scaleBy(x: -rsx, y: -rs)
+            rf.translateBy(x: -W / 2, y: -H / 2)
+            FaceDraw.drawBackdrop(rf, f, W: W, H: H, now: now)
+            FaceDraw.drawGlows(rf, f.glows, W: W, H: H, now: now, scale: 1 - 0.2 * nk)
+        }
         // v1.0.28 충전: 몸 안에 물이 배터리 %만큼 차오름 (물결치는 수면, 올라가는 거품)
         if e.fill > 0.005 { drawFill(g, bb, e, R: R, col: col, light: light, hl: hl) }
         // 가장자리 두께: 둘레 전체가 조금 더 짙음 (유리·물의 테)
-        g.stroke(body, with: .color(c(col, 0.3)), lineWidth: R * 0.5)
-        g.stroke(body, with: .color(c(deep, 0.22)), lineWidth: R * 0.2)
+        // v1.0.32: 밝은 색 테(0.3)가 플라스틱 단추처럼 보여 → 짙은 물빛으로 (실제 물방울 둘레는 어둡고 가는 빛줄만 밝음)
+        g.stroke(body, with: .color(c(deep, 0.32)), lineWidth: R * 0.42)
+        // v1.0.32: 둘레 바로 안쪽 어두운 띠 (빛이 안에서 되튀어 나오지 않는 곳, 실제 물방울 윤곽이 또렷해 보이는 까닭)
+        g.stroke(body, with: .color(c((deep.0 * 0.4, deep.1 * 0.4, deep.2 * 0.4), 0.42 * (1 - 0.3 * nk))), lineWidth: R * 0.17)
         // 볼록함: 왼쪽 위는 밝게, 오른쪽 아래 안쪽은 짙은 그늘
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.24), location: 0), .init(color: .clear, location: 0.42),
+        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.1), location: 0), .init(color: .clear, location: 0.42),
                                                               .init(color: c(deep, 0.7), location: 1)]), startPoint: tl, endPoint: br),
                  lineWidth: R * 0.56)
         g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.42), location: 0), .init(color: .clear, location: 0.5),
@@ -1432,16 +1451,16 @@ enum DropDraw {
                    with: .radialGradient(Gradient(colors: [c(light, 0.45), c(light, 0)]), center: q, startRadius: 0, endRadius: r))
         }
         // 테두리 빛이 비친 쪽
-        let sides: [(Glow?, CGPoint, CGPoint)] = [
-            (f.glows.left, CGPoint(x: bb.minX, y: bb.midY), CGPoint(x: bb.minX + bb.width * 0.45, y: bb.midY)),
-            (f.glows.right, CGPoint(x: bb.maxX, y: bb.midY), CGPoint(x: bb.maxX - bb.width * 0.45, y: bb.midY)),
-            (f.glows.top, CGPoint(x: bb.midX, y: bb.minY), CGPoint(x: bb.midX, y: bb.minY + bb.height * 0.45)),
-            (f.glows.bottom, CGPoint(x: bb.midX, y: bb.maxY), CGPoint(x: bb.midX, y: bb.maxY - bb.height * 0.45)),
-        ]
-        for (gl, a, b) in sides {
-            guard let gl else { continue }
-            let al = gl.alpha(now) * 0.6
-            g.fill(Path(bb.insetBy(dx: -4, dy: -4)), with: .linearGradient(Gradient(colors: [c(rgb(gl.tone), al), c(rgb(gl.tone), 0)]), startPoint: a, endPoint: b))
+        // v1.0.32: 몸 한쪽을 통째로 칠하지 않고 그쪽 둘레에만 비침 (물 표면 반사는 가장자리에서 강함).
+        // 방향은 몸 둘레 기준이라 멀리 보낸 작은 방울이 테두리 색 공처럼 칠해지지 않음
+        let sb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3)
+        // 왼쪽·오른쪽은 가로 그라데이션 하나, 위·아래는 세로 하나로 (선 긋기 두 번이면 됨, 그리기 시간 줄임)
+        func tint(_ gl: Glow?) -> Color { gl.map { c(rgb($0.tone), $0.alpha(now) * 0.75) } ?? .clear }
+        for (a, b, p0, p1) in [(f.glows.left, f.glows.right, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.maxX, y: sb.midY)),
+                               (f.glows.top, f.glows.bottom, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.maxY))]
+        where a != nil || b != nil {
+            let gr = Gradient(stops: [.init(color: tint(a), location: 0), .init(color: .clear, location: 0.5), .init(color: tint(b), location: 1)])
+            g.stroke(body, with: .linearGradient(gr, startPoint: p0, endPoint: p1), lineWidth: R * 0.5)
         }
         // 볼빛
         if e.blush > 0.01 {
@@ -1475,11 +1494,19 @@ enum DropDraw {
             }
             add.stroke(sp, with: .color(.white.opacity(hl * min(0.3, e.swirl * 0.08))), style: StrokeStyle(lineWidth: rr * 0.05, lineCap: .round))
         }
-        // 안쪽 아래 빛 모임 (빛이 물방울을 지나 반대쪽 안에 모임)
-        let cp = e.surface(62, 0.6), cq = pt(e.bc.x + cp.x, e.bc.y + cp.y)
-        add.fill(Path(ellipseIn: CGRect(x: cq.x - rr * 0.5, y: cq.y - rr * 0.32, width: rr, height: rr * 0.64)),
-                 with: .radialGradient(Gradient(colors: [c(light, 0.38), c(light, 0)]), center: cq, startRadius: 0, endRadius: rr * 0.5))
-        add.fill(crescent(e, pt, from: 18, to: 112, frac: 0.83, width: 0.12, R: R), with: .color(c(light, 0.7)))
+        // 안쪽 아래 빛 모임: 위쪽 빛이 렌즈를 지나 거꾸로 맺힌 밝은 띠 (실제 물방울 사진에서 가장 눈에 띄는 부분).
+        // v1.0.32: 작은 타원 → 아래 둘레를 따라 넓게, 위 끝은 또렷하게 (몸에 잘려 아래는 몸 모양을 따름)
+        let cp = e.surface(80, 0.62), cq = pt(e.bc.x + cp.x, e.bc.y + cp.y)
+        var pool = add
+        pool.translateBy(x: cq.x, y: cq.y)
+        pool.scaleBy(x: 1, y: 0.56)
+        let pr = rr * 0.92
+        pool.fill(Path(ellipseIn: CGRect(x: -pr, y: -pr, width: pr * 2, height: pr * 2)),
+                  with: .radialGradient(Gradient(stops: [.init(color: c(light, 0.42 * hl), location: 0), .init(color: c(light, 0.3 * hl), location: 0.62),
+                                                         .init(color: c(light, 0.12 * hl), location: 0.86), .init(color: c(light, 0), location: 1)]),
+                                        center: .zero, startRadius: 0, endRadius: pr))
+        // v1.0.32: 아래 하얀 초승달이 딱딱한 그림처럼 보여 → 얇고 옅게 (밝은 띠는 위 빛 모임이 맡음)
+        add.fill(crescent(e, pt, from: 22, to: 108, frac: 0.87, width: 0.07, R: R), with: .color(c(light, 0.45)))
         // 둘레 안쪽 가는 빛 (프레넬)
         add.stroke(body, with: .color(c(light, 0.28)), lineWidth: R * 0.06)
         // 왼쪽 위 크고 부드러운 광택
@@ -1487,8 +1514,8 @@ enum DropDraw {
         var gloss = g
         gloss.translateBy(x: hq.x, y: hq.y)
         gloss.rotate(by: .degrees(-38))
-        gloss.fill(Path(ellipseIn: CGRect(x: -rr * 0.44, y: -rr * 0.24, width: rr * 0.88, height: rr * 0.48)),
-                with: .radialGradient(Gradient(colors: [.white.opacity(hl * 0.75), .white.opacity(hl * 0.25), .white.opacity(hl * 0)]), center: .zero, startRadius: 0, endRadius: rr * 0.44))
+        gloss.fill(Path(ellipseIn: CGRect(x: -rr * 0.38, y: -rr * 0.21, width: rr * 0.76, height: rr * 0.42)),
+                with: .radialGradient(Gradient(colors: [.white.opacity(hl * 0.5), .white.opacity(hl * 0.16), .white.opacity(hl * 0)]), center: .zero, startRadius: 0, endRadius: rr * 0.38))
         // 반짝 반사: 왼쪽 긴 줄과 점 둘
         g.fill(crescent(e, pt, from: 146, to: 214, frac: 0.85, width: 0.09, R: R), with: .color(.white.opacity(hl * 0.92)))
         for (d, fr, s) in [(232.0, 0.62, 0.05), (-18.0, 0.86, 0.026)] {
@@ -1627,11 +1654,17 @@ enum DropDraw {
             let v = hypot(b.vx, b.vy)
             if v > 0.5 { g.rotate(by: .radians(atan2(b.vy, b.vx) - .pi / 2)); g.scaleBy(x: 0.86, y: CGFloat(min(1.45, 1 + v * 0.08))) }
             let o = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-            g.fill(o, with: .radialGradient(Gradient(colors: [c(light, 0.5), c(col, 0.55), c(deep, 0.9)]),
-                                            center: CGPoint(x: -r * 0.3, y: -r * 0.3), startRadius: 0, endRadius: r * 1.4))
-            g.stroke(o, with: .color(c(light, 0.5)), lineWidth: max(0.8, r * 0.12))
-            let s = r * 0.3
-            g.fill(Path(ellipseIn: CGRect(x: -r * 0.5 - s / 2, y: -r * 0.5 - s / 2, width: s, height: s)), with: .color(.white.opacity(0.9)))
+            // v1.0.32 사실감: 작은 물방울도 속은 맑고(뒤가 비침) 둘레는 짙게, 아래 안쪽에 밝은 빛, 위에 작은 반사 (실제 사진처럼)
+            g.fill(o, with: .radialGradient(Gradient(stops: [.init(color: c(col, 0.12), location: 0), .init(color: c(col, 0.3), location: 0.7),
+                                                             .init(color: c(deep, 0.75), location: 1)]),
+                                            center: .zero, startRadius: 0, endRadius: r))
+            var lo = g
+            lo.clip(to: o)
+            lo.fill(Path(ellipseIn: CGRect(x: -r * 0.85, y: r * 0.05, width: r * 1.7, height: r * 1.1)),
+                    with: .radialGradient(Gradient(colors: [c(light, 0.7), c(light, 0)]), center: CGPoint(x: 0, y: r * 0.75), startRadius: 0, endRadius: r * 0.9))
+            g.stroke(o, with: .color(c(light, 0.35)), lineWidth: max(0.7, r * 0.08))
+            let s = r * 0.28
+            g.fill(Path(ellipseIn: CGRect(x: -r * 0.45 - s / 2, y: -r * 0.5 - s / 2, width: s, height: s)), with: .color(.white.opacity(0.9)))
         case .poke:
             return
         case .bubble, .zzz, .snot:
