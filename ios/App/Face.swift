@@ -1046,7 +1046,8 @@ enum FaceDraw {
             // 흰 눈: 바깥쪽으로 6도 기운 타원
             let white = Path(ellipseIn: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
                 .applying(CGAffineTransform(rotationAngle: -inward * 6 * .pi / 180).concatenating(CGAffineTransform(translationX: cc.x, y: cc.y)))
-            ctx.drawLayer { (g: inout GraphicsContext) -> Void in   // v1.0.32: 타입을 적어 줌 (느린 빌드 기계에서 타입 검사 시간이 넘쳐 빌드 실패)
+            // v1.0.32: 안쪽 그리기를 따로 함수로 (한 덩어리 식이면 느린 빌드 기계에서 타입 검사 시간이 넘쳐 빌드 실패). 그리는 것은 같음
+            func eyeLayer(_ g: inout GraphicsContext) {
                 g.translateBy(x: 0, y: cc.y)
                 g.scaleBy(x: 1, y: max(0.02, vis))
                 g.translateBy(x: 0, y: -cc.y)
@@ -1084,6 +1085,7 @@ enum FaceDraw {
                     }
                 }
             }
+            ctx.drawLayer(content: eyeLayer)
         }
         let lw = D * 0.085
         let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
