@@ -41,9 +41,9 @@ let shots: [Shot] = [
     Shot(name: "inertia", input: cat("관성: 가속·제동·커브 되풀이"), stills: [6]),
 ]
 
-var timing: [String] = []
+nonisolated(unsafe) var timing: [String] = []
 
-MainActor.assumeIsolated {
+@MainActor func runAll() {
     func image(_ size: CGSize, _ scale: CGFloat, _ draw: @escaping (GraphicsContext, CGSize) -> Void) -> UIImage? {
         let r = ImageRenderer(content: Canvas { ctx, s in draw(ctx, s) }.frame(width: size.width, height: size.height))
         r.scale = scale
@@ -101,6 +101,7 @@ MainActor.assumeIsolated {
         timing.append("\(s.name) 큰 장면 그리기 평균 \(String(format: "%.1f", fullMs.reduce(0, +) / Double(max(1, fullMs.count)))) ms")
     }
 }
+MainActor.assumeIsolated { runAll() }
 let tx = timing.joined(separator: "\n")
 print(tx)
 try? tx.write(toFile: outDir + "/timing.txt", atomically: true, encoding: .utf8)
