@@ -7,6 +7,7 @@ on:
     inputs:
       only: { description: '장면 이름 (쉼표, 비우면 전부)', required: false, default: '' }
       runner: { description: '맥 기계 (arm 기계가 붐비면 intel)', required: false, default: 'macos-15-intel' }
+permissions: { contents: write }
 jobs:
   render:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
@@ -42,6 +43,10 @@ jobs:
             xcrun simctl spawn "$UDID" "$PWD/build/render-$v" "$PWD/out/$v" "$ONLY" 2>&1 | tail -n 40
             ls out/$v | wc -l
           done
-      - uses: actions/upload-artifact@v4
+      - name: 결과를 drop-frames 브랜치에 (sim-result처럼, 결과물 내려받기가 막힌 환경에서 git으로 읽기)
         if: always()
-        with: { name: drop-frames, path: out, retention-days: 7 }
+        run: |
+          git config user.name render; git config user.email render@x
+          git checkout -q --orphan drop-frames
+          git rm -rq --cached . ; git add -f out
+          git commit -qm "render ${GITHUB_SHA::7}"; git push -qf origin drop-frames

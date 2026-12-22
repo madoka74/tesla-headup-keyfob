@@ -51,8 +51,8 @@ nonisolated(unsafe) var timing: [String] = []
         return r.uiImage
     }
     func save(_ img: UIImage?, _ name: String) {
-        guard let d = img?.pngData() else { print("그림 실패 \(name)"); return }
-        try? d.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(name + ".png"))
+        guard let d = img?.jpegData(compressionQuality: 0.9) else { print("그림 실패 \(name)"); return }
+        try? d.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(name + ".jpg"))
     }
 
     for s in shots where only.isEmpty || only.split(separator: ",").contains(Substring(s.name)) {
@@ -80,7 +80,7 @@ nonisolated(unsafe) var timing: [String] = []
             let now = date.timeIntervalSinceReferenceDate
             let inpC = inp
             let a = CFAbsoluteTimeGetCurrent()
-            let img = image(size, wantStill ? 3 : 1) { ctx, sz in
+            let img = image(size, wantStill ? 2 : 1) { ctx, sz in
                 FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop)
                 if inpC.camera { FaceDrive.drawCard(ctx, card, inpC, t) }
             }
