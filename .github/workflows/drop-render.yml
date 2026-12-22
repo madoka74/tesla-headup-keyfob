@@ -18,12 +18,12 @@ jobs:
         run: |
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
           python3 tools/droprender/prep.py ios/App build/before
-          xcrun -sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
+          xcrun -sdk iphonesimulator swiftc -O -swift-version 5 -Xfrontend -solver-expression-time-threshold=900 -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
             build/before/*.swift tools/droprender/main.swift -o build/render-before 2>&1 | tail -n 60
           test -x build/render-before
           if [ -d tools/droprender/try ] && [ -n "$(ls tools/droprender/try)" ]; then
             python3 tools/droprender/prep.py ios/App build/after tools/droprender/try
-            xcrun -sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
+            xcrun -sdk iphonesimulator swiftc -O -swift-version 5 -Xfrontend -solver-expression-time-threshold=900 -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
               build/after/*.swift tools/droprender/main.swift -o build/render-after 2>&1 | tail -n 60
             test -x build/render-after
           fi
