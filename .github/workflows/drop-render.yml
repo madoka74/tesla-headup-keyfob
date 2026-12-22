@@ -19,13 +19,9 @@ jobs:
       - name: 소스 모으기·컴파일 (시뮬레이터용) — before = 지금 앱, after = tools/droprender/try 파일로 바꾼 것
         run: |
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          build() {  # $1 이름, $2 소스 폴더. 앱 빌드와 같은 파일별 컴파일 (한 번에 묶으면 타입 검사 시간이 넘침)
-            mkdir -p build/obj-$1
-            xcrun -sdk iphonesimulator swiftc -swift-version 5 -target $(uname -m)-apple-ios17.0-simulator -sdk "$SDK" -O \
-              -incremental -enable-batch-mode -j 4 -module-name DropRender -output-file-map /dev/null \
-              $2/*.swift tools/droprender/main.swift -o build/render-$1 2>&1 | grep -v "^warning" | tail -n 40 || true
-            test -x build/render-$1 || xcrun -sdk iphonesimulator swiftc -swift-version 5 -target $(uname -m)-apple-ios17.0-simulator -sdk "$SDK" \
-              $2/*.swift tools/droprender/main.swift -o build/render-$1 2>&1 | tail -n 40
+          build() {  # $1 이름, $2 소스 폴더
+            xcrun -sdk iphonesimulator swiftc -swift-version 5 -O -target $(uname -m)-apple-ios17.0-simulator -sdk "$SDK" \
+              $2/*.swift tools/droprender/main.swift -o build/render-$1 2>&1 | grep -v "warning:" | grep -B2 -A6 "error" | head -n 60 || true
             test -x build/render-$1
           }
           python3 tools/droprender/prep.py ios/App build/before

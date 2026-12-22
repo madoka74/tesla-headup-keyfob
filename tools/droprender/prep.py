@@ -24,6 +24,20 @@ def cut_block(text, start):
                 return text[:i] + text[k + 1:]
     raise SystemExit("짝 안 맞음: " + start)
 
+def stub_body(text, start, body):
+    """함수 몸통을 body로 바꿈 (왕눈이 눈 그리기처럼 물방울에 안 쓰는 것: 시뮬레이터용 따로 컴파일 시 타입 검사 시간이 넘침)"""
+    i = text.find(start)
+    if i < 0:
+        raise SystemExit("못 찾음: " + start)
+    j = text.find("{", i)
+    d = 0
+    for k in range(j, len(text)):
+        if text[k] == "{": d += 1
+        elif text[k] == "}":
+            d -= 1
+            if d == 0:
+                return text[:j] + "{ " + body + " }" + text[k + 1:]
+
 def grab_block(text, start):
     i = text.find(start)
     j = text.find("{", i)
@@ -44,6 +58,9 @@ for f in FILES:
     if f == "Face.swift":
         t = cut_block(t, "extension FaceInput {\n    init(_ s: CarStore")
         t = cut_block(t, "struct FaceView: View {")
+        t = stub_body(t, "private static func drawEye(", "return 0")
+        t = stub_body(t, "private static func drawMouth(", "")
+        t = stub_body(t, "private static func drawFX(", "")
     open(os.path.join(dst, f), "w", encoding="utf-8").write(t)
 main = open(os.path.join(src, "MainView.swift"), encoding="utf-8").read()
 open(os.path.join(dst, "Palette.swift"), "w", encoding="utf-8").write("import SwiftUI\n\n" + grab_block(main, "enum Palette {") + "\n")
