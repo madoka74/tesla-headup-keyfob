@@ -1,0 +1,35 @@
+# 물방울 장면 그림 뽑기 (사실감 작업용, v1.0.32~)
+# 앱과 같은 그리기 코드를 iPhone 시뮬레이터에서 돌려 미리보기 상황을 실제 화면 크기 PNG로 남김 → Actions 결과물(drop-frames)
+# 앱 빌드·TestFlight와 상관없음. Actions 탭 'Run workflow'로 돌림 (only: 쉼표로 장면 이름, 비우면 전부)
+name: Droplet render
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: '장면 이름 (쉼표, 비우면 전부)', required: false, default: '' }
+jobs:
+  render:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 소스 모으기·컴파일 (시뮬레이터용)
+        run: |
+          python3 tools/droprender/prep.py ios/App build/drp
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun -sdk iphonesimulator swiftc -O -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
+            build/drp/*.swift tools/droprender/main.swift -o build/droprender 2>&1 | tail -n 80
+          test -x build/droprender
+      - name: 시뮬레이터에서 그리기
+        env: { ONLY: '${{ inputs.only }}' }
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          mkdir -p out
+          xcrun simctl spawn "$UDID" "$PWD/build/droprender" "$PWD/out" "$ONLY" 2>&1 | tail -n 60
+          ls out | head -50; ls out | wc -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: drop-frames, path: out, retention-days: 7 }

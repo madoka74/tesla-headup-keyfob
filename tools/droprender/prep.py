@@ -1,0 +1,44 @@
+# 물방울 그림 뽑기용 소스 모으기: 앱 파일 중 캐릭터 그리기에 필요한 것만 복사하고,
+# 차(CarStore)·메인 화면에 묶인 부분만 떼어 냄. 앱 코드는 안 바꿈.
+# 사용: python3 tools/droprender/prep.py <앱 App 폴더> <출력 폴더>
+import sys, os, re
+src, dst = sys.argv[1], sys.argv[2]
+os.makedirs(dst, exist_ok=True)
+FILES = ["Drop.swift", "DropLibrary.swift", "DropWorld.swift", "Face.swift", "FaceLibrary.swift",
+         "FacePreview.swift", "FaceDrive.swift", "DriveLog.swift"]
+
+def cut_block(text, start):
+    """start 문자열로 시작하는 블록을 짝 맞는 } 까지 지움"""
+    i = text.find(start)
+    if i < 0:
+        raise SystemExit("못 찾음: " + start)
+    j = text.find("{", i)
+    d = 0
+    for k in range(j, len(text)):
+        if text[k] == "{": d += 1
+        elif text[k] == "}":
+            d -= 1
+            if d == 0:
+                return text[:i] + text[k + 1:]
+    raise SystemExit("짝 안 맞음: " + start)
+
+def grab_block(text, start):
+    i = text.find(start)
+    j = text.find("{", i)
+    d = 0
+    for k in range(j, len(text)):
+        if text[k] == "{": d += 1
+        elif text[k] == "}":
+            d -= 1
+            if d == 0:
+                return text[i:k + 1]
+
+for f in FILES:
+    t = open(os.path.join(src, f), encoding="utf-8").read()
+    if f == "Face.swift":
+        t = cut_block(t, "extension FaceInput {\n    init(_ s: CarStore")
+        t = cut_block(t, "struct FaceView: View {")
+    open(os.path.join(dst, f), "w", encoding="utf-8").write(t)
+main = open(os.path.join(src, "MainView.swift"), encoding="utf-8").read()
+open(os.path.join(dst, "Palette.swift"), "w", encoding="utf-8").write("import SwiftUI\n\n" + grab_block(main, "enum Palette {") + "\n")
+print("ok", len(FILES) + 1, "files")
