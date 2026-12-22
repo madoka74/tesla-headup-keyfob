@@ -5,7 +5,7 @@ import sys, os, re
 src, dst = sys.argv[1], sys.argv[2]
 os.makedirs(dst, exist_ok=True)
 FILES = ["Drop.swift", "DropLibrary.swift", "DropWorld.swift", "Face.swift", "FaceLibrary.swift",
-         "FacePreview.swift", "FaceDrive.swift", "DriveLog.swift"]
+         "FacePreview.swift", "FaceDrive.swift", "DriveLog.swift", "Orientation.swift"]
 
 def cut_block(text, start):
     """start 문자열로 시작하는 블록을 짝 맞는 } 까지 지움"""
