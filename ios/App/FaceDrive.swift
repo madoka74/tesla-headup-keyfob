@@ -32,7 +32,7 @@ enum DriveScript {
         s("급제동 (관성: 앞으로 쏠렸다 출렁)", 4, "D", 12, ramp: 2.6),
         s("다시 가속", 6, "D", 45) { $0.music = true },
         s("FSD 켬", 14, "D", 70) { $0.fsd = true; $0.music = true },
-        s("FSD + 왼쪽 사각지대", 5, "D", 72) { $0.fsd = true; $0.blind = -1 },
+        s("FSD + 왼쪽 사각지대 (음악은 작게, 경고가 먼저)", 5, "D", 72) { $0.fsd = true; $0.blind = -1; $0.music = true },
         s("FSD + 오른쪽 깜빡이 + 오른쪽 사각지대", 5, "D", 70) { $0.fsd = true; $0.turn = 1; $0.blind = 1 },
         s("FSD + 왼쪽 사각 + 오른쪽 깜빡이 + 전방 주시", 5, "D", 70) { $0.fsd = true; $0.blind = -1; $0.turn = 1; $0.attention = true },
         s("과속 카메라 앞 (제한 80)", 6, "D", 78) { $0.fsd = true; $0.camera = true },
@@ -53,7 +53,8 @@ enum DriveScript {
         s("운전석 문 열고 내림 (마무리)", 7, "P", 0) { $0.door = 1 },
         s("조수석 문 + 트렁크", 7, "P", 0) { $0.door = 2 | 32 },
         s("잠금, 잠듦", 12, "P", 0) { $0.locked = true },
-        s("연결 끊김 (집: 톡 치기·기울이기)", 12, "", 0) { $0.connected = false },
+        s("연결 끊김 (집: 톡 치기·기울이기)", 10, "", 0) { $0.connected = false },
+        s("집: 음악에 맞춰 (꾸민 박자, 마디마다 색)", 12, "", 0) { $0.connected = false; $0.music = true },
     ]
     static let total: Double = steps.reduce(0) { $0 + $1.dur }
 
@@ -91,6 +92,7 @@ enum DriveScript {
         i.connected = true; i.belt = true
         let st = steps[k]
         st.make(&i)
+        if i.music { i.demoBPM = 116 }      // v1.0.29: 음악 단계는 마이크 대신 꾸민 박자
         let prev = steps[(k - 1 + steps.count) % steps.count].kmh
         let ramp = st.ramp ?? min(st.dur * 0.85, max(2.5, abs(st.kmh - prev) / 3.6 / 1.8))
         let e = min(1, u / ramp)

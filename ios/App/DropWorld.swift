@@ -180,24 +180,45 @@ final class MotionFeed {
     }
 }
 
-// MARK: 소리 크기 (연결 없을 때, 설정에서 켠 경우만)
+// MARK: 소리·음악 (설정에서 켠 경우만) — v1.0.29: 박자 잡기, 소리 크기 자동 맞춤, 차에서도
 
+/// 마이크 소리에서 크기·낮은 소리(베이스)·소리가 확 커진 순간·박자(간격과 위치)를 뽑음.
+/// v1.0.28은 소리 전체 크기만 보고(고정 범위 −58~−16dB) 크기가 확 늘 때만 통 뛰어서, 압축된 음악은 크기가 거의 안 변하고
+/// (모의 곡으로 계산해 보니 0~1 값이 ±0.01~0.03만 움직임) 통 뛰는 것도 박자와 안 맞았음 → 아래로 바꿈
+///  1) 크기는 최근 소리의 바닥·꼭대기에 맞춰 0~1로 늘림 (작게 들려도 크게 움직임)
+///  2) 낮은 소리(150Hz 아래, 킥·베이스)가 커지는 순간을 따로 봄
+///  3) 6초 동안의 '커지는 순간' 흐름에서 되풀이 간격(70~180BPM)을 찾고 박자 위치까지 맞춰, 박자 시계를 앞으로 돌림
+///     → 물방울은 소리가 늦게 와도(마이크 묶음 약 0.1초) 예측한 박자에 맞춰 움직임
 final class SoundFeed {
     static let shared = SoundFeed()
-    /// 설정 '물방울 소리 반응 (마이크)'. 처음엔 꺼져 있음
+    /// 설정 '소리·음악에 반응 (마이크)'. 처음엔 꺼져 있음
     static let key = "dropSound"
     static var enabled: Bool { UserDefaults.standard.bool(forKey: SoundFeed.key) }
     static var granted: Bool { AVAudioApplication.shared.recordPermission == .granted }
 
-    /// 0~1 소리 크기 (빨리 오르고 천천히 내림)
+    /// 0~1 소리 크기 (최근 범위에 맞춤)
     private(set) var level = 0.0
-    /// 소리가 확 커진 순간마다 1씩 늚 (박자·손뼉)
-    private(set) var beats = 0
-    private(set) var beatSize = 0.0
-    private var slow = 0.0
-    private var lastBeat = Date.distantPast
+    /// 0~1 낮은 소리 크기
+    private(set) var bass = 0.0
+    /// 소리가 확 커진 순간마다 1씩 늚 (박자를 못 잡았을 때 씀)
+    private(set) var hits = 0
+    private(set) var hitSize = 0.0
+    /// 박자 간격(초). 0이면 아직 못 잡음
+    private(set) var period = 0.0
+    private(set) var bpm = 0.0
+    private var anchor = 0.0             // 박자 하나의 시각 (CACurrentMediaTime 기준)
+    private var pend = 0.0, missN = 0     // 한 번 잡힌 빠르기(확인 기다림), 약하게 잡힌 횟수
     private var lastWant = Date.distantPast
     private var engine: AVAudioEngine?
+    private var analyzer: BeatAnalyzer?
+
+    /// 지금 박자 안에서 어디쯤인지 0~1 (0 = 박자 순간). 박자를 못 잡았으면 nil
+    func phase(at t: Double) -> Double? {
+        guard period > 0 else { return nil }
+        var u = (t - anchor) / period
+        u -= floor(u)
+        return u
+    }
 
     func want() {
         lastWant = Date()
@@ -209,7 +230,7 @@ final class SoundFeed {
         guard engine == nil else { return }
         let s = AVAudioSession.sharedInstance()
         do {
-            // 다른 앱 음악을 끊지 않게 섞어 듣기
+            // 다른 앱 음악을 끊지 않게 섞어 듣기. 블루투스는 A2DP(음악용)만 — 통화용(HFP)으로 바뀌지 않게
             try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
             try s.setActive(true)
         } catch { return }
@@ -217,17 +238,20 @@ final class SoundFeed {
         let input = e.inputNode
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.channelCount > 0, fmt.sampleRate > 0 else { try? s.setActive(false, options: .notifyOthersOnDeactivation); return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in
+        let an = BeatAnalyzer(sampleRate: fmt.sampleRate)
+        analyzer = an
+        an.post = { [weak self] r in DispatchQueue.main.async { self?.take(r) } }
+        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buf, when in
             guard let ch = buf.floatChannelData?[0] else { return }
             let n = Int(buf.frameLength)
             guard n > 0 else { return }
-            var sum: Float = 0
-            for i in 0..<n { sum += ch[i] * ch[i] }
-            let db = 10 * log10(Double(sum / Float(n)) + 1e-12)
-            DispatchQueue.main.async { self?.feed(db) }
+            // 이 묶음 첫 소리의 시각 (화면 시계와 같은 기준)
+            let t0 = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : CACurrentMediaTime() - Double(n) / fmt.sampleRate
+            an.feed(ch, n, t0: t0)
         }
         do { try e.start() } catch {
             input.removeTap(onBus: 0)
+            analyzer = nil
             try? s.setActive(false, options: .notifyOthersOnDeactivation)
             return
         }
@@ -235,17 +259,31 @@ final class SoundFeed {
         DriveLog.shared.log("물방울 소리 반응 켬 (마이크)")
     }
 
-    private func feed(_ db: Double) {
+    private func take(_ r: BeatAnalyzer.Result) {
         if Date().timeIntervalSince(lastWant) > 2 || UIApplication.shared.applicationState != .active { stop(); return }
-        let v = max(0, min(1, (db + 58) / 42))       // −58dB 조용 ~ −16dB 큼
-        level += (v - level) * (v > level ? 0.5 : 0.08)
-        slow += (v - slow) * 0.03
-        let now = Date()
-        if v - slow > 0.16 && now.timeIntervalSince(lastBeat) > 0.18 {
-            lastBeat = now
-            beats += 1
-            beatSize = min(1, (v - slow) * 2.5)
+        level += (r.level - level) * (r.level > level ? 0.6 : 0.25)
+        bass += (r.bass - bass) * (r.bass > bass ? 0.7 : 0.3)
+        if r.hits > 0 { hits += r.hits; hitSize = r.hitSize }
+        guard let tp = r.tempo else { return }
+        // 박자: 비슷한 빠르기가 두 번 이어서 잡혀야 믿음(말소리·도로 소음은 되풀이가 약해 안 잡힘), 두 번 이어서 약하면 놓음
+        if tp.conf >= 0.3 {
+            missN = 0
+            let cand = 60 / tp.period
+            if period > 0 && abs(tp.period - period) / period < 0.06 {
+                period += (tp.period - period) * 0.25
+                var err = (tp.anchor - anchor).truncatingRemainder(dividingBy: period)
+                if err > period / 2 { err -= period } else if err < -period / 2 { err += period }
+                anchor += err * 0.35
+            } else if pend > 0 && abs(cand - pend) / pend < 0.06 {
+                period = tp.period; anchor = tp.anchor; pend = 0
+            } else {
+                pend = cand
+            }
+        } else if tp.conf < 0.22 {
+            missN += 1
+            if missN >= 2 { period = 0; pend = 0 }
         }
+        bpm = period > 0 ? 60 / period : 0
     }
 
     func stop() {
@@ -253,8 +291,124 @@ final class SoundFeed {
         e.inputNode.removeTap(onBus: 0)
         e.stop()
         engine = nil
-        level = 0; slow = 0
+        analyzer = nil
+        level = 0; bass = 0; period = 0; bpm = 0; pend = 0; missN = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         DriveLog.shared.log("물방울 소리 반응 끔")
+    }
+}
+
+/// 마이크 묶음을 받는 쪽에서만 씀 (오디오 스레드 하나). 결과는 post로 넘김
+final class BeatAnalyzer {
+    struct Result {
+        var level = 0.0, bass = 0.0, hits = 0, hitSize = 0.0
+        var tempo: (period: Double, conf: Double, anchor: Double)?
+    }
+    var post: ((Result) -> Void)?
+    private let sr: Double
+    private let hop = 512
+    private let a: Float
+    private var l1: Float = 0, l2: Float = 0
+    private var eAll: Float = 0, eBass: Float = 0, n = 0
+    private var pAll: Double?, pBass = 0.0
+    private var env: [Double] = [], tim: [Double] = []
+    private var floorDB = -60.0, ceilDB = -30.0
+    private var lastHit = -9.0
+    private var count = 0
+
+    init(sampleRate: Double) {
+        sr = sampleRate
+        a = Float(exp(-2 * Double.pi * 150 / sampleRate))     // 150Hz 아래만 남기는 거름 (두 번)
+    }
+
+    func feed(_ p: UnsafePointer<Float>, _ len: Int, t0: Double) {
+        var r = Result()
+        var got = false
+        for j in 0..<len {
+            let v = p[j]
+            l1 = a * l1 + (1 - a) * v
+            l2 = a * l2 + (1 - a) * l1
+            eAll += v * v; eBass += l2 * l2; n += 1
+            if n == hop {
+                process(t0 + Double(j + 1) / sr, &r)
+                got = true
+                n = 0; eAll = 0; eBass = 0
+            }
+        }
+        if got { post?(r) }
+    }
+
+    private func process(_ t: Double, _ r: inout Result) {
+        let dA = 10 * log10(Double(eAll) / Double(hop) + 1e-12)
+        let dB = 10 * log10(Double(eBass) / Double(hop) + 1e-12)
+        // 커지는 순간: 낮은 소리 + 전체(반만), 줄어드는 건 안 셈
+        let f = pAll.map { max(0, dB - pBass) + 0.5 * max(0, dA - $0) } ?? 0
+        pAll = dA; pBass = dB
+        env.append(f); tim.append(t)
+        if env.count > 600 { env.removeFirst(env.count - 600); tim.removeFirst(tim.count - 600) }
+        // 자동 크기: 꼭대기는 바로 따라 오르고 초당 2dB씩 내려옴, 바닥은 바로 내려가고 초당 1dB씩 오름 (범위는 15dB 이상)
+        let hs = Double(hop) / sr
+        if dA > ceilDB { ceilDB = dA } else { ceilDB -= 2 * hs }
+        if dA < floorDB { floorDB = dA } else { floorDB += 1 * hs }
+        floorDB = min(floorDB, ceilDB - 15)
+        r.level = max(0, min(1, (dA - floorDB) / (ceilDB - floorDB)))
+        r.bass = max(0, min(1, (dB - floorDB + 6) / (ceilDB - floorDB)))
+        // 소리가 확 커진 순간 (최근 1초 평균 + 표준편차 1.6배 넘게)
+        let k = min(env.count, Int(1 / hs))
+        if k > 10 {
+            var m = 0.0, q = 0.0
+            for x in env.suffix(k) { m += x; q += x * x }
+            m /= Double(k); let sd = (max(0, q / Double(k) - m * m)).squareRoot()
+            if f > m + 1.6 * sd + 0.5 && t - lastHit > 0.18 {
+                lastHit = t
+                r.hits += 1
+                r.hitSize = min(1, (f - m) / (4 * sd + 1))
+            }
+        }
+        count += 1
+        if count % 48 == 0 && env.count >= 280 { r.tempo = tempo(hs) }
+    }
+
+    /// 되풀이 간격(자기 상관)으로 박자 간격을, 그 간격으로 빗질해 박자 위치를 찾음. 120BPM 둘레를 조금 더 믿음
+    private func tempo(_ hs: Double) -> (period: Double, conf: Double, anchor: Double)? {
+        let cnt = env.count
+        var mean = 0.0
+        for x in env { mean += x }
+        mean /= Double(cnt)
+        let e = env.map { $0 - mean }
+        var r0 = 1e-9
+        for x in e { r0 += x * x }
+        let lo = Int(60 / 180 / hs), hi = Int((60 / 70 / hs).rounded(.up))
+        guard hi < cnt / 2 else { return nil }
+        var rs = [Double](repeating: 0, count: hi + 2)
+        var best = lo, bestS = -Double.infinity
+        for L in lo...(hi + 1) {
+            var s = 0.0
+            for i in L..<cnt { s += e[i] * e[i - L] }
+            rs[L] = s
+            guard L <= hi else { continue }
+            let b = 60 / (Double(L) * hs)
+            let w = exp(-0.5 * pow(log2(b / 120) / 0.9, 2))
+            if s * w > bestS { bestS = s * w; best = L }
+        }
+        let conf = rs[best] / r0
+        var off = 0.0
+        if best > lo {
+            let x = rs[best - 1], y = rs[best], z = rs[best + 1]
+            let d = x - 2 * y + z
+            if d < 0 { off = max(-0.5, min(0.5, 0.5 * (x - z) / d)) }
+        }
+        let Lf = Double(best) + off
+        let last = cnt - 1
+        var bp = 0, bs = -1.0
+        for ph in 0..<best {
+            var s = 0.0
+            for k in 0..<6 {
+                let i = Int((Double(last - ph) - Double(k) * Lf).rounded())
+                if i >= 0 { s += env[i] }
+            }
+            if s > bs { bs = s; bp = ph }
+        }
+        return (Lf * hs, conf, tim[last - bp])
     }
 }

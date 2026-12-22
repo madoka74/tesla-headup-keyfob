@@ -139,7 +139,7 @@ struct SettingsCard: View {
                     row("비 효과 (날씨)") { Toggle("", isOn: $dropWeather).labelsHidden() }
                     Text("비가 오면 빗방울이 물방울에 붙어 스며들어요. 대략 위치(약 5km 단위)로 Open-Meteo 날씨를 15분마다 물어요. 밤에 어둡게는 늘 저절로.")
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
-                    row("소리에 반응 (마이크)") {
+                    row("소리·음악에 반응 (마이크)") {
                         Toggle("", isOn: Binding(get: { dropSound }, set: { on in
                             guard on else { dropSound = false; SoundFeed.shared.stop(); soundMsg = ""; return }
                             AVAudioApplication.requestRecordPermission { ok in
@@ -150,7 +150,7 @@ struct SettingsCard: View {
                             }
                         })).labelsHidden()
                     }
-                    Text(soundMsg.isEmpty ? "차와 연결 없을 때(집)만 소리·음악에 맞춰 출렁여요. 소리는 크기만 보고 저장하지 않아요." : soundMsg)
+                    Text(soundMsg.isEmpty ? "음악의 박자를 잡아 리듬에 맞춰 들썩이고 흔들려요. 차에서는 차가 음악을 틀 때만(차 상태 알림이 먼저), 집(연결 없음)에서는 늘. 소리는 저장하지 않아요." : soundMsg)
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
             }

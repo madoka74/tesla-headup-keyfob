@@ -77,12 +77,17 @@ enum FaceCatalog {
         ("탈 때 인사 (7초마다)", input("P", 0) { $0.demoGreet = 1 }),
         ("내릴 때 마무리 (7초마다, 운전석 문)", input("P", 0) { $0.door = 1; $0.demoGreet = 2 }),
         ("연결 없음 (집: 톡 치기·기울이기·소리)", FaceInput()),
+        ("음악 리듬 (FSD, 차: 꾸민 박자 116)", input("D", 70) { $0.fsd = true; $0.music = true; $0.demoBPM = 116 }),
+        ("음악 리듬 + 왼쪽 사각지대 (경고가 먼저, 음악은 작게)", input("D", 70) { $0.fsd = true; $0.music = true; $0.demoBPM = 116; $0.blind = -1 }),
+        ("음악 리듬 + 오른쪽 깜빡이 (방향 볼 때 좌우는 작게)", input("D", 45) { $0.music = true; $0.demoBPM = 104; $0.turn = 1 }),
+        ("음악 리듬 (집: 마디마다 색, 꾸민 박자 124)", { var i = FaceInput(); i.music = true; i.demoBPM = 124; return i }()),
     ]
 
     /// 관성 미리보기: 속도 25~75km/h를 8초, 핸들 좌우 35도를 11초마다 오감 (가속·제동·커브가 겹쳐 나옴)
     static func animate(_ i: FaceInput, _ t: Double) -> FaceInput {
-        guard i.demoMotion else { return i }
         var j = i
+        if j.music && j.demoBPM == 0 { j.demoBPM = 116 }      // v1.0.29: 음악 상황은 꾸민 박자 (물방울만 씀)
+        guard i.demoMotion else { return j }
         j.kmh = 50 + 25 * sin(t * 2 * .pi / 8)
         j.steer = 35 * sin(t * 2 * .pi / 11 + 1)
         return j

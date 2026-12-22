@@ -260,6 +260,7 @@ struct FaceInput {
     var night = 0.0              // 밤 0~1 (Ambience)
     var demoGreet = 0            // 미리보기용: 1 탈 때 인사, 2 내릴 때 마무리를 몇 초마다 되풀이
     var demoMotion = false       // 미리보기용: 속도·핸들을 시간에 따라 바꿔 관성을 보여 줌 (FacePreview가 씀)
+    var demoBPM = 0.0            // 미리보기·가상주행용: 마이크 대신 이 빠르기의 꾸민 음악 박자 (v1.0.29)
 }
 
 extension FaceInput {
@@ -513,6 +514,8 @@ final class FaceDirector {
         var greet = 0                         // 1 탈 때 인사, 2 내릴 때 마무리
         var greetSerial = 0                   // 새 인사마다 늘어남
         var greetDrive = 0.0                  // 마무리 때: 방금 끝난 주행 시간(분)
+        var music = false                     // v1.0.29: 차가 음악을 트는 중 (차에서는 이때만 음악에 반응)
+        var demoBPM = 0.0
     }
 
     private struct Run { var clip: Clip; var start: Date; var speed: Double; var mirror: Bool }
@@ -671,6 +674,8 @@ final class FaceDirector {
         f.greet = greet
         f.greetSerial = greetSerial
         f.greetDrive = greetDrive
+        f.music = i.music
+        f.demoBPM = i.demoBPM
         return f
     }
 

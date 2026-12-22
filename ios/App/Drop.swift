@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 // 물방울 캐릭터 (v1.0.23) — 설계·이름표는 docs/droplet.md
 // 고르기는 왕눈이와 같음: 상황 → 감정 → 동작 이름, 방향 보기, 아이템, 테두리(변마다), 배경 (FaceDirector가 그대로 정함).
@@ -213,7 +214,12 @@ final class DropEngine {
     private var pokes: [(x: Double, y: Double)] = []
     private(set) var rings: [(x: Double, y: Double, t: Double)] = []   // 친 곳에 퍼지는 물결
     private var homeTilt = (x: 0.0, y: 0.0)
-    private var beatSeen = 0
+    private var hitSeen = 0
+    // v1.0.29 음악: 박자마다 들썩·좌우·크기·색 (관성처럼 무리 자리 위에 겹침)
+    private var mPhase = 0.0, mBeat = 0, mSide = 1.0, mSway = 0.0
+    private(set) var mFlash = 0.0, mLevel = 0.0, mOn = 0.0
+    private var mCol = (0.45, 0.76, 1.0), mColT = (0.45, 0.76, 1.0)
+    private(set) var mHome = false
     private(set) var home = false
     /// 그리기가 넣는 화면 자리 (친 곳을 물방울 단위로 바꾸는 데 씀)
     var layout = (hx: 0.0, hy: 0.0, R: 1.0)
@@ -298,6 +304,7 @@ final class DropEngine {
         applyGreet(f, &T)
         applyHome(f, dt, &T)
         applyInertia(f, dt, &T)
+        applyMusic(f, dt, &T)
         updateFill(f, dt)
         updateRain(f, dt)
         // 4) 화면 위 자리: 상황·감정·방향·큰 몸짓에 따라 화면 전체로 옮겨 다님 (v1.0.24)
@@ -342,9 +349,15 @@ final class DropEngine {
         let k = ambient.k * 0.34
         tc = (tc.0 + (ambient.r - tc.0) * k, tc.1 + (ambient.g - tc.1) * k, tc.2 + (ambient.b - tc.2) * k)
         if blushS.x > 0.01 { let b = blushS.x * 0.18; tc = (tc.0 + (1.0 - tc.0) * b, tc.1 + (0.62 - tc.1) * b, tc.2 + (0.82 - tc.2) * b) }
-        let ca = min(1, dt * 2.5)
+        // v1.0.29 음악 색: 집에서만 마디마다 다른 색 쪽으로 (차에서는 테두리 색이 상태를 알려 주므로 몸 색은 안 바꾸고 밝기만)
+        if mHome && mOn > 0.01 {
+            mCol = (mCol.0 + (mColT.0 - mCol.0) * min(1, dt * 3), mCol.1 + (mColT.1 - mCol.1) * min(1, dt * 3), mCol.2 + (mColT.2 - mCol.2) * min(1, dt * 3))
+            let mk = mOn * (0.42 + 0.25 * mFlash)
+            tc = (tc.0 + (mCol.0 - tc.0) * mk, tc.1 + (mCol.1 - tc.1) * mk, tc.2 + (mCol.2 - tc.2) * mk)
+        }
+        let ca = min(1, dt * (mOn > 0.01 ? 6 : 2.5))
         tint = (tint.0 + (tc.0 - tint.0) * ca, tint.1 + (tc.1 - tint.1) * ca, tint.2 + (tc.2 - tint.2) * ca)
-        let br = mood.bright * (1 - 0.5 * max(0, dimS.x))
+        let br = mood.bright * (1 - 0.5 * max(0, dimS.x)) * (1 + 0.28 * mFlash * mOn)
         color = (tint.0 * br, tint.1 * br, tint.2 * br)
         glow = max(0, glowS.x); blush = max(0, blushS.x); dim = max(0, dimS.x); swirl = swirlA
         gaze = (gx.x, gy.x)
@@ -734,19 +747,77 @@ final class DropEngine {
             T.lean += homeTilt.x * 0.35; T.st -= min(0.3, tm * 0.35)
             T.gx = homeTilt.x / max(0.3, tm) * 0.7; T.gy = homeTilt.y / max(0.3, tm) * 0.7
         }
-        // 소리: 크기만큼 부풀고 출렁, 박자(소리가 확 커진 순간)마다 통 (설정에서 켰을 때만)
-        if SoundFeed.enabled {
+        // 소리·음악은 applyMusic (v1.0.29: 차에서도, 박자에 맞춰)
+    }
+
+    // MARK: 음악 (v1.0.29)
+
+    /// 집에서 마디마다 바뀌는 물 색 (차의 테두리 색 파랑·초록·노랑·빨강과 헷갈리지 않는 보라·분홍·청록·하늘)
+    private static let musicColors: [(Double, Double, Double)] = [(0.62, 0.56, 1.0), (1.0, 0.56, 0.86), (0.36, 0.95, 0.88), (0.55, 0.80, 1.0)]
+
+    /// 음악에 맞춰: 박자마다 위로 통 들썩이며 좌우로 번갈아 흔들고, 박자 순간 납작했다 부풀고, 밝게 번쩍. 마디(4박)마다 더 크게.
+    /// 관성처럼 무리 자리 위에 따로 더해서, 차에서는 방향 보기·떠다니기·테두리가 그대로 먼저. 급한 상황이면 아주 작게, 방향을 볼 때는 좌우 흔들기를 줄임.
+    /// 차에서는 차가 음악을 틀 때만(말소리·도로 소음에 반응하지 않게), 집에서는 늘. 마이크는 설정을 켰을 때만
+    private func applyMusic(_ f: FaceDirector.Frame, _ dt: Double, _ T: inout Target) {
+        mHome = home
+        let want = home || f.music
+        var lv = 0.0, bass = 0.0
+        var phase: Double?
+        var hit: Double?
+        var live = false
+        if want && f.demoBPM > 0 {
+            // 미리보기·가상주행: 꾸민 박자
+            let p = 60 / f.demoBPM
+            var u = clock / p
+            u -= floor(u)
+            phase = u
+            lv = 0.55 + 0.4 * exp(-u * 4); bass = exp(-u * 6)
+            live = true
+        } else if want && SoundFeed.enabled {
             let sf = SoundFeed.shared
             sf.want()
-            let lv = sf.level
-            T.size *= 1 + 0.14 * lv; T.wob += 0.035 * lv; T.glow += 0.3 * lv
-            if sf.beats != beatSeen {
-                beatSeen = sf.beats
-                let b = sf.beatSize
-                kick(.jump(0.15 + 0.35 * b)); kick(.ripple(0.03 + 0.06 * b))
-                if b > 0.6 { kick(.splash(4)) }
+            lv = sf.level; bass = sf.bass
+            phase = sf.phase(at: CACurrentMediaTime())
+            if sf.hits != hitSeen { hitSeen = sf.hits; hit = sf.hitSize }
+            live = sf.level > 0.02 || phase != nil
+        }
+        mOn += ((live ? 1 : 0) - mOn) * min(1, dt * 2)
+        mFlash *= exp(-dt * 6)
+        mSway *= live ? 1 : exp(-dt * 3)
+        guard mOn > 0.01 else { return }
+        // 세기: 집 1, 차 0.75. 급한 상황(사각지대·과속·전방 주시·비상등)은 0.25, 방향을 볼 때 좌우는 더 줄임
+        let urgent = f.sit?.urgent ?? false
+        let k = (home ? 1.0 : (urgent ? 0.25 : 0.75)) * mOn
+        let kx = k * (lookDir != nil && !home ? 0.45 : 1)
+        func beat(_ s: Double) {
+            mBeat += 1
+            let bar = mBeat % 4 == 1
+            mSide = -mSide
+            mSway = mSide * 0.6 * kx * (bar ? 1.3 : 1)
+            inY.v -= 5.5 * k * s * (bar ? 1.35 : 1)          // 위로 통
+            st.v -= 2.6 * k * s                               // 박자 순간 납작 → 출렁이며 돌아옴
+            size.v += 2.2 * k * s
+            mFlash = min(1, mFlash + 0.8 * s)
+            if bar {
+                ripple(0.05 * k)
+                if home { mColT = DropEngine.musicColors[(mBeat / 4) % DropEngine.musicColors.count]; if k > 0.5 { kick(.splash(5)) } }
             }
         }
+        if let ph = phase {
+            if ph < mPhase - 0.5 { beat(1) }
+            mPhase = ph
+        } else if let h = hit {
+            beat(0.55 + 0.45 * h)                             // 박자를 못 잡았을 때는 소리가 확 커진 순간에
+        }
+        // 이어지는 움직임: 박자 쪽으로 부풀고, 크기만큼 출렁·속빛, 베이스만큼 납작
+        let pulse = phase.map { exp(-$0 * 5) } ?? mFlash
+        T.size *= 1 + (0.16 * pulse + 0.1 * lv) * k
+        T.st -= (0.14 * bass + 0.1 * pulse) * k
+        T.wob += 0.035 * lv * k
+        T.glow += (0.3 * lv + 0.45 * pulse) * k
+        inT.x += mSway
+        T.lean += mSway * 0.45
+        T.tilt += mSway * 16
     }
 
     // MARK: 충전 채우기·비 (v1.0.28)
