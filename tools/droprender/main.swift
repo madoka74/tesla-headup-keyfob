@@ -98,7 +98,26 @@ nonisolated(unsafe) var timing: [String] = []
             }
             n += 1
         }
-        timing.append("\(s.name) 큰 장면 그리기 평균 \(String(format: "%.1f", fullMs.reduce(0, +) / Double(max(1, fullMs.count)))) ms")
+        _ = fullMs
+    }
+    // 그리기 시간: 같은 장면을 실제 화면 크기(3배)로 90장 이어 그려 가운데 값 (시뮬레이터라 폰과 다르지만 전·후 비교용)
+    for name in ["fsd", "rainnight", "home"] where only.isEmpty {
+        guard let s = shots.first(where: { $0.name == name }) else { continue }
+        let dir = FaceDirector(); dir.pace = FaceTheme.droplet.pace
+        let drop = DropEngine()
+        let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var ms: [Double] = []
+        for n in 0..<180 {
+            let t = Double(n) / 45
+            let date = t0.addingTimeInterval(t)
+            let f = dir.frame(date, s.input(t))
+            let now = date.timeIntervalSinceReferenceDate
+            let a = CFAbsoluteTimeGetCurrent()
+            _ = image(full, 3) { ctx, sz in FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop) }
+            if n >= 90 { ms.append((CFAbsoluteTimeGetCurrent() - a) * 1000) }
+        }
+        ms.sort()
+        timing.append("\(name) 그리기 가운데 \(String(format: "%.1f", ms[ms.count / 2])) ms, 느린 쪽 10% \(String(format: "%.1f", ms[ms.count * 9 / 10])) ms")
     }
 }
 MainActor.assumeIsolated { runAll() }
