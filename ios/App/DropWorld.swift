@@ -81,7 +81,7 @@ final class Ambience {
         }.resume()
     }
 
-    /// 날씨 번호(WMO) → 비 세기. 눈·우박만 오면 0 (물방울에 안 붙임)
+    /// 날씨 번호(WMO) → 비 세기. v1.0.31부터 눈도 비와 같게 (안개는 0)
     static func rainLevel(code: Int, mm: Double) -> Double {
         var v: Double
         switch code {
@@ -95,7 +95,13 @@ final class Ambience {
         case 81: v = 0.75
         case 82: v = 1
         case 95, 96, 99: v = 1           // 뇌우
-        case 71...77, 85, 86: return 0   // 눈
+        // v1.0.31: 눈도 비와 똑같이 (형선 님 말씀, 안개는 안 넣음)
+        case 77: v = 0.3                 // 싸락눈
+        case 71: v = 0.45                // 눈 약함
+        case 73: v = 0.7
+        case 75: v = 1
+        case 85: v = 0.5                 // 소낙눈
+        case 86: v = 1
         default: v = 0
         }
         if mm > 0.05 { v = max(v, min(1, 0.3 + mm * 0.25)) }

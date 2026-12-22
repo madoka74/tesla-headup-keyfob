@@ -136,8 +136,8 @@ struct SettingsCard: View {
             // v1.0.28: 물방울만 쓰는 설정 (docs/droplet.md 0-2장)
             if themeID == FaceTheme.droplet.rawValue {
                 VStack(alignment: .leading, spacing: 6) {
-                    row("비 효과 (날씨)") { Toggle("", isOn: $dropWeather).labelsHidden() }
-                    Text("비가 오면 빗방울이 물방울에 붙어 스며들어요. 대략 위치(약 5km 단위)로 Open-Meteo 날씨를 15분마다 물어요. 밤에 어둡게는 늘 저절로.")
+                    row("비·눈 효과 (날씨)") { Toggle("", isOn: $dropWeather).labelsHidden() }
+                    Text("비나 눈이 오면 빗방울이 물방울에 붙어 스며들어요. 대략 위치(약 5km 단위)로 Open-Meteo 날씨를 15분마다 물어요. 밤에 어둡게는 늘 저절로.")
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
                     row("소리·음악에 반응 (마이크)") {
                         Toggle("", isOn: Binding(get: { dropSound }, set: { on in
