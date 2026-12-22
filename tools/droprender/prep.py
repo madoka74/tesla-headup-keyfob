@@ -1,8 +1,10 @@
 # 물방울 그림 뽑기용 소스 모으기: 앱 파일 중 캐릭터 그리기에 필요한 것만 복사하고,
 # 차(CarStore)·메인 화면에 묶인 부분만 떼어 냄. 앱 코드는 안 바꿈.
-# 사용: python3 tools/droprender/prep.py <앱 App 폴더> <출력 폴더>
+# 사용: python3 tools/droprender/prep.py <앱 App 폴더> <출력 폴더> [바꿔 볼 파일 폴더]
+# 세 번째 폴더(tools/droprender/try)에 같은 이름 파일이 있으면 그것을 씀 → 앱을 안 바꾸고 고친 그림을 먼저 봄
 import sys, os, re
 src, dst = sys.argv[1], sys.argv[2]
+trial = sys.argv[3] if len(sys.argv) > 3 else None
 os.makedirs(dst, exist_ok=True)
 FILES = ["Drop.swift", "DropLibrary.swift", "DropWorld.swift", "Face.swift", "FaceLibrary.swift",
          "FacePreview.swift", "FaceDrive.swift", "DriveLog.swift", "Orientation.swift"]
@@ -34,7 +36,11 @@ def grab_block(text, start):
                 return text[i:k + 1]
 
 for f in FILES:
-    t = open(os.path.join(src, f), encoding="utf-8").read()
+    path = os.path.join(src, f)
+    if trial and os.path.exists(os.path.join(trial, f)):
+        path = os.path.join(trial, f)
+        print("바꿔 봄:", f)
+    t = open(path, encoding="utf-8").read()
     if f == "Face.swift":
         t = cut_block(t, "extension FaceInput {\n    init(_ s: CarStore")
         t = cut_block(t, "struct FaceView: View {")
