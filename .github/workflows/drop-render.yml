@@ -17,15 +17,20 @@ jobs:
       - name: 소스 모으기·컴파일 (시뮬레이터용) — before = 지금 앱, after = tools/droprender/try 파일로 바꾼 것
         run: |
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          build() {  # $1 이름, $2 소스 폴더. 앱 빌드와 같은 파일별 컴파일 (한 번에 묶으면 타입 검사 시간이 넘침)
+            mkdir -p build/obj-$1
+            xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator -sdk "$SDK" -O \
+              -incremental -enable-batch-mode -j 4 -module-name DropRender -output-file-map /dev/null \
+              $2/*.swift tools/droprender/main.swift -o build/render-$1 2>&1 | grep -v "^warning" | tail -n 40 || true
+            test -x build/render-$1 || xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
+              $2/*.swift tools/droprender/main.swift -o build/render-$1 2>&1 | tail -n 40
+            test -x build/render-$1
+          }
           python3 tools/droprender/prep.py ios/App build/before
-          xcrun -sdk iphonesimulator swiftc -O -swift-version 5 -Xfrontend -solver-expression-time-threshold=900 -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
-            build/before/*.swift tools/droprender/main.swift -o build/render-before 2>&1 | tail -n 60
-          test -x build/render-before
+          build before build/before
           if [ -d tools/droprender/try ] && [ -n "$(ls tools/droprender/try)" ]; then
             python3 tools/droprender/prep.py ios/App build/after tools/droprender/try
-            xcrun -sdk iphonesimulator swiftc -O -swift-version 5 -Xfrontend -solver-expression-time-threshold=900 -target arm64-apple-ios17.0-simulator -sdk "$SDK" \
-              build/after/*.swift tools/droprender/main.swift -o build/render-after 2>&1 | tail -n 60
-            test -x build/render-after
+            build after build/after
           fi
       - name: 시뮬레이터에서 그리기
         env: { ONLY: '${{ inputs.only }}' }
