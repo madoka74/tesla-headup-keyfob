@@ -1417,6 +1417,7 @@ enum DropDraw {
         // v1.0.32 굴절: 물방울은 볼록 렌즈라 뒤 화면이 작고 거꾸로 비침 (실제 사진처럼).
         // 위 테두리 빛은 안쪽 아래 둘레에, 아래 빛은 안쪽 위에 비치고 바람선·빗줄기는 거꾸로 흐름.
         // 화면을 몸 높이에 맞게 줄여서 좌우 테두리 빛은 몸 밖으로 잘려 나감 → 방향 신호(왼쪽·오른쪽)를 헷갈리게 하지 않음
+        // (빗줄기는 그리기 시간에 비해 안 보여서 뺌)
         let rs = rr * 1.04 / (H / 2)
         if rs > 0.05 {
             var rf = g
@@ -1425,7 +1426,6 @@ enum DropDraw {
             rf.scaleBy(x: -rs, y: -rs)
             rf.translateBy(x: -W / 2, y: -H / 2)
             FaceDraw.drawBackdrop(rf, f, W: W, H: H, now: now)
-            if e.rainK > 0.03 { drawRain(rf, W: W, H: H, now: now, k: e.rainK, night: nk) }
             FaceDraw.drawGlows(rf, f.glows, W: W, H: H, now: now, scale: 1 - 0.2 * nk)
         }
         // v1.0.28 충전: 몸 안에 물이 배터리 %만큼 차오름 (물결치는 수면, 올라가는 거품)
@@ -1433,9 +1433,8 @@ enum DropDraw {
         // 가장자리 두께: 둘레 전체가 조금 더 짙음 (유리·물의 테)
         // v1.0.32: 밝은 색 테(0.3)가 플라스틱 단추처럼 보여 → 짙은 물빛으로 (실제 물방울 둘레는 어둡고 가는 빛줄만 밝음)
         g.stroke(body, with: .color(c(deep, 0.32)), lineWidth: R * 0.42)
-        g.stroke(body, with: .color(c(deep, 0.22)), lineWidth: R * 0.2)
         // v1.0.32: 둘레 바로 안쪽 어두운 띠 (빛이 안에서 되튀어 나오지 않는 곳, 실제 물방울 윤곽이 또렷해 보이는 까닭)
-        g.stroke(body, with: .color(.black.opacity(0.3 * (1 - 0.3 * nk))), lineWidth: R * 0.15)
+        g.stroke(body, with: .color(c((deep.0 * 0.4, deep.1 * 0.4, deep.2 * 0.4), 0.42 * (1 - 0.3 * nk))), lineWidth: R * 0.17)
         // 볼록함: 왼쪽 위는 밝게, 오른쪽 아래 안쪽은 짙은 그늘
         g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.1), location: 0), .init(color: .clear, location: 0.42),
                                                               .init(color: c(deep, 0.7), location: 1)]), startPoint: tl, endPoint: br),
@@ -1453,18 +1452,13 @@ enum DropDraw {
         // v1.0.32: 몸 한쪽을 통째로 칠하지 않고 그쪽 둘레에만 비침 (물 표면 반사는 가장자리에서 강함).
         // 방향은 몸 둘레 기준이라 멀리 보낸 작은 방울이 테두리 색 공처럼 칠해지지 않음
         let sb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3)
-        let sides: [(Glow?, CGPoint, CGPoint)] = [
-            (f.glows.left, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.minX + sb.width * 0.5, y: sb.midY)),
-            (f.glows.right, CGPoint(x: sb.maxX, y: sb.midY), CGPoint(x: sb.maxX - sb.width * 0.5, y: sb.midY)),
-            (f.glows.top, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.minY + sb.height * 0.5)),
-            (f.glows.bottom, CGPoint(x: sb.midX, y: sb.maxY), CGPoint(x: sb.midX, y: sb.maxY - sb.height * 0.5)),
-        ]
-        for (gl, a, b) in sides {
-            guard let gl else { continue }
-            let al = gl.alpha(now)
-            let gr = Gradient(colors: [c(rgb(gl.tone), al * 0.75), c(rgb(gl.tone), al * 0.3), c(rgb(gl.tone), 0)])
-            g.stroke(body, with: .linearGradient(gr, startPoint: a, endPoint: b), lineWidth: R * 0.5)
-            g.fill(Path(sb), with: .linearGradient(Gradient(colors: [c(rgb(gl.tone), al * 0.18), c(rgb(gl.tone), 0)]), startPoint: a, endPoint: b))
+        // 왼쪽·오른쪽은 가로 그라데이션 하나, 위·아래는 세로 하나로 (선 긋기 두 번이면 됨, 그리기 시간 줄임)
+        func tint(_ gl: Glow?) -> Color { gl.map { c(rgb($0.tone), $0.alpha(now) * 0.75) } ?? .clear }
+        for (a, b, p0, p1) in [(f.glows.left, f.glows.right, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.maxX, y: sb.midY)),
+                               (f.glows.top, f.glows.bottom, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.maxY))]
+        where a != nil || b != nil {
+            let gr = Gradient(stops: [.init(color: tint(a), location: 0), .init(color: .clear, location: 0.5), .init(color: tint(b), location: 1)])
+            g.stroke(body, with: .linearGradient(gr, startPoint: p0, endPoint: p1), lineWidth: R * 0.5)
         }
         // 볼빛
         if e.blush > 0.01 {
