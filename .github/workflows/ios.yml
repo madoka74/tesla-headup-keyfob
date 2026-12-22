@@ -5,13 +5,15 @@
 name: iOS TestFlight
 on:
   workflow_dispatch:
+    inputs:
+      runner: { description: '맥 기계 (arm 기계를 못 받으면 macos-15-intel)', required: false, default: 'macos-26' }
   push:
     branches: [main]
     paths: ['ios/**', 'bridge/**', '.github/workflows/ios.yml']
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
