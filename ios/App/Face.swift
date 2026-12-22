@@ -1046,7 +1046,7 @@ enum FaceDraw {
             // 흰 눈: 바깥쪽으로 6도 기운 타원
             let white = Path(ellipseIn: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
                 .applying(CGAffineTransform(rotationAngle: -inward * 6 * .pi / 180).concatenating(CGAffineTransform(translationX: cc.x, y: cc.y)))
-            ctx.drawLayer { g in
+            ctx.drawLayer { (g: inout GraphicsContext) -> Void in   // v1.0.32: 타입을 적어 줌 (느린 빌드 기계에서 타입 검사 시간이 넘쳐 빌드 실패)
                 g.translateBy(x: 0, y: cc.y)
                 g.scaleBy(x: 1, y: max(0.02, vis))
                 g.translateBy(x: 0, y: -cc.y)
