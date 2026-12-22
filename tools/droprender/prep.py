@@ -63,5 +63,7 @@ for f in FILES:
         t = stub_body(t, "private static func drawFX(", "")
     open(os.path.join(dst, f), "w", encoding="utf-8").write(t)
 main = open(os.path.join(src, "MainView.swift"), encoding="utf-8").read()
-open(os.path.join(dst, "Palette.swift"), "w", encoding="utf-8").write("import SwiftUI\n\n" + grab_block(main, "enum Palette {") + "\n")
+cw = re.search(r"struct CameraCard: View \{\s*(?:[^\n]*\n)*?\s*static let width: CGFloat = ([0-9.]+)", main).group(1)
+open(os.path.join(dst, "Palette.swift"), "w", encoding="utf-8").write(
+    "import SwiftUI\n\n" + grab_block(main, "enum Palette {") + "\n\nenum CameraCard { static let width: CGFloat = " + cw + " }\n")
 print("ok", len(FILES) + 1, "files")
