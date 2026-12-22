@@ -1451,17 +1451,17 @@ enum DropDraw {
         }
         // 테두리 빛이 비친 쪽
         // v1.0.32: 몸 전체 상자(멀리 보낸 작은 방울까지 든 것)가 아니라 몸 둘레 기준 → 멀리 간 방울이 테두리 색 공처럼 칠해지지 않음
-        let bb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3).intersection(bb)
+        let sb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3).intersection(bb)
         let sides: [(Glow?, CGPoint, CGPoint)] = [
-            (f.glows.left, CGPoint(x: bb.minX, y: bb.midY), CGPoint(x: bb.minX + bb.width * 0.45, y: bb.midY)),
-            (f.glows.right, CGPoint(x: bb.maxX, y: bb.midY), CGPoint(x: bb.maxX - bb.width * 0.45, y: bb.midY)),
-            (f.glows.top, CGPoint(x: bb.midX, y: bb.minY), CGPoint(x: bb.midX, y: bb.minY + bb.height * 0.45)),
-            (f.glows.bottom, CGPoint(x: bb.midX, y: bb.maxY), CGPoint(x: bb.midX, y: bb.maxY - bb.height * 0.45)),
+            (f.glows.left, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.minX + sb.width * 0.45, y: sb.midY)),
+            (f.glows.right, CGPoint(x: sb.maxX, y: sb.midY), CGPoint(x: sb.maxX - sb.width * 0.45, y: sb.midY)),
+            (f.glows.top, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.minY + sb.height * 0.45)),
+            (f.glows.bottom, CGPoint(x: sb.midX, y: sb.maxY), CGPoint(x: sb.midX, y: sb.maxY - sb.height * 0.45)),
         ]
         for (gl, a, b) in sides {
             guard let gl else { continue }
             let al = gl.alpha(now) * 0.6
-            g.fill(Path(bb.insetBy(dx: -4, dy: -4)), with: .linearGradient(Gradient(colors: [c(rgb(gl.tone), al), c(rgb(gl.tone), 0)]), startPoint: a, endPoint: b))
+            g.fill(Path(sb.insetBy(dx: -4, dy: -4)), with: .linearGradient(Gradient(colors: [c(rgb(gl.tone), al), c(rgb(gl.tone), 0)]), startPoint: a, endPoint: b))
         }
         // 볼빛
         if e.blush > 0.01 {
