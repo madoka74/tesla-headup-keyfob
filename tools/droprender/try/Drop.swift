@@ -1415,15 +1415,17 @@ enum DropDraw {
         var g = ctx
         g.clip(to: body, style: eo)
         // v1.0.32 굴절: 물방울은 볼록 렌즈라 뒤 화면이 작고 거꾸로 비침 (실제 사진처럼).
-        // 위 테두리 빛은 안쪽 아래 둘레에, 아래 빛은 안쪽 위에 비치고 바람선·빗줄기는 거꾸로 흐름.
+        // 위 테두리 빛은 안쪽 아래 둘레에, 아래 빛은 안쪽 위에 비치고 바람선은 거꾸로 흐름.
         // 화면을 몸 높이에 맞게 줄여서 좌우 테두리 빛은 몸 밖으로 잘려 나감 → 방향 신호(왼쪽·오른쪽)를 헷갈리게 하지 않음
         // (빗줄기는 그리기 시간에 비해 안 보여서 뺌)
-        let rs = rr * 1.04 / (H / 2)
+        // 세로는 몸 높이에 맞춰 위 빛이 안쪽 아래 둘레에 닿게, 가로는 몸 너비보다 넓게 해서 좌우 빛은 늘 몸 밖 (길쭉해져도 같음)
+        let rs = max(rr * 0.9, bb.height * 0.5) * 1.04 / (H / 2)
+        let rsx = max(rs, bb.width * 0.62 / (W / 2))
         if rs > 0.05 {
             var rf = g
-            rf.opacity = 0.6 * hl
+            rf.opacity = 0.5 * hl
             rf.translateBy(x: bcP.x, y: bcP.y)
-            rf.scaleBy(x: -rs, y: -rs)
+            rf.scaleBy(x: -rsx, y: -rs)
             rf.translateBy(x: -W / 2, y: -H / 2)
             FaceDraw.drawBackdrop(rf, f, W: W, H: H, now: now)
             FaceDraw.drawGlows(rf, f.glows, W: W, H: H, now: now, scale: 1 - 0.2 * nk)
