@@ -10,8 +10,7 @@ struct SettingsCard: View {
     @State private var showDrive = false          // 가상주행 (v1.0.24)
     @State private var openSlot: Int?        // 기능 목록을 펼친 버튼 (한 번에 하나)
     @State private var themeOpen = false     // 캐릭터 테마 목록 펼침
-    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
-    @AppStorage(Ambience.weatherKey) private var dropWeather = true      // v1.0.28 물방울 비 효과
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.standard.rawValue
     @AppStorage(SoundFeed.key) private var dropSound = false             // v1.0.28 물방울 소리 반응 (마이크)
     @State private var soundMsg = ""
     @FocusState private var vinFocus: Bool
@@ -90,7 +89,7 @@ struct SettingsCard: View {
 
             // 캐릭터 테마 (v1.0.21, v1.0.23 물방울 더함). 버튼 설정처럼 카드 안에 목록을 펼침
             VStack(spacing: 0) {
-                let cur = FaceTheme(rawValue: themeID) ?? .bigEyes
+                let cur = FaceTheme(rawValue: themeID) ?? .standard
                 HStack {
                     Text("캐릭터 테마").font(.system(size: 14, weight: .medium))
                     Spacer()
@@ -136,9 +135,6 @@ struct SettingsCard: View {
             // v1.0.28: 물방울만 쓰는 설정 (docs/droplet.md 0-2장)
             if themeID == FaceTheme.droplet.rawValue {
                 VStack(alignment: .leading, spacing: 6) {
-                    row("비·눈 효과 (날씨)") { Toggle("", isOn: $dropWeather).labelsHidden() }
-                    Text("비나 눈이 오면 빗방울이 물방울에 붙어 스며들어요. 대략 위치(약 5km 단위)로 Open-Meteo 날씨를 15분마다 물어요. 밤에 어둡게는 늘 저절로.")
-                        .font(.system(size: 11)).foregroundStyle(.tertiary)
                     row("소리·음악에 반응 (마이크)") {
                         Toggle("", isOn: Binding(get: { dropSound }, set: { on in
                             guard on else { dropSound = false; SoundFeed.shared.stop(); soundMsg = ""; return }
@@ -157,7 +153,7 @@ struct SettingsCard: View {
 
             // 고른 테마의 요소(감정·방향·아이템·배경·테두리·반응)와 상황 조합을 차 없이 틀어 봄 (docs/face.md)
             Button { showFacePreview = true } label: {
-                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 요소·상황 미리보기 (\(FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .bigEyes).count)개)").font(.system(size: 15, weight: .semibold))
+                Text("\((FaceTheme(rawValue: themeID) ?? .standard).title) 요소·상황 미리보기 (\(FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .standard).count)개)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
                     .foregroundStyle(Color.white)
@@ -166,7 +162,7 @@ struct SettingsCard: View {
 
             // 가상주행 (v1.0.24): 주행 한 바퀴를 꾸며 지금 캐릭터가 상황마다 이어서 움직이는 것을 봄
             Button { showDrive = true } label: {
-                Text("\((FaceTheme(rawValue: themeID) ?? .bigEyes).title) 가상주행 (약 4분, 되풀이)").font(.system(size: 15, weight: .semibold))
+                Text("\((FaceTheme(rawValue: themeID) ?? .standard).title) 가상주행 (약 4분, 되풀이)").font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.14)))
                     .foregroundStyle(Color.white)

@@ -814,8 +814,9 @@ final class FaceDirector {
 /// 캐릭터 테마. 설정 → '캐릭터 테마'에서 고름. v1.0.23: 물방울 더함 (Drop.swift, docs/droplet.md)
 /// 상황 → 장면(감정·방향·아이템·테두리·배경) 고르기는 두 테마가 같고, 그리는 쪽만 다름
 enum FaceTheme: String, CaseIterable, Identifiable {
-    case bigEyes
+    // v1.0.33: 형선 님 요청으로 물방울을 먼저(설정 목록 순서), 기본값도 물방울
     case droplet
+    case bigEyes
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -824,6 +825,8 @@ enum FaceTheme: String, CaseIterable, Identifiable {
         }
     }
     static let key = "faceTheme"
+    /// 한 번도 고른 적 없는 폰의 테마 (v1.0.33: 왕눈이 → 물방울). 고른 적 있으면 저장된 것을 그대로 씀
+    static let standard = FaceTheme.droplet
     /// 감정 동작이 흐르고 바뀌는 빠르기 (FaceDirector.pace)
     var pace: Double { self == .droplet ? DropEngine.directorPace : 1 }
 
@@ -840,11 +843,11 @@ enum FaceTheme: String, CaseIterable, Identifiable {
 
 struct FaceView: View {
     @EnvironmentObject var store: CarStore
-    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.standard.rawValue
     let leftInset: CGFloat
 
     var body: some View {
-        let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
+        let theme = FaceTheme(rawValue: themeID) ?? .standard
         TimelineView(.animation(minimumInterval: 1.0 / 45)) { tl in
             Canvas { ctx, size in
                 if theme == .droplet { Ambience.shared.want(tl.date) }

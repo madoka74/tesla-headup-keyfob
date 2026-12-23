@@ -1432,35 +1432,35 @@ enum DropDraw {
         }
         // v1.0.28 충전: 몸 안에 물이 배터리 %만큼 차오름 (물결치는 수면, 올라가는 거품)
         if e.fill > 0.005 { drawFill(g, bb, e, R: R, col: col, light: light, hl: hl) }
-        // 가장자리 두께: 둘레 전체가 조금 더 짙음 (유리·물의 테)
-        // v1.0.32: 밝은 색 테(0.3)가 플라스틱 단추처럼 보여 → 짙은 물빛으로 (실제 물방울 둘레는 어둡고 가는 빛줄만 밝음)
-        g.stroke(body, with: .color(c(deep, 0.32)), lineWidth: R * 0.42)
-        // v1.0.32: 둘레 바로 안쪽 어두운 띠 (빛이 안에서 되튀어 나오지 않는 곳, 실제 물방울 윤곽이 또렷해 보이는 까닭)
-        g.stroke(body, with: .color(c((deep.0 * 0.4, deep.1 * 0.4, deep.2 * 0.4), 0.42 * (1 - 0.3 * nk))), lineWidth: R * 0.17)
-        // 볼록함: 왼쪽 위는 밝게, 오른쪽 아래 안쪽은 짙은 그늘
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.1), location: 0), .init(color: .clear, location: 0.42),
-                                                              .init(color: c(deep, 0.7), location: 1)]), startPoint: tl, endPoint: br),
-                 lineWidth: R * 0.56)
-        g.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.42), location: 0), .init(color: .clear, location: 0.5),
-                                                              .init(color: c(deep, 0.5), location: 1)]), startPoint: tl, endPoint: br),
-                 lineWidth: R * 0.18)
+        // 둘레의 그늘·빛·테두리 빛 반사 (v1.0.33): 한 겹에 모아 흐리게 해서 가장자리에서 안쪽으로 서서히 옅어지게.
+        // v1.0.32는 일정한 굵기 선이라 안쪽 끝이 또렷한 띠로 보였음(형선 님 의견). 몸에 잘려서 바깥 윤곽은 또렷함
+        let sb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3)
+        func tint(_ gl: Glow?) -> Color { gl.map { c(rgb($0.tone), $0.alpha(now) * 0.8) } ?? .clear }
+        func rimLayer(_ l: inout GraphicsContext) {
+            l.addFilter(.blur(radius: R * 0.16))
+            // 가장자리 두께: 둘레가 짙은 물빛 (안쪽으로 옅어짐)
+            l.stroke(body, with: .color(c(deep, 0.42 * (1 - 0.25 * nk))), lineWidth: R * 0.62)
+            // 볼록함: 왼쪽 위는 밝게, 오른쪽 아래 안쪽은 짙은 그늘
+            l.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.16), location: 0), .init(color: .clear, location: 0.42),
+                                                                  .init(color: c(deep, 0.65), location: 1)]), startPoint: tl, endPoint: br),
+                     lineWidth: R * 0.7)
+            l.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(hl * 0.36), location: 0), .init(color: .clear, location: 0.5),
+                                                                  .init(color: c(deep, 0.4), location: 1)]), startPoint: tl, endPoint: br),
+                     lineWidth: R * 0.3)
+            // 테두리 빛이 비친 쪽: 그쪽 둘레에서 안쪽으로 옅어짐 (방향은 몸 둘레 기준 → 멀리 간 작은 방울은 안 물듦)
+            for (a, b, p0, p1) in [(f.glows.left, f.glows.right, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.maxX, y: sb.midY)),
+                                   (f.glows.top, f.glows.bottom, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.maxY))]
+            where a != nil || b != nil {
+                let gr = Gradient(stops: [.init(color: tint(a), location: 0), .init(color: .clear, location: 0.5), .init(color: tint(b), location: 1)])
+                l.stroke(body, with: .linearGradient(gr, startPoint: p0, endPoint: p1), lineWidth: R * 0.66)
+            }
+        }
+        g.drawLayer(content: rimLayer)
         // 갈라진 방울·물 조각도 저마다 물방울처럼 (왼쪽 위가 밝게)
         for bl in e.blobs where bl.r > 0.12 {
             let q = pt(bl.x - bl.r * 0.3, bl.y - bl.r * 0.35), r = R * CGFloat(bl.r) * 1.1
             g.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)),
                    with: .radialGradient(Gradient(colors: [c(light, 0.45), c(light, 0)]), center: q, startRadius: 0, endRadius: r))
-        }
-        // 테두리 빛이 비친 쪽
-        // v1.0.32: 몸 한쪽을 통째로 칠하지 않고 그쪽 둘레에만 비침 (물 표면 반사는 가장자리에서 강함).
-        // 방향은 몸 둘레 기준이라 멀리 보낸 작은 방울이 테두리 색 공처럼 칠해지지 않음
-        let sb = CGRect(x: bcP.x - rr * 1.25, y: bcP.y - rr * 1.15, width: rr * 2.5, height: rr * 2.3)
-        // 왼쪽·오른쪽은 가로 그라데이션 하나, 위·아래는 세로 하나로 (선 긋기 두 번이면 됨, 그리기 시간 줄임)
-        func tint(_ gl: Glow?) -> Color { gl.map { c(rgb($0.tone), $0.alpha(now) * 0.75) } ?? .clear }
-        for (a, b, p0, p1) in [(f.glows.left, f.glows.right, CGPoint(x: sb.minX, y: sb.midY), CGPoint(x: sb.maxX, y: sb.midY)),
-                               (f.glows.top, f.glows.bottom, CGPoint(x: sb.midX, y: sb.minY), CGPoint(x: sb.midX, y: sb.maxY))]
-        where a != nil || b != nil {
-            let gr = Gradient(stops: [.init(color: tint(a), location: 0), .init(color: .clear, location: 0.5), .init(color: tint(b), location: 1)])
-            g.stroke(body, with: .linearGradient(gr, startPoint: p0, endPoint: p1), lineWidth: R * 0.5)
         }
         // 볼빛
         if e.blush > 0.01 {
@@ -1495,15 +1495,15 @@ enum DropDraw {
             add.stroke(sp, with: .color(.white.opacity(hl * min(0.3, e.swirl * 0.08))), style: StrokeStyle(lineWidth: rr * 0.05, lineCap: .round))
         }
         // 안쪽 아래 빛 모임: 위쪽 빛이 렌즈를 지나 거꾸로 맺힌 밝은 띠 (실제 물방울 사진에서 가장 눈에 띄는 부분).
-        // v1.0.32: 작은 타원 → 아래 둘레를 따라 넓게, 위 끝은 또렷하게 (몸에 잘려 아래는 몸 모양을 따름)
+        // v1.0.32: 작은 타원 → 아래 둘레를 따라 넓게 (v1.0.33: 위 끝은 또렷하지 않고 서서히) (몸에 잘려 아래는 몸 모양을 따름)
         let cp = e.surface(80, 0.62), cq = pt(e.bc.x + cp.x, e.bc.y + cp.y)
         var pool = add
         pool.translateBy(x: cq.x, y: cq.y)
-        pool.scaleBy(x: 1, y: 0.56)
-        let pr = rr * 0.92
+        pool.scaleBy(x: 1, y: 0.64)
+        let pr = rr * 0.95   // v1.0.33: 위 끝도 서서히 옅어지게
         pool.fill(Path(ellipseIn: CGRect(x: -pr, y: -pr, width: pr * 2, height: pr * 2)),
-                  with: .radialGradient(Gradient(stops: [.init(color: c(light, 0.42 * hl), location: 0), .init(color: c(light, 0.3 * hl), location: 0.62),
-                                                         .init(color: c(light, 0.12 * hl), location: 0.86), .init(color: c(light, 0), location: 1)]),
+                  with: .radialGradient(Gradient(stops: [.init(color: c(light, 0.4 * hl), location: 0), .init(color: c(light, 0.27 * hl), location: 0.45),
+                                                         .init(color: c(light, 0.09 * hl), location: 0.8), .init(color: c(light, 0), location: 1)]),
                                         center: .zero, startRadius: 0, endRadius: pr))
         // v1.0.32: 아래 하얀 초승달이 딱딱한 그림처럼 보여 → 얇고 옅게 (밝은 띠는 위 빛 모임이 맡음)
         add.fill(crescent(e, pt, from: 22, to: 108, frac: 0.87, width: 0.07, R: R), with: .color(c(light, 0.45)))

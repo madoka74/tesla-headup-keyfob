@@ -159,7 +159,7 @@ enum FaceCatalog {
 
 struct FacePreview: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.standard.rawValue
     @State private var index = 0
     @State private var variant = 0
     @State private var start = Date()
@@ -167,12 +167,12 @@ struct FacePreview: View {
     @State private var director = FaceDirector()   // 상황 미리보기 전용 (실제 화면과 따로)
     @State private var drop = DropEngine()         // 물방울 미리보기 전용 (v1.0.23)
 
-    private var items: [FacePreviewItem] { FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .bigEyes) }
+    private var items: [FacePreviewItem] { FaceCatalog.list(FaceTheme(rawValue: themeID) ?? .standard) }
 
     var body: some View {
         let item = items[index]
         let v = item.variants.isEmpty ? 0 : variant % item.variants.count
-        let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
+        let theme = FaceTheme(rawValue: themeID) ?? .standard
         let dir = director
         let de = drop
         let t0 = start

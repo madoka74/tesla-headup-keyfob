@@ -150,7 +150,7 @@ enum Palette {
 
 struct MainView: View {
     @EnvironmentObject var store: CarStore
-    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.standard.rawValue
 
     var body: some View {
         GeometryReader { g in

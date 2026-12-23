@@ -13,8 +13,7 @@ import AVFoundation
 
 final class Ambience {
     static let shared = Ambience()
-    /// 설정 '물방울 비 효과 (날씨)'. 끄면 날씨를 묻지 않고 비도 안 옴
-    static let weatherKey = "dropWeather"
+    // v1.0.33: 설정 '비·눈 효과 (날씨)'(dropWeather)는 없앰 — 날씨는 늘 반영
 
     /// 0 낮 ~ 1 밤 (해 높이 4도 → −6도 사이에서 부드럽게)
     private(set) var night = 0.0
@@ -49,8 +48,7 @@ final class Ambience {
             let u = max(0, min(1, (4 - el) / 10))
             night = u * u * (3 - 2 * u)
         }
-        let on = UserDefaults.standard.object(forKey: Ambience.weatherKey) as? Bool ?? true
-        guard on else { rain = 0; return }
+        // v1.0.33: 날씨 설정을 없애고 늘 켬 (예전에 꺼 둔 값이 남아 있어도 무시)
         guard !busy, now.timeIntervalSince(fetchAt) > 15 * 60, let p = Ambience.coarse else { return }
         fetchAt = now
         busy = true

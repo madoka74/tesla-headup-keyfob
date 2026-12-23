@@ -110,14 +110,14 @@ enum DriveScript {
 
 struct FaceDrive: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.bigEyes.rawValue
+    @AppStorage(FaceTheme.key) private var themeID = FaceTheme.standard.rawValue
     @State private var start = Date()
     @State private var offset = 0.0                // 단계를 건너뛴 만큼 더한 시간
     @State private var director = FaceDirector()   // 실제 화면과 따로
     @State private var drop = DropEngine()
 
     var body: some View {
-        let theme = FaceTheme(rawValue: themeID) ?? .bigEyes
+        let theme = FaceTheme(rawValue: themeID) ?? .standard
         let dir = director, de = drop, t0 = start, off = offset
         let n = DriveScript.steps.count
         GeometryReader { g in
