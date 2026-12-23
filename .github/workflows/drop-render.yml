@@ -31,13 +31,17 @@ jobs:
             python3 tools/droprender/prep.py ios/App build/after tools/droprender/try
             build after build/after
           fi
+          if [ -d tools/droprender/old ] && [ -n "$(ls tools/droprender/old)" ]; then   # 예전 버전도 같이 비교할 때
+            python3 tools/droprender/prep.py ios/App build/old tools/droprender/old
+            build old build/old
+          fi
       - name: 시뮬레이터에서 그리기
         env: { ONLY: '${{ inputs.only }}' }
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
-          for v in before after; do
+          for v in before after old; do
             [ -x build/render-$v ] || continue
             mkdir -p out/$v
             xcrun simctl spawn "$UDID" "$PWD/build/render-$v" "$PWD/out/$v" "$ONLY" 2>&1 | tail -n 40
