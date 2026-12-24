@@ -43,6 +43,16 @@ let shots: [Shot] = [
 
 nonisolated(unsafe) var timing: [String] = []
 
+/// v1.0.34 음악 비교: 같은 꾸민 박자로 몇 박자를 이어 그리고, 매 장면 몸 크기·모양 값을 숫자로 남김 (m_이름.csv)
+struct MusicShot { let name: String; let scene: String; let bpm: Double }
+let musicShots: [MusicShot] = [
+    MusicShot(name: "m_home_76", scene: "음악 리듬 (집: 마디마다 색, 꾸민 박자 124)", bpm: 76),
+    MusicShot(name: "m_home_116", scene: "음악 리듬 (집: 마디마다 색, 꾸민 박자 124)", bpm: 116),
+    MusicShot(name: "m_home_150", scene: "음악 리듬 (집: 마디마다 색, 꾸민 박자 124)", bpm: 150),
+    MusicShot(name: "m_fsd_116", scene: "음악 리듬 (FSD, 차: 꾸민 박자 116)", bpm: 116),
+    MusicShot(name: "m_blind_116", scene: "음악 리듬 + 왼쪽 사각지대 (경고가 먼저, 음악은 작게)", bpm: 116),
+]
+
 @MainActor func runAll() {
     func image(_ size: CGSize, _ scale: CGFloat, _ draw: @escaping (GraphicsContext, CGSize) -> Void) -> UIImage? {
         let r = ImageRenderer(content: Canvas { ctx, s in draw(ctx, s) }.frame(width: size.width, height: size.height))
@@ -100,6 +110,44 @@ nonisolated(unsafe) var timing: [String] = []
         }
         _ = fullMs
     }
+    for m in musicShots where only.isEmpty || only.split(separator: ",").contains(Substring(m.name)) || only == "music" {
+        let dir = FaceDirector(); dir.pace = FaceTheme.droplet.pace
+        let drop = DropEngine()
+        let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let base = scene(m.scene)
+        let P = 60 / m.bpm
+        var csv = "t,clock,R,sz,sx,sy,lean,tilt,bx,by\n"
+        var seqN = 0
+        var stills: [Double] = []
+        // 8~10초 사이 박자 둘: 부푼 때(박자 0.1)·돌아온 때(박자 0.9)를 크게
+        for b in 0..<3 { let k = (8 / P).rounded(.up) + Double(b); stills.append((k + 0.1) * P); stills.append((k + 0.9) * P) }
+        stills.sort()
+        for n in 0..<(45 * 11) {
+            let t = Double(n) / 45
+            let date = t0.addingTimeInterval(t)
+            var inp = FaceCatalog.animate(base, t)
+            inp.demoBPM = m.bpm
+            let f = dir.frame(date, inp)
+            let now = date.timeIntervalSinceReferenceDate
+            let wantStill = !stills.isEmpty && t + 1e-6 >= stills[0] - 0.5 / 45
+            let wantSeq = t >= 8 && t < 10.5 && n % 3 == 0
+            let size = wantStill ? full : (wantSeq ? CGSize(width: 437, height: 201) : small)
+            let img = image(size, wantStill ? 2 : 1) { ctx, sz in FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop) }
+            do {
+                // 그린 크기가 작으면 R도 작음 → 실제 화면(full) 기준 R로 바꿔 남김
+                let Rf = Double(min(full.height * 0.25, full.width * 0.14))
+                csv += String(format: "%.4f,%.4f,%.2f,%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f\n", t, drop.now, Rf, drop.sz, drop.sx, drop.sy, drop.leanV, drop.tiltR * 180 / .pi, drop.bc.x, drop.bc.y)
+            }
+            if wantStill {
+                save(img, String(format: "%@_%05.2f", m.name, t))
+                stills.removeFirst()
+            }
+            if wantSeq { save(img, String(format: "seq_%@_%03d", m.name, seqN)); seqN += 1 }
+        }
+        try? csv.write(toFile: outDir + "/" + m.name + ".csv", atomically: true, encoding: .utf8)
+        print(m.name, "ok")
+    }
+    if only == "music" { return }
     // 그리기 시간: 같은 장면을 실제 화면 크기(3배)로 90장 이어 그려 가운데 값 (시뮬레이터라 폰과 다르지만 전·후 비교용)
     for name in ["fsd", "rainnight", "home"] where only.isEmpty {
         guard let s = shots.first(where: { $0.name == name }) else { continue }
