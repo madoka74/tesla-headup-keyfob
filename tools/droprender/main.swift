@@ -167,7 +167,12 @@ let musicShots: [MusicShot] = [
                 inp.demoBPM = on ? 116 : 0
                 let f = dir.frame(date, inp)
                 let now = date.timeIntervalSinceReferenceDate
-                _ = image(small, 1) { ctx, sz in FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop) }
+                // 박자 순간(부푼 때)과 박자 끝(돌아온 때)을 크게: 켬/끔이 같은 시각 → 음악만 다른 같은 장면
+                let P = 60.0 / 116
+                let u = (drop.now + 1.0 / 45) / P
+                let big = t >= 9.5 && t < 11.2 && [0.12, 0.9].contains { abs((u - floor(u)) - $0) < 0.5 / 45 / P }
+                let img = image(big ? full : small, big ? 2 : 1) { ctx, sz in FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop) }
+                if big { save(img, String(format: "path_%@_%@_%05.2f", nm, on ? "on" : "off", t)) }
                 csv += String(format: "%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.5f\n", t, drop.now, drop.bc.x, drop.bc.y, drop.sz, drop.sx, drop.sy)
             }
             try? csv.write(toFile: outDir + "/path_" + nm + (on ? "_on" : "_off") + ".csv", atomically: true, encoding: .utf8)

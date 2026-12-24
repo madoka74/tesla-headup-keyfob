@@ -177,7 +177,7 @@ final class DropEngine {
     private var shiverUntil = 0.0
     private var gazeKick: (x: Double, y: Double, until: Double)?
     private var itemNext: [Int: Double] = [:]
-    private var musicNext = 0.0
+    private var musicNext = 0.0, itemBeat = 0
     private var tint = (0.45, 0.76, 1.0)
     // 화면 위 자리 (v1.0.24: 가운데에만 있지 않고 상황마다 화면 전체를 씀)
     var halfW = 3.5, halfH = 1.85            // 화면 반 너비·반 높이 (단위 R). 그리기가 매 장면 넣음
@@ -960,8 +960,11 @@ final class DropEngine {
             if clock >= n { spawn(e); itemNext[fx.rawValue] = clock + pick(r) } else { itemNext[fx.rawValue] = n }
         }
         // 음악(음표·이어폰): 그림 대신 박자 맞춰 통통 (이어폰은 물방울과 안 어울려 그리지 않음)
+        // v1.0.34: 음악 박자를 잡았으면 0.52초 시계 대신 그 박자에 맞춰 통통 (곡 빠르기와 어긋난 통통이 리듬을 흐리지 않게)
         if !on.intersection([.notes, .phones]).isEmpty {
-            if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
+            if mOn > 0.5 {
+                if mBeat != itemBeat { itemBeat = mBeat; kick(.jump(0.1)) }
+            } else if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
         }
         every(.hearts, 1.4...2.4, .heart)       // 물 하트
         every(.clock, 1.0...1.3, .drip)         // 타이머 → 똑똑 떨어지는 물시계

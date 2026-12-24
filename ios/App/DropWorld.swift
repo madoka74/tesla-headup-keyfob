@@ -270,7 +270,8 @@ final class SoundFeed {
         if r.hits > 0 { hits += r.hits; hitSize = r.hitSize }
         guard let tp = r.tempo else { return }
         // 박자: 비슷한 빠르기가 두 번 이어서 잡혀야 믿음(말소리·도로 소음은 되풀이가 약해 안 잡힘), 두 번 이어서 약하면 놓음
-        if tp.conf >= 0.3 {
+        // v1.0.34: 세 갈래로 나눠 모의 곡에서 도로 소음 믿음이 0.04~0.09, 말소리 0.14~0.23이라 기준을 0.3 → 0.25, 놓는 기준 0.22 → 0.18
+        if tp.conf >= 0.25 {
             missN = 0
             let cand = 60 / tp.period
             if period > 0 && abs(tp.period - period) / period < 0.06 {
@@ -278,12 +279,14 @@ final class SoundFeed {
                 var err = (tp.anchor - anchor).truncatingRemainder(dividingBy: period)
                 if err > period / 2 { err -= period } else if err < -period / 2 { err += period }
                 anchor += err * 0.35
+                // v1.0.34: 기준 박자를 최근 박자로 옮겨 둠 (오래된 박자에서 간격 오차가 쌓여 수십 ms 어긋나던 것)
+                anchor += ((tp.anchor - anchor) / period).rounded() * period
             } else if pend > 0 && abs(cand - pend) / pend < 0.06 {
                 period = tp.period; anchor = tp.anchor; pend = 0
             } else {
                 pend = cand
             }
-        } else if tp.conf < 0.22 {
+        } else if tp.conf < 0.18 {
             missN += 1
             if missN >= 2 { period = 0; pend = 0 }
         }
@@ -303,6 +306,10 @@ final class SoundFeed {
 }
 
 /// 마이크 묶음을 받는 쪽에서만 씀 (오디오 스레드 하나). 결과는 post로 넘김
+/// v1.0.34: 낮은(150Hz 아래)·가운데(150~2500Hz)·높은(2500Hz 위) 세 갈래로 나눠 각각 '소리가 커지는 순간'의 흐름을 모으고,
+/// 갈래마다 되풀이(자기 상관)가 얼마나 또렷한지에 따라 무게를 줘 합침. 그래서 폰 스피커(낮은 소리가 거의 없음)나
+/// 차 안 도로 소음(낮은 소리를 덮음)에서도 박자가 또렷한 갈래(스네어·하이햇·기타·피아노)로 박자를 잡음.
+/// v1.0.29~33은 낮은 소리 + 전체의 반만 봐서, 모의 곡에 차 도로 소음을 섞으면 어떤 곡도 박자를 못 잡았음(docs/droplet.md 0-7)
 final class BeatAnalyzer {
     struct Result {
         var level = 0.0, bass = 0.0, hits = 0, hitSize = 0.0
@@ -311,18 +318,23 @@ final class BeatAnalyzer {
     var post: ((Result) -> Void)?
     private let sr: Double
     private let hop = 512
-    private let a: Float
+    private let aL: Float, aH: Float
+    // 거름 상태: 낮은(150Hz 아래 두 번), 가운데(150Hz 위 두 번 → 2500Hz 아래 한 번), 높은(2500Hz 위 두 번)
     private var l1: Float = 0, l2: Float = 0
-    private var eAll: Float = 0, eBass: Float = 0, n = 0
-    private var pAll: Double?, pBass = 0.0
-    private var env: [Double] = [], tim: [Double] = []
+    private var h1: Float = 0, h2: Float = 0, m1: Float = 0
+    private var g1: Float = 0, g2: Float = 0
+    private var eAll: Float = 0, eL: Float = 0, eM: Float = 0, eH: Float = 0, n = 0
+    private var prev: [Double]?
+    private var envs: [[Double]] = [[], [], []], tim: [Double] = []
     private var floorDB = -60.0, ceilDB = -30.0
     private var lastHit = -9.0
+    private var hitEnv: [Double] = []
     private var count = 0
 
     init(sampleRate: Double) {
         sr = sampleRate
-        a = Float(exp(-2 * Double.pi * 150 / sampleRate))     // 150Hz 아래만 남기는 거름 (두 번)
+        aL = Float(exp(-2 * Double.pi * 150 / sampleRate))
+        aH = Float(exp(-2 * Double.pi * 2500 / sampleRate))
     }
 
     func feed(_ p: UnsafePointer<Float>, _ len: Int, t0: Double) {
@@ -330,39 +342,58 @@ final class BeatAnalyzer {
         var got = false
         for j in 0..<len {
             let v = p[j]
-            l1 = a * l1 + (1 - a) * v
-            l2 = a * l2 + (1 - a) * l1
-            eAll += v * v; eBass += l2 * l2; n += 1
+            // 낮은
+            l1 = aL * l1 + (1 - aL) * v
+            l2 = aL * l2 + (1 - aL) * l1
+            // 가운데: 150Hz 아래를 두 번 빼고 2500Hz 아래만
+            h1 = aL * h1 + (1 - aL) * v
+            let hp1 = v - h1
+            h2 = aL * h2 + (1 - aL) * hp1
+            let hp2 = hp1 - h2
+            m1 = aH * m1 + (1 - aH) * hp2
+            // 높은: 2500Hz 아래를 두 번 뺌
+            g1 = aH * g1 + (1 - aH) * v
+            let q1 = v - g1
+            g2 = aH * g2 + (1 - aH) * q1
+            let q2 = q1 - g2
+            eAll += v * v; eL += l2 * l2; eM += m1 * m1; eH += q2 * q2; n += 1
             if n == hop {
                 process(t0 + Double(j + 1) / sr, &r)
                 got = true
-                n = 0; eAll = 0; eBass = 0
+                n = 0; eAll = 0; eL = 0; eM = 0; eH = 0
             }
         }
         if got { post?(r) }
     }
 
+    private func db(_ e: Float) -> Double { 10 * log10(Double(e) / Double(hop) + 1e-12) }
+
     private func process(_ t: Double, _ r: inout Result) {
-        let dA = 10 * log10(Double(eAll) / Double(hop) + 1e-12)
-        let dB = 10 * log10(Double(eBass) / Double(hop) + 1e-12)
-        // 커지는 순간: 낮은 소리 + 전체(반만), 줄어드는 건 안 셈
-        let f = pAll.map { max(0, dB - pBass) + 0.5 * max(0, dA - $0) } ?? 0
-        pAll = dA; pBass = dB
-        env.append(f); tim.append(t)
-        if env.count > 600 { env.removeFirst(env.count - 600); tim.removeFirst(tim.count - 600) }
+        let dA = db(eAll)
+        let d = [db(eL), db(eM), db(eH)]
+        // 커지는 순간만 (줄어드는 건 안 셈), 갈래마다
+        var fl = [0.0, 0.0, 0.0]
+        if let p = prev { for b in 0..<3 { fl[b] = max(0, d[b] - p[b]) } }
+        prev = d
+        for b in 0..<3 { envs[b].append(fl[b]) }
+        tim.append(t)
+        if tim.count > 600 { for b in 0..<3 { envs[b].removeFirst() }; tim.removeFirst() }
         // 자동 크기: 꼭대기는 바로 따라 오르고 초당 2dB씩 내려옴, 바닥은 바로 내려가고 초당 1dB씩 오름 (범위는 15dB 이상)
         let hs = Double(hop) / sr
         if dA > ceilDB { ceilDB = dA } else { ceilDB -= 2 * hs }
         if dA < floorDB { floorDB = dA } else { floorDB += 1 * hs }
         floorDB = min(floorDB, ceilDB - 15)
         r.level = max(0, min(1, (dA - floorDB) / (ceilDB - floorDB)))
-        r.bass = max(0, min(1, (dB - floorDB + 6) / (ceilDB - floorDB)))
-        // 소리가 확 커진 순간 (최근 1초 평균 + 표준편차 1.6배 넘게)
-        let k = min(env.count, Int(1 / hs))
-        if k > 10 {
+        r.bass = max(0, min(1, (d[0] - floorDB + 6) / (ceilDB - floorDB)))
+        // 소리가 확 커진 순간 (박자를 못 잡을 때 씀): 세 갈래 합이 최근 1초 평균 + 표준편차 1.6배 넘게
+        let f = fl[0] + fl[1] + 0.6 * fl[2]
+        hitEnv.append(f)
+        let k = Int(1 / hs)
+        if hitEnv.count > k { hitEnv.removeFirst(hitEnv.count - k) }
+        if hitEnv.count > 10 {
             var m = 0.0, q = 0.0
-            for x in env.suffix(k) { m += x; q += x * x }
-            m /= Double(k); let sd = (max(0, q / Double(k) - m * m)).squareRoot()
+            for x in hitEnv { m += x; q += x * x }
+            m /= Double(hitEnv.count); let sd = (max(0, q / Double(hitEnv.count) - m * m)).squareRoot()
             if f > m + 1.6 * sd + 0.5 && t - lastHit > 0.18 {
                 lastHit = t
                 r.hits += 1
@@ -370,39 +401,66 @@ final class BeatAnalyzer {
             }
         }
         count += 1
-        if count % 48 == 0 && env.count >= 280 { r.tempo = tempo(hs) }
+        if count % 48 == 0 && tim.count >= 280 { r.tempo = tempo(hs) }
     }
 
-    /// 되풀이 간격(자기 상관)으로 박자 간격을, 그 간격으로 빗질해 박자 위치를 찾음. 120BPM 둘레를 조금 더 믿음
+    /// 갈래마다 되풀이 간격(자기 상관, 0~1로 나눔)을 구해 또렷한 갈래에 무게를 두고 합침 → 박자 간격.
+    /// 120BPM 둘레를 조금 더 믿고, 반 간격도 충분히 또렷하면(180BPM까지) 그쪽을 씀. 그 간격으로 빗질해 박자 위치를 찾음
     private func tempo(_ hs: Double) -> (period: Double, conf: Double, anchor: Double)? {
-        let cnt = env.count
-        var mean = 0.0
-        for x in env { mean += x }
-        mean /= Double(cnt)
-        let e = env.map { $0 - mean }
-        var r0 = 1e-9
-        for x in e { r0 += x * x }
+        let cnt = tim.count
         let lo = Int(60 / 180 / hs), hi = Int((60 / 70 / hs).rounded(.up))
-        guard hi < cnt / 2 else { return nil }
-        var rs = [Double](repeating: 0, count: hi + 2)
-        var best = lo, bestS = -Double.infinity
-        for L in lo...(hi + 1) {
-            var s = 0.0
-            for i in L..<cnt { s += e[i] * e[i - L] }
-            rs[L] = s
-            guard L <= hi else { continue }
-            let b = 60 / (Double(L) * hs)
-            let w = exp(-0.5 * pow(log2(b / 120) / 0.9, 2))
-            if s * w > bestS { bestS = s * w; best = L }
+        guard hi + 1 < cnt / 2 else { return nil }
+        var ns: [[Double]] = []
+        var qs: [Double] = []
+        var cs: [[Double]] = []
+        var sds: [Double] = []
+        for b in 0..<3 {
+            let env = envs[b]
+            var mean = 0.0
+            for x in env { mean += x }
+            mean /= Double(cnt)
+            let e = env.map { $0 - mean }
+            var r0 = 1e-9
+            for x in e { r0 += x * x }
+            var nb = [Double](repeating: 0, count: hi + 2)
+            var q = 0.0
+            for L in lo...(hi + 1) {
+                var s = 0.0
+                for i in L..<cnt { s += e[i] * e[i - L] }
+                nb[L] = s / r0
+                if L <= hi { q = max(q, nb[L]) }
+            }
+            ns.append(nb); qs.append(q + 1e-6); cs.append(e); sds.append((r0 / Double(cnt)).squareRoot() + 1e-9)
         }
-        let conf = rs[best] / r0
+        let qq = qs.map { $0 * $0 }
+        let qsum = qq.reduce(0, +)
+        let w = qq.map { $0 / qsum }
+        var C = [Double](repeating: 0, count: hi + 2)
+        for L in lo...(hi + 1) { for b in 0..<3 { C[L] += w[b] * ns[b][L] } }
+        var best = lo, bestS = -Double.infinity
+        for L in lo...hi {
+            let bpm = 60 / (Double(L) * hs)
+            let pw = exp(-0.5 * pow(log2(bpm / 120) / 0.9, 2))
+            if C[L] * pw > bestS { bestS = C[L] * pw; best = L }
+        }
+        let conf = C[best]
+        // 반 간격(두 배 빠르기)이 충분히 또렷하면 그쪽 (빠른 곡이 반 빠르기로 잡히지 않게)
+        let h = Int((Double(best) / 2).rounded())
+        if h - 1 >= lo && 60 / (Double(h) * hs) <= 180 {
+            var j = h
+            for c in (h - 1)...(h + 1) where c >= lo && c <= hi && C[c] > C[j] { j = c }
+            if C[j] >= 0.5 * conf { best = j }
+        }
         var off = 0.0
         if best > lo {
-            let x = rs[best - 1], y = rs[best], z = rs[best + 1]
-            let d = x - 2 * y + z
-            if d < 0 { off = max(-0.5, min(0.5, 0.5 * (x - z) / d)) }
+            let x = C[best - 1], y = C[best], z = C[best + 1]
+            let dd = x - 2 * y + z
+            if dd < 0 { off = max(-0.5, min(0.5, 0.5 * (x - z) / dd)) }
         }
         let Lf = Double(best) + off
+        // 박자 위치: 갈래 흐름을 무게대로 합쳐 빗질
+        var env = [Double](repeating: 0, count: cnt)
+        for b in 0..<3 { let k = w[b] / sds[b]; for i in 0..<cnt { env[i] += k * envs[b][i] } }
         let last = cnt - 1
         var bp = 0, bs = -1.0
         for ph in 0..<best {

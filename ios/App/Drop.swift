@@ -177,7 +177,7 @@ final class DropEngine {
     private var shiverUntil = 0.0
     private var gazeKick: (x: Double, y: Double, until: Double)?
     private var itemNext: [Int: Double] = [:]
-    private var musicNext = 0.0
+    private var musicNext = 0.0, itemBeat = 0
     private var tint = (0.45, 0.76, 1.0)
     // 화면 위 자리 (v1.0.24: 가운데에만 있지 않고 상황마다 화면 전체를 씀)
     var halfW = 3.5, halfH = 1.85            // 화면 반 너비·반 높이 (단위 R). 그리기가 매 장면 넣음
@@ -214,8 +214,11 @@ final class DropEngine {
     private var pokes: [(x: Double, y: Double)] = []
     private(set) var rings: [(x: Double, y: Double, t: Double)] = []   // 친 곳에 퍼지는 물결
     private var homeTilt = (x: 0.0, y: 0.0)
-    // v1.0.29~30 음악: 편하게 까딱이며 천천히 좌우 (관성처럼 무리 자리 위에 겹침)
-    private var mPhase = 0.0, mBeat = 0, mSway = 0.0
+    // v1.0.34 음악: 제자리에서 박자마다 부풀기·좌우로 살짝 기울기 (자리는 안 옮김, 몸 크기·모양에 바로 더함)
+    private var mPhase = 0.0, mBeat = 0, mAmp = 1.0
+    private var mRock = 0.0, mRockFrom = 0.0, mRockTo = 0.0
+    private var mHits = 0, mHitT = -10.0, mHitAmp = 0.0
+    private(set) var mPulse = 0.0, mSz = 0.0, mSt = 0.0, mLean = 0.0, mTilt = 0.0
     private(set) var mFlash = 0.0, mLevel = 0.0, mOn = 0.0
     private var mCol = (0.45, 0.76, 1.0), mColT = (0.45, 0.76, 1.0)
     private(set) var mHome = false
@@ -356,7 +359,7 @@ final class DropEngine {
         }
         let ca = min(1, dt * 2.5)
         tint = (tint.0 + (tc.0 - tint.0) * ca, tint.1 + (tc.1 - tint.1) * ca, tint.2 + (tc.2 - tint.2) * ca)
-        let br = mood.bright * (1 - 0.5 * max(0, dimS.x)) * (1 + 0.08 * mFlash * mOn)
+        let br = mood.bright * (1 - 0.5 * max(0, dimS.x)) * (1 + 0.06 * min(1.3, mPulse))
         color = (tint.0 * br, tint.1 * br, tint.2 * br)
         glow = max(0, glowS.x); blush = max(0, blushS.x); dim = max(0, dimS.x); swirl = swirlA
         gaze = (gx.x, gy.x)
@@ -754,25 +757,28 @@ final class DropEngine {
     /// 집에서 마디마다 바뀌는 물 색 (차의 테두리 색 파랑·초록·노랑·빨강과 헷갈리지 않는 보라·분홍·청록·하늘)
     private static let musicColors: [(Double, Double, Double)] = [(0.62, 0.56, 1.0), (1.0, 0.56, 0.86), (0.36, 0.95, 0.88), (0.55, 0.80, 1.0)]
 
-    /// 음악에 맞춰 편하게 리듬 타기 (v1.0.30). v1.0.29는 박자마다 위로 크게 통 튀고 좌우로 크게 번갈아 흔들어서
-    /// 형선 님 말씀대로 리듬을 탄다기보다 소란스러웠음(보통 빠르기 곡에서도) → 고개를 편하게 까딱이는 쪽으로 바꿈
-    ///  - 좌우: 매 박자가 아니라 두 마디(8박)에 한 번 천천히 왼쪽 → 오른쪽 (박자 시계에 맞춘 부드러운 곡선)
-    ///  - 박자: 아주 작게 까딱(박자 순간 살짝 내려갔다 천천히 올라옴), 크기 2~3%. 마디 첫 박만 1.6배
-    ///  - 튕김·납작·물보라 같은 순간 동작은 없앰. 밝기는 마디 첫 박에만 살짝, 집의 색은 두 마디마다 천천히
-    ///  - 박자를 못 잡으면 리듬 동작은 안 하고 소리 크기만큼 살짝 숨쉬듯 (갑자기 커진 소리에 반응하지 않음)
-    ///  - 박자를 잡거나 놓칠 때 1~2초에 걸쳐 천천히 들어오고 나감. 조용한 부분은 더 잔잔
-    /// 관성처럼 무리 자리 위에 따로 더해서 차에서는 방향 보기·떠다니기·테두리가 그대로 먼저.
-    /// 급한 상황이면 0.3배, 방향을 볼 때는 좌우를 0.4배. 차에서는 차가 음악을 틀 때만, 집에서는 늘. 마이크는 설정을 켰을 때만
+    /// 음악에 맞춰 제자리에서 리듬 타기 (v1.0.34).
+    /// v1.0.29는 박자마다 위로 통 튀고 좌우로 크게 오가 소란스러웠고, v1.0.30은 그걸 줄이다 너무 작아져(크기 2.5%, 스프링을 지나며 더 줄어
+    /// 폰 화면에서 몸 반지름 100pt 기준 1~2pt) 형선 님 말씀대로 '전혀 티가 안 났음'. 좌우로 오가는 건 시나리오에 맡기고 음악은 제자리에서만:
+    ///  - 박자마다 몸이 살짝 부풀었다 돌아옴 (반지름 7%, 마디 첫 박 9%, 살짝 납작). 부드럽게 오르고(박자의 0.1, 짧아도 0.07초) 박자 0.85까지 천천히 돌아옴
+    ///  - 박자마다 위쪽이 왼쪽·오른쪽으로 번갈아 살짝 기울었다 넘어감 (쏠림 0.05, 기울기 3.5°) — 자리는 그대로
+    ///  - 박자마다 살짝 밝게. 집에서는 두 마디마다 물 색이 천천히 바뀜(그대로)
+    ///  - 스프링(감정마다 다름)을 거치지 않고 몸 크기·모양에 바로 더해서, 어떤 감정이든 박자 순간에 같은 크기로 보임
+    ///  - 박자를 아직 못 잡았거나 못 잡는 곡(드럼 없는 곡 등)은 소리가 확 커지는 순간마다 조금 작게 부풂
+    ///  - 빠른 곡(125BPM 넘음)은 조금 작게(150BPM 0.75배). 조용한 부분은 작게(0.6배까지)
+    /// 차에서는 그대로 무리 위에 얹는 층: 차가 음악을 틀 때만, 집의 0.75배, 급한 상황 0.3배, 방향을 볼 때 기울기는 반. 마이크는 설정을 켰을 때만
     private func applyMusic(_ f: FaceDirector.Frame, _ dt: Double, _ T: inout Target) {
         mHome = home
         let want = home || f.music
         var lv = 0.0
         var phase: Double?
+        var period = 0.0
         var live = false
+        var newHit: Double?
         if want && f.demoBPM > 0 {
             // 미리보기·가상주행: 꾸민 박자
-            let p = 60 / f.demoBPM
-            var u = clock / p
+            period = 60 / f.demoBPM
+            var u = clock / period
             u -= floor(u)
             phase = u
             lv = 0.7
@@ -782,42 +788,59 @@ final class DropEngine {
             sf.want()
             lv = sf.level
             phase = sf.phase(at: CACurrentMediaTime())
+            period = sf.period
             live = sf.level > 0.02 || phase != nil
+            if sf.hits != mHits { if sf.hits > mHits && live { newHit = sf.hitSize }; mHits = sf.hits }
         }
-        mOn += ((live && phase != nil ? 1 : 0) - mOn) * min(1, dt * 0.8)
+        mOn += ((live && phase != nil ? 1 : 0) - mOn) * min(1, dt * 1.5)
         mLevel += ((live ? lv : 0) - mLevel) * min(1, dt * 1.2)
         mFlash *= exp(-dt * 3)
-        guard mOn > 0.01 || mLevel > 0.01 else { mSway = 0; return }
         let urgent = f.sit?.urgent ?? false
         let k = home ? 1.0 : (urgent ? 0.3 : 0.75)
-        let kx = k * (lookDir != nil && !home ? 0.4 : 1)
-        let loud = 0.65 + 0.35 * min(1, mLevel * 1.3)
-        if let ph = phase {
+        let loud = 0.6 + 0.4 * min(1, mLevel * 1.4)
+        // 박자를 못 잡았을 때: 소리가 확 커진 순간 (0.28초에 한 번까지)
+        if let h = newHit, mOn < 0.5, clock - mHitT > 0.28 { mHitT = clock; mHitAmp = 0.55 + 0.45 * h }
+        var hitPulse = 0.0
+        if clock - mHitT < 0.6 { hitPulse = DropEngine.musicEnv((clock - mHitT) / 0.5, rise: 0.16) * mHitAmp * (1 - mOn) * loud }
+        var pulse = 0.0, rock = mRock
+        if let ph = phase, period > 0 {
             if ph < mPhase - 0.5 {
                 mBeat += 1
+                let bpm = 60 / period
+                let kT = bpm > 125 ? max(0.7, 1 - (bpm - 125) / 100) : 1
+                mAmp = (mBeat % 4 == 0 ? 1.3 : 1) * loud * kT
+                mRockFrom = mRock; mRockTo = mBeat % 2 == 0 ? 1 : -1
                 if mBeat % 4 == 0 {
                     mFlash = 1
                     if home && mBeat % 8 == 0 { mColT = DropEngine.musicColors[(mBeat / 8) % DropEngine.musicColors.count] }
                 }
             }
             mPhase = ph
+            let rise = min(0.3, max(0.1, 0.07 / period))
+            pulse = DropEngine.musicEnv(ph, rise: rise) * mAmp
+            let e = min(1, ph / 0.5)
+            rock = mRockFrom + (mRockTo - mRockFrom) * e * e * (3 - 2 * e)
+        } else {
+            rock *= exp(-dt * 3)
         }
-        // 좌우: 8박에 한 번 천천히
-        let pos = Double(mBeat) + mPhase
-        let sway = sin(.pi * pos / 4) * 0.3 * kx * mOn * loud
-        mSway += (sway - mSway) * min(1, dt * 4)
-        // 까딱: 박자 순간 0.15박 동안 살짝 내려갔다 천천히 올라옴
-        let u = mPhase
-        let shape = u < 0.15 ? u / 0.15 : exp(-(u - 0.15) * 4.5)
-        let nod = shape * (mBeat % 4 == 0 ? 1.6 : 1) * mOn * k * loud
-        T.y += 0.09 * nod
-        T.st -= 0.04 * nod
-        T.size *= 1 + 0.025 * nod + 0.03 * mLevel * k * (1 - 0.5 * mOn)
-        T.glow += (0.12 * mLevel + 0.15 * mFlash * mOn) * k
-        T.wob += 0.012 * mLevel * k
-        inT.x += mSway
-        T.lean += mSway * 0.3
-        T.tilt += mSway * 9
+        mRock = rock
+        let kl = k * (lookDir != nil && !home ? 0.5 : 1)
+        let p = pulse * mOn * k + hitPulse * k
+        mPulse = p
+        mSz = 0.07 * p + 0.03 * mLevel * k * (1 - 0.5 * mOn) * (live ? 1 : 0)
+        mSt = -0.03 * p
+        mLean = 0.05 * rock * mOn * kl * loud
+        mTilt = 3.5 * rock * mOn * kl * loud
+        T.glow += (0.1 * p + 0.08 * mLevel) * k
+        T.wob += 0.008 * mLevel * k
+    }
+
+    /// 박자 하나 안의 부풀기 모양 (u: 박자 안 위치 0~1). rise까지 부드럽게 올라 0.85에서 바닥으로 돌아옴
+    static func musicEnv(_ u: Double, rise: Double) -> Double {
+        if u <= 0 { return 0 }
+        if u < rise { let s = u / rise; return s * s * (3 - 2 * s) }
+        let v = (u - rise) / max(0.05, 0.85 - rise)
+        return v >= 1 ? 0 : 0.5 * (1 + cos(.pi * v))
     }
 
     // MARK: 충전 채우기·비 (v1.0.28)
@@ -937,8 +960,11 @@ final class DropEngine {
             if clock >= n { spawn(e); itemNext[fx.rawValue] = clock + pick(r) } else { itemNext[fx.rawValue] = n }
         }
         // 음악(음표·이어폰): 그림 대신 박자 맞춰 통통 (이어폰은 물방울과 안 어울려 그리지 않음)
+        // v1.0.34: 음악 박자를 잡았으면 0.52초 시계 대신 그 박자에 맞춰 통통 (곡 빠르기와 어긋난 통통이 리듬을 흐리지 않게)
         if !on.intersection([.notes, .phones]).isEmpty {
-            if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
+            if mOn > 0.5 {
+                if mBeat != itemBeat { itemBeat = mBeat; kick(.jump(0.1)) }
+            } else if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
         }
         every(.hearts, 1.4...2.4, .heart)       // 물 하트
         every(.clock, 1.0...1.3, .drip)         // 타이머 → 똑똑 떨어지는 물시계
@@ -1001,9 +1027,9 @@ final class DropEngine {
             }
             rTab[i] = max(0.55, min(1.9, r))
         }
-        sx = exp(-st.x * 0.85); sy = exp(st.x)
-        leanV = lean.x; sagV = max(0, sagS.x)
-        tiltR = tilt.x * .pi / 180
+        sx = exp(-(st.x + mSt) * 0.85); sy = exp(st.x + mSt)
+        leanV = lean.x + mLean; sagV = max(0, sagS.x)
+        tiltR = (tilt.x + mTilt) * .pi / 180
         cosT = cos(tiltR); sinT = sin(tiltR)
     }
 
@@ -1116,7 +1142,7 @@ final class DropEngine {
         var m = 0.0, mx = 0.0, my = 0.0
         for s in sats where s.r.x > 0.02 { let r2 = s.r.x * s.r.x; m += r2; mx += r2 * s.x.x; my += r2 * s.y.x }
         let rb = max(0.55, (max(0.3, 1 - m * 0.95)).squareRoot())
-        sz = size.x * rb
+        sz = size.x * rb * (1 + mSz)
         let b2 = max(0.3, rb * rb)
         // v1.0.28 관성: 화면 끝을 넘지 않는 만큼만 (원래 자리는 그대로 두고 관성만 줄임)
         func room(_ b: Double, _ d: Double, _ lim: Double) -> Double {
