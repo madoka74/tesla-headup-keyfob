@@ -49,6 +49,25 @@ def grab_block(text, start):
             if d == 0:
                 return text[i:k + 1]
 
+def seed_random(t):
+    """무작위를 도구에서만 씨앗 고정 난수로 (음악 켬/끔을 같은 무작위로 그려 자리 비교, v1.0.34). 앱 코드는 안 바꿈"""
+    out = []; i = 0
+    while True:
+        j = -1
+        for key in (".random(", ".randomElement(", ".shuffled("):
+            k = t.find(key, i)
+            if k >= 0 and (j < 0 or k < j): j = k; kl = len(key)
+        if j < 0: out.append(t[i:]); break
+        a = j + kl; d = 1; k = a
+        while d:
+            if t[k] == "(": d += 1
+            elif t[k] == ")": d -= 1
+            k += 1
+        inner = t[a:k - 1]
+        out.append(t[i:a] + inner + (", " if inner.strip() else "") + "using: &dropRNG)")
+        i = k
+    return "".join(out)
+
 for f in FILES:
     path = os.path.join(src, f)
     if trial and os.path.exists(os.path.join(trial, f)):
@@ -61,9 +80,15 @@ for f in FILES:
         t = stub_body(t, "private static func drawEye(", "return 0")
         t = stub_body(t, "private static func drawMouth(", "")
         t = stub_body(t, "private static func drawFX(", "")
+    t = seed_random(t)
     open(os.path.join(dst, f), "w", encoding="utf-8").write(t)
 main = open(os.path.join(src, "MainView.swift"), encoding="utf-8").read()
 cw = re.search(r"struct CameraCard: View \{\s*(?:[^\n]*\n)*?\s*static let width: CGFloat = ([0-9.]+)", main).group(1)
 open(os.path.join(dst, "Palette.swift"), "w", encoding="utf-8").write(
     "import SwiftUI\n\n" + grab_block(main, "enum Palette {") + "\n\nenum CameraCard { static let width: CGFloat = " + cw + " }\n")
-print("ok", len(FILES) + 1, "files")
+open(os.path.join(dst, "DropRNG.swift"), "w", encoding="utf-8").write(
+    "struct SplitMix64: RandomNumberGenerator {\n    var s: UInt64\n    mutating func next() -> UInt64 {\n"
+    "        s &+= 0x9E3779B97F4A7C15\n        var z = s\n        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9\n"
+    "        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB\n        return z ^ (z >> 31)\n    }\n}\n"
+    "nonisolated(unsafe) var dropRNG = SplitMix64(s: 1)\n")
+print("ok", len(FILES) + 2, "files")

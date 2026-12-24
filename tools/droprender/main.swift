@@ -147,7 +147,34 @@ let musicShots: [MusicShot] = [
         try? csv.write(toFile: outDir + "/" + m.name + ".csv", atomically: true, encoding: .utf8)
         print(m.name, "ok")
     }
-    if only == "music" { return }
+    // 음악 켬/끔 자리 비교 (v1.0.34): 같은 씨앗 난수로 같은 상황을 두 번 — 꾸민 박자 116 / 음악 반응 없음(음악 표시는 그대로라 고르기도 같음)
+    // 몸 가운데(bc) 자리와 몸 크기를 매 장면 남김 → path_이름_on.csv / _off.csv
+    let pathScenes: [(String, String)] = [("home", "음악 리듬 (집: 마디마다 색, 꾸민 박자 124)"), ("fsd", "음악 리듬 (FSD, 차: 꾸민 박자 116)"),
+                                          ("inertia", "관성: 가속·제동·커브 되풀이"), ("blind", "음악 리듬 + 왼쪽 사각지대 (경고가 먼저, 음악은 작게)")]
+    for (nm, sc) in pathScenes where only.isEmpty || only == "music" || only == "path" {
+        for on in [true, false] {
+            dropRNG = SplitMix64(s: 7)
+            let dir = FaceDirector(); dir.pace = FaceTheme.droplet.pace
+            let drop = DropEngine()
+            let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            let base = scene(sc)
+            var csv = "t,clock,bx,by,sz,sx,sy\n"
+            for n in 0..<(45 * 30) {
+                let t = Double(n) / 45
+                let date = t0.addingTimeInterval(t)
+                var inp = FaceCatalog.animate(base, t)
+                inp.music = true
+                inp.demoBPM = on ? 116 : 0
+                let f = dir.frame(date, inp)
+                let now = date.timeIntervalSinceReferenceDate
+                _ = image(small, 1) { ctx, sz in FaceTheme.droplet.draw(ctx, size: sz, f: f, now: now, drop: drop) }
+                csv += String(format: "%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.5f\n", t, drop.now, drop.bc.x, drop.bc.y, drop.sz, drop.sx, drop.sy)
+            }
+            try? csv.write(toFile: outDir + "/path_" + nm + (on ? "_on" : "_off") + ".csv", atomically: true, encoding: .utf8)
+            print("path", nm, on)
+        }
+    }
+    if only == "music" || only == "path" { return }
     // 그리기 시간: 같은 장면을 실제 화면 크기(3배)로 90장 이어 그려 가운데 값 (시뮬레이터라 폰과 다르지만 전·후 비교용)
     for name in ["fsd", "rainnight", "home"] where only.isEmpty {
         guard let s = shots.first(where: { $0.name == name }) else { continue }
