@@ -177,7 +177,7 @@ final class DropEngine {
     private var shiverUntil = 0.0
     private var gazeKick: (x: Double, y: Double, until: Double)?
     private var itemNext: [Int: Double] = [:]
-    private var musicNext = 0.0, itemBeat = 0
+    private var musicNext = 0.0
     private var tint = (0.45, 0.76, 1.0)
     // 화면 위 자리 (v1.0.24: 가운데에만 있지 않고 상황마다 화면 전체를 씀)
     var halfW = 3.5, halfH = 1.85            // 화면 반 너비·반 높이 (단위 R). 그리기가 매 장면 넣음
@@ -757,10 +757,11 @@ final class DropEngine {
     /// 집에서 마디마다 바뀌는 물 색 (차의 테두리 색 파랑·초록·노랑·빨강과 헷갈리지 않는 보라·분홍·청록·하늘)
     private static let musicColors: [(Double, Double, Double)] = [(0.62, 0.56, 1.0), (1.0, 0.56, 0.86), (0.36, 0.95, 0.88), (0.55, 0.80, 1.0)]
 
-    /// 음악에 맞춰 제자리에서 리듬 타기 (v1.0.34).
-    /// v1.0.29는 박자마다 위로 통 튀고 좌우로 크게 오가 소란스러웠고, v1.0.30은 그걸 줄이다 너무 작아져(크기 2.5%, 스프링을 지나며 더 줄어
-    /// 폰 화면에서 몸 반지름 100pt 기준 1~2pt) 형선 님 말씀대로 '전혀 티가 안 났음'. 좌우로 오가는 건 시나리오에 맡기고 음악은 제자리에서만:
-    ///  - 박자마다 몸이 살짝 부풀었다 돌아옴 (반지름 7%, 마디 첫 박 9%, 살짝 납작). 부드럽게 오르고(박자의 0.1, 짧아도 0.07초) 박자 0.85까지 천천히 돌아옴
+    /// 음악에 맞춰 리듬 타기 (v1.0.34~35). 원래 움직임(돌아다니기·시나리오·감정·관성)은 음악이 없을 때와 똑같이 두고, 박자는 그 위에 몸 크기·모양으로만 얹음.
+    /// v1.0.29는 박자마다 위로 통 튀고 좌우로 크게 오가 소란스러웠고, v1.0.30은 그걸 줄이다 박자 몫이 작아져(폭 +9~13pt, 몸의 다른 모양 변화에 묻힘)
+    /// 형선 님 말씀대로 '전혀 티가 안 났음'. 음악은 자리를 옮기지 않음 (v1.0.30의 두 마디 좌우 오가기·까딱 내려가기 없앰):
+    ///  - 박자마다 몸이 살짝 부풀었다 돌아옴 (반지름 9%, 마디 첫 박 약 12%, 살짝 납작. v1.0.34는 7%였는데 형선 님 '조금만 크게'로 v1.0.35에서 약 1.3배).
+    ///    부드럽게 오르고(박자의 0.1, 짧아도 0.07초) 박자 0.85까지 천천히 돌아옴
     ///  - 박자마다 위쪽이 왼쪽·오른쪽으로 번갈아 살짝 기울었다 넘어감 (쏠림 0.05, 기울기 3.5°) — 자리는 그대로
     ///  - 박자마다 살짝 밝게. 집에서는 두 마디마다 물 색이 천천히 바뀜(그대로)
     ///  - 스프링(감정마다 다름)을 거치지 않고 몸 크기·모양에 바로 더해서, 어떤 감정이든 박자 순간에 같은 크기로 보임
@@ -827,7 +828,7 @@ final class DropEngine {
         let kl = k * (lookDir != nil && !home ? 0.5 : 1)
         let p = pulse * mOn * k + hitPulse * k
         mPulse = p
-        mSz = 0.07 * p + 0.03 * mLevel * k * (1 - 0.5 * mOn) * (live ? 1 : 0)
+        mSz = 0.09 * p + 0.03 * mLevel * k * (1 - 0.5 * mOn) * (live ? 1 : 0)
         mSt = -0.03 * p
         mLean = 0.05 * rock * mOn * kl * loud
         mTilt = 3.5 * rock * mOn * kl * loud
@@ -960,11 +961,9 @@ final class DropEngine {
             if clock >= n { spawn(e); itemNext[fx.rawValue] = clock + pick(r) } else { itemNext[fx.rawValue] = n }
         }
         // 음악(음표·이어폰): 그림 대신 박자 맞춰 통통 (이어폰은 물방울과 안 어울려 그리지 않음)
-        // v1.0.34: 음악 박자를 잡았으면 0.52초 시계 대신 그 박자에 맞춰 통통 (곡 빠르기와 어긋난 통통이 리듬을 흐리지 않게)
+        // (v1.0.34에 박자에 맞춰 보았으나, 통통 횟수가 달라지며 이후 시나리오 움직임까지 음악이 없을 때와 달라져 되돌림: v1.0.35)
         if !on.intersection([.notes, .phones]).isEmpty {
-            if mOn > 0.5 {
-                if mBeat != itemBeat { itemBeat = mBeat; kick(.jump(0.1)) }
-            } else if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
+            if clock >= musicNext { kick(.jump(0.1)); musicNext = clock + 0.52 }
         }
         every(.hearts, 1.4...2.4, .heart)       // 물 하트
         every(.clock, 1.0...1.3, .drip)         // 타이머 → 똑똑 떨어지는 물시계

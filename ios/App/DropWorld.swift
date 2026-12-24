@@ -290,7 +290,11 @@ final class SoundFeed {
             missN += 1
             if missN >= 2 { period = 0; pend = 0 }
         }
+        let was = bpm
         bpm = period > 0 ? 60 / period : 0
+        // v1.0.35: 폰·차에서 박자를 실제로 잡는지 기록으로 볼 수 있게 (잡을 때·놓칠 때만)
+        if was == 0 && bpm > 0 { DriveLog.shared.log(String(format: "물방울 박자 잡음 %.0fBPM", bpm)) }
+        if was > 0 && bpm == 0 { DriveLog.shared.log("물방울 박자 놓침") }
     }
 
     func stop() {
