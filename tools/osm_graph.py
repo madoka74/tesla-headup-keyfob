@@ -8,7 +8,9 @@
  - 접근 경로: 카메라를 도로(OSM 차도)에 맞춘 점에서 진행 방향 반대로 거슬러 올라가며 모은 도로 조각들.
    조각마다 카메라까지의 도로 거리(d, 지난 뒤는 음수)를 둠. 갈림길에서는 곧게 이어지는 길·합류(50° 이하)만 따라감.
    방향을 모르는 카메라(양방향 도로, 중앙분리대로 나뉜 도로)는 두 방향 경로를 다 만듦.
- - 구간 경로: 구간 시점 → 종점 최단 도로 경로 (일방통행 지킴). 못 찾으면 시점에서 곧게 이어지는 길을 구간 길이만큼.
+ - 구간 경로: 구간 시점 → 종점 최단 도로 경로 (일방통행 지킴). 종점 후보를 차례로 보고, 자료 길이와 크게 다르면 다음 후보.
+   못 찾으면 자료에 길이가 있는 시점만 곧게 이어지는 길을 그 길이만큼.
+   종점까지 경로를 찾은 시점은 그 경로 방향 하나만 남김(반대 차로에서 시점 카드가 안 뜨게).
  - 조각마다 '땅 아래'(터널·지하차도) 표시 — 앱은 터널 안에서는 터널 조각만, 땅 위에서는 땅 위 조각만 봄.
 """
 import heapq
@@ -27,6 +29,7 @@ UP_LEN_HW = 850.0     # 고속도로·제한 90 이상 (알림을 500m 전부터
 DOWN_LEN = 60.0       # 카메라 지난 뒤 (지남 판정용)
 SIDE_NEAR = 220.0     # 옆길은 카메라에서 이 거리 안에서만 들어감
 MAX_SEGS = 160
+TRY_ENDS = 3           # 구간 시점마다 살펴볼 종점 후보 수
 # 설치장소 '(A→B)' 글자로 방향 정하기: 꺼 둠. 같은 자리 두 방향 카메라가 같은 방향으로 정해지는 등 틀린 경우가 있었음
 # (2026-11-29 인천 인하대병원 앞). 형선 기준 '있는데 안 뜸'이 '없는데 뜸'보다 훨씬 나쁘므로, 방향을 모르면 두 방향 다 둠.
 USE_TEXT_DIR = False
@@ -142,8 +145,9 @@ def load(pbf, cams):
     cells = set()
     for c in cams:
         cells |= cells_around(c['p'], 5)
-        if c['sec'] == 2 and c.get('end_raw'):
-            cells |= cells_along(c['p'], c['end_raw'], 4)
+        if c['sec'] == 2:
+            for e in (c.get('end_cands') or [])[:TRY_ENDS]:
+                cells |= cells_along(c['p'], e['p'], 4)
     g = Graph(cells)
     g.apply_file(pbf, locations=True, idx='flex_mem')
     return g
@@ -335,6 +339,21 @@ def straight_on(g, q, u, v, length):
     return pts, dd
 
 
+def follow(g, dirs, end, want):
+    """방향마다 곧게 이어지는 길을 따라가다 종점 좌표 옆(120m 안)을 지나면 거기까지 → (점, 길이, 방향), 없으면 None"""
+    best = None
+    for d in dirs:
+        pts, _ = straight_on(g, *d, want * 1.25 + 300)
+        acc = 0.0
+        for i in range(1, len(pts)):
+            q, off, t = project(end, pts[i - 1], pts[i])
+            L = acc + dist(pts[i - 1], q)
+            acc += dist(pts[i - 1], pts[i])
+            if off <= 120 and L >= max(300, 0.75 * want) and (best is None or off < best[0]):
+                best = (off, pts[:i] + [q], L, d)
+    return best[1:] if best else None
+
+
 def anchors_for(g, cams):
     """설치장소 '(…A→B)' 에서 B(가는 쪽) 위치 후보: OSM 이름 있는 점 + 다른 카메라 설치장소 이름"""
     import re
@@ -382,6 +401,15 @@ def pick_dir(g, c, dirs):
     return dirs
 
 
+def use_dir(g, c, d):
+    """카메라 방향을 d 하나로 정하고 접근 경로를 다시 만듦"""
+    c['dirs'] = [d]
+    c['snap'] = d[0]
+    c['corr'] = upstream(g, *d, UP_LEN_HW if (c['hw'] or c['lim'] >= 90) else UP_LEN)
+    c['brg'] = heading(g.pos[d[1]], g.pos[d[2]])
+    c['ambiguous'], c['oneway'] = False, True
+
+
 def build(g, cams):
     """카메라마다 c['dirs'] (방향 후보), c['corr'] (조각 목록), 구간 시점은 c['path'] (점, 누적거리, 땅아래)"""
     matched = 0
@@ -407,28 +435,59 @@ def build(g, cams):
         c['brg'] = heading(g.pos[dirs[0][1]], g.pos[dirs[0][2]])
         c['oneway'] = len(dirs) == 1
     # 구간 경로
-    paths = 0
+    paths = one = 0
+    count = {}
     for s in cams:
         if s['sec'] != 2 or not s['dirs']:
             continue
-        e = s.get('end_cam')
-        best = None
-        if e is not None and e.get('dirs'):
+        best, how = None, '없음'
+        raw = s.get('L0', s['L'])            # 자료에 적힌 길이 (모르면 0)
+        for e in (s.get('end_cands') or [])[:TRY_ENDS]:
+            if not e.get('dirs'):
+                continue
             targets = {}
             for (qe, ue, ve) in e['dirs']:
                 targets[ue] = (dist(g.pos[ue], qe), qe)
-            maxlen = max(s['L'], dist(s['p'], e['p'])) * 1.4 + 800
-            for (q, u, v) in s['dirs']:
-                pts, tot = path_between(g, q, u, v, targets, maxlen)
+            want = raw or e.get('L') or 0
+            maxlen = max(want, dist(s['p'], e['p'])) * 1.4 + 800
+            for d in s['dirs']:
+                pts, tot = path_between(g, *d, targets, maxlen)
                 if pts and (best is None or tot < best[1]):
-                    best = (pts, tot)
-        if best is None and s['L'] > 0:
-            q, u, v = s['dirs'][0]
-            pts, tot = straight_on(g, q, u, v, s['L'])
-            if tot > 0.6 * s['L']:
-                best = (pts, tot)
+                    best = (pts, tot, d)
+            # 도로 경로가 자료 길이(모르면 직선거리)와 크게 다르면 반대 차로로 돌아온 길 등 엉뚱한 경로
+            # → 시점에서 곧게 따라가다 종점 옆을 지나는 방향이 있으면 그것, 없으면 다음 종점 후보
+            air = dist(s['p'], e['p'])
+            if best and (abs(best[1] - want) > max(600, 0.25 * want) if want else best[1] > air * 1.6 + 300):
+                best = None
+            if best is None:
+                best = follow(g, s['dirs'], e['p'], want or air * 1.3)
+            if best:
+                s['end_cam'] = e
+                how = '종점'
+                break
+        if best is None:
+            s['end_cam'] = None
+            # 종점을 모름: 자료에 길이가 적혀 있을 때만 그 길이만큼 곧게. 방향은 카메라 좌표에 가장 가까운 차로 쪽(짐작)이라
+            # 시점 카드는 두 방향 다 둠. 길이도 모르면 구간으로 안 봄
+            if raw > 0:
+                pts, tot = straight_on(g, *s['dirs'][0], raw)
+                if tot > 0.6 * raw:
+                    best = (pts, tot, s['dirs'][0])
+                    how = '짐작'
+        elif len(s['dirs']) > 1:
+            # 경로가 나가는 방향이 곧 카메라 방향 → 반대 차로에서는 시점 카드도 안 뜨게
+            use_dir(g, s, best[2])
+            one += 1
+        if best and s.get('unverified') and s.get('end_cam') is not None and len(s['end_cam']['dirs']) > 1:
+            h = heading(best[0][-2], best[0][-1])
+            use_dir(g, s['end_cam'], min(s['end_cam']['dirs'], key=lambda d: adiff(heading(g.pos[d[1]], g.pos[d[2]]), h)))
+        count[how] = count.get(how, 0) + 1
+        e = s.get('end_cam')
+        print(f"  구간 {how} {s['p'][0]:.4f},{s['p'][1]:.4f} 제한{s['lim']} {s.get('road')} {(s.get('place') or '')[:40]} 자료{raw:.0f} → "
+              + (f"{(e.get('place') or '')[:40]} 자료{e['L']:.0f} 직선{dist(s['p'], e['p']):.0f}" if e else '-')
+              + f" 경로{best[1]:.0f}" if best else f"  구간 {how} {s['p'][0]:.4f},{s['p'][1]:.4f} 제한{s['lim']} {s.get('road')} {(s.get('place') or '')[:40]} 자료{raw:.0f}")
         if best:
-            pts, tot = best
+            pts = best[0]
             cum, acc = [0.0], 0.0
             for i in range(1, len(pts)):
                 acc += dist(pts[i - 1], pts[i])
@@ -437,4 +496,5 @@ def build(g, cams):
             s['L'] = acc
             paths += 1
     print(f'설치장소 글자로 방향 정함: {sum(1 for c in cams if c.get("dir_by_text"))} (가는 쪽 찾은 카메라 {nanch})')
+    print(f'구간 경로로 시점 방향을 하나로 정함: {one}, 구간 경로 만든 방법 {count}')
     return matched, paths

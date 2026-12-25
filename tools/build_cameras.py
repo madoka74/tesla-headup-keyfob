@@ -12,11 +12,11 @@
  - 시점·종점은 설치장소 글자('시점'·'종점')가 코드보다 우선 (코드가 반대로 적힌 자료가 있음)
  - 구간 길이: km 숫자가 보통, 100 이상이면 m로 봄
  - 같은 자리(30m 안)·같은 제한속도·같은 종류의 차로별 카메라는 하나로 합침
- - 시점마다 종점을 짝지음: 제한속도 같고, 직선거리 300m~길이×1.12, 길이 값이 비슷하고(±10%·150m), 도로 이름이 같은 것을 우선
-   길이가 없으면 같은 도로 이름의 20km 안 종점 중 가장 가까운 것. 길이는 max(자료 길이, 직선거리)
+ - 시점마다 종점을 짝지음: pair_sections 설명 참고
+ - tools/unverified_sections.json 의 구간(자료엔 있지만 실제로 없다고 보고된 곳)은 구간으로 안 쓰고 시점·종점 일반 카메라로만
 """
 import math
-import csv, io, sys, os, json, struct, datetime, hashlib
+import csv, io, sys, os, re, json, struct, datetime, hashlib
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'ios', 'Resources')
 
@@ -60,6 +60,72 @@ def norm_len(v):
     if v <= 0:
         return 0.0
     return v * 1000 if v < 100 else v
+
+
+def arrow(place):
+    """설치장소의 '(서울->고양)' → '서울>고양' (없으면 '')"""
+    m = re.search(r'([^\s(),:]+)\s*(?:→|->|⟶)\s*([^\s(),:]+)', place or '')
+    return f'{m.group(1)}>{m.group(2)}' if m else ''
+
+
+def pair_sections(cams):
+    """구간 시점마다 종점 후보를 그럴듯한 순서로 → s['end_cands'] (첫째가 s['end_cam']), 짝지은 시점 수
+
+    - 제한속도가 같아야 함. 길이를 둘 다 알면 차이가 150m(또는 10%) 안이어야 함
+    - 길이를 하나라도 모르면 도로 이름이나 '(가→나)' 글자가 같은 종점만
+      (12/26 기록: 길이가 빈 권율대로 시점이 다른 도로인 내부순환로 종점과 짝지어져 3.7km 구간이 8.6km로 늘었음)
+    - 도로 이름이 달라도 길이를 둘 다 알고 150m 안으로 같으면 됨 (터널 앞뒤로 도로 이름이 바뀌는 곳)
+    - 순서: '(가→나)' 글자가 반대면 뺌, 길이가 거의 같은 것·같은 도로·글자가 같은 것 먼저
+    """
+    ends = [c for c in cams if c['sec'] == 4]
+    n = 0
+    for s in (c for c in cams if c['sec'] == 2):
+        L, sa, cand = s['L'], arrow(s['place']), []
+        s['L0'] = L                     # 자료에 적힌 길이 (모르면 0)
+        for e in ends:
+            if e['lim'] != s['lim']:
+                continue
+            d = dist(s['p'], e['p'])
+            both = L > 0 and e['L'] > 0
+            same = bool(s['road'] and e['road'] and norm_road(s['road']) == norm_road(e['road']))
+            if not 300 < d <= (max(L, e['L']) * 1.12 if L > 0 or e['L'] > 0 else 20000):
+                continue
+            dl = abs(e['L'] - L) if both else 0.0
+            if both and dl > max(150, 0.1 * L):
+                continue
+            ea = arrow(e['place'])
+            if not same and not (both and dl <= 150) and not (sa and sa == ea):
+                continue
+            if sa and ea and sa == '>'.join(reversed(ea.split('>'))):
+                continue                # 반대 방향 종점
+            text = 0 if sa and sa == ea else 1
+            near = abs(d - 0.95 * L) if L > 0 else d
+            cand.append(((text, 0 if same else 1, round(dl / 50), near), e))
+        if not any(k[1] == 0 for k, _ in cand) and L <= 0:
+            # 같은 도로 종점이 없고 길이도 모르면, 종점 쪽 길이가 직선거리와 거의 맞는 것만 (이순신대교 ↔ 이순신대로)
+            for e in ends:
+                d = dist(s['p'], e['p'])
+                if e['lim'] == s['lim'] and e['L'] > 0 and 0.85 * e['L'] <= d <= 1.06 * e['L'] \
+                        and not (sa and arrow(e['place']) and sa != arrow(e['place'])):
+                    cand.append(((2, 2, 0, abs(d - 0.95 * e['L'])), e))
+        cand.sort(key=lambda x: x[0])
+        if cand:
+            s['end_cands'] = [e for _, e in cand[:6]]
+            s['end_cam'] = s['end_cands'][0]
+            s['end_raw'] = s['end_cam']['p']
+            s['L'] = max(L, dist(s['p'], s['end_raw']))
+            n += 1
+    return n
+
+
+def norm_road(r):
+    return (r or '').replace(' ', '')
+
+
+def unverified():
+    """tools/unverified_sections.json: 자료에는 있지만 실제로 없다고 확인·보고된 구간 → 관리번호 집합"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'unverified_sections.json'), encoding='utf-8') as f:
+        return {i for x in json.load(f)['sections'] for i in x['start'] + x['end']}
 
 
 def main(paths):
@@ -115,7 +181,7 @@ def main(paths):
             elif '종점' in pos or pos in ('2', '02'):
                 sec = 4
             zone = col(r, '보호구역구분').strip().lstrip('0')
-            cams.append(dict(p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
+            cams.append(dict(ids={col(r, '관리번호')}, p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
                              road=col(r, '도로노선명'), end=None, place=place))
     # 차로별 중복 합치기 (30m 안, 같은 제한속도·종류)
     cams.sort(key=lambda c: c['p'])
@@ -128,27 +194,15 @@ def main(paths):
                 break
         if dup:
             dup['L'] = max(dup['L'], c['L'])
+            dup['ids'] |= c['ids']
         else:
             merged.append(c)
     cams = merged
-    # 시점 ↔ 종점 짝짓기 (원래 좌표로)
-    ends = [c for c in cams if c['sec'] == 4]
-    paired = 0
-    for s in (c for c in cams if c['sec'] == 2):
-        L = s['L']
-        cand = [e for e in ends if e['lim'] == s['lim'] and 300 < dist(s['p'], e['p']) <= max(L, e['L'], 1) * 1.12
-                and (L <= 0 or e['L'] <= 0 or abs(e['L'] - L) <= max(150, 0.1 * L))]
-        if s['road']:
-            cand = [e for e in cand if e['road'] == s['road']] or cand
-        if not cand and L <= 0 and s['road']:
-            cand = [e for e in ends if e['lim'] == s['lim'] and e['road'] == s['road'] and 300 < dist(s['p'], e['p']) <= 20000]
-        if cand:
-            target = L * 0.95 if L > 0 else 0
-            e = min(cand, key=lambda e: abs(dist(s['p'], e['p']) - target))
-            s['end_cam'] = e
-            s['end_raw'] = e['p']
-            s['L'] = max(L, dist(s['p'], e['p']))
-            paired += 1
+    # 시점 ↔ 종점 짝짓기 (원래 좌표로). 마지막 고르기는 도로 경로 길이로 osm_graph.build 가 함
+    paired = pair_sections(cams)
+    unv = unverified()
+    for c in cams:
+        c['unverified'] = bool(c['sec'] and c['ids'] & unv)
     # OpenStreetMap: 공공데이터에 없는 카메라 보태기 + 도로망에서 접근 경로·구간 경로 만들기
     pbf = os.environ.get('OSM_PBF', '')
     osm_added = osm_total = matched = npaths = 0
@@ -170,6 +224,10 @@ def main(paths):
                 if dist(c['p'], (la, lo)) < 40:
                     print('  확인', c['p'], c['lim'], c['sec'], c.get('road'), '방향', len(c.get('dirs') or []), '조각', len(c.get('corr') or []),
                           '경로', round(c['path'][1][-1]) if c.get('path') else '-', '땅아래' if c.get('under') else '')
+    # 확인 안 된 구간: 긴 구간 카드 대신 시점·종점에서 짧은 일반 카드만 (방향은 구간 경로에서 이미 정함)
+    for c in cams:
+        if c.get('unverified'):
+            c['sec'], c['L'], c['path'], c['end_cam'] = 0, 0.0, None, None
     # 쓰기
     recs, segs, paths, pts = [], [], [], []
     no_corr = 0
