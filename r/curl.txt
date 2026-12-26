@@ -1,0 +1,1 @@
+-rw-r--r-- 1 runner runner 296537507 Dec 26 06:41 /tmp/kr.osm.pbf
