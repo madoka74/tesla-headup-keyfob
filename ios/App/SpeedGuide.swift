@@ -65,16 +65,17 @@ public struct GuideCamera: Equatable {
     public let oneway: Bool          // 방향 하나만 앎
     public let under: Bool           // 카메라가 터널·지하차도 안
     public let zone: Bool            // 보호구역
+    public let mobile: Bool          // 이동식 단속함
     public let segs: [CorrSeg]       // 접근 경로
     public let path: SectionPath?    // 구간 시점이면 시점→종점 경로
 
     public init(lat: Double, lon: Double, limit: Int, highway: Bool, sectionStart: Bool = false, sectionEnd: Bool = false,
                 length: Double = 0, endLat: Double = 0, endLon: Double = 0, bearing: Double? = nil, oneway: Bool = false,
-                under: Bool = false, zone: Bool = false, segs: [CorrSeg] = [], path: SectionPath? = nil) {
+                under: Bool = false, zone: Bool = false, mobile: Bool = false, segs: [CorrSeg] = [], path: SectionPath? = nil) {
         self.lat = lat; self.lon = lon; self.limit = limit; self.highway = highway
         self.sectionStart = sectionStart; self.sectionEnd = sectionEnd
         self.length = length; self.endLat = endLat; self.endLon = endLon
-        self.bearing = bearing; self.oneway = oneway; self.under = under; self.zone = zone
+        self.bearing = bearing; self.oneway = oneway; self.under = under; self.zone = zone; self.mobile = mobile
         self.segs = segs; self.path = path
     }
     public static func == (a: GuideCamera, b: GuideCamera) -> Bool {
@@ -119,7 +120,7 @@ public protocol GuideCameraSource {
 
 public enum GuideCard: Equatable {
     case none
-    case spot(limit: Int, meters: Double, sectionStart: Bool)
+    case spot(limit: Int, meters: Double, sectionStart: Bool, mobile: Bool)   // mobile: 이동식 단속함 (비어 있을 수 있음)
     case section(limit: Int, avg: Double?, meters: Double?)
 }
 
@@ -171,6 +172,14 @@ public final class SpeedGuide {
     }
     private var section: Section?
 
+    /// 앱이 잠깐 화면에서 내려가도(다른 앱 보기 등) 구간을 잃지 않게 남기는 값
+    public struct SectionMemo: Codable, Equatable {
+        public let lat: Double, lon: Double, limit: Int      // 구간 시점 카메라
+        public let elapsed: Double                           // 시점부터 지난 시간(초)
+        public let traveled: Double, along: Double           // 달린 거리, 경로 위 위치(m)
+    }
+    private var pending: (memo: SectionMemo, gap: Double, asked: Double?)?
+
     private var speeding = false
     public var log: ((String) -> Void)?
 
@@ -199,7 +208,46 @@ public final class SpeedGuide {
         return out
     }
 
+    /// 지금 구간 (없으면 nil) — 앱이 내려갈 때 저장
+    public func sectionMemo() -> SectionMemo? {
+        guard let s = section, let t = lastT else { return nil }
+        return SectionMemo(lat: s.cam.lat, lon: s.cam.lon, limit: s.cam.limit, elapsed: t - s.startT, traveled: s.traveled, along: s.along)
+    }
+
+    /// 앱이 다시 올라왔을 때: gap초 전에 저장한 구간을 이어 감. 실제로 그 구간 경로 위에 있는지는 다음 위치에서 확인
+    public func resume(_ m: SectionMemo, gap: Double) {
+        guard gap >= 0, gap < 1800 else { return }
+        pending = (m, gap, nil)
+    }
+
+    /// 저장한 구간을 이어 갈지 아직 정하지 않음
+    public var resuming: Bool { pending != nil }
+
+    private func tryResume(t: Double, accuracy: Double?) {
+        guard let p = pending else { return }
+        let since = t - (p.asked ?? t)
+        if p.asked == nil { pending?.asked = t }
+        guard section == nil, since < 30 else { pending = nil; return }
+        guard let a = lat, let b = lon, let c = course, (accuracy ?? 99) <= Self.searchAccuracy else { return }
+        let m = p.memo, gap = p.gap + since
+        guard let cam = source.cameras(lat: m.lat, lon: m.lon, radius: 60).first(where: {
+                  $0.sectionStart && $0.limit == m.limit && $0.path != nil && Self.dist($0.lat, $0.lon, m.lat, m.lon) < 5 }),
+              let path = cam.path, let loc = path.locate(a, b, near: nil) else { pending = nil; return }
+        let hd = abs((c - loc.heading + 540).truncatingRemainder(dividingBy: 360) - 180)
+        // 경로 위·같은 방향이고, 그동안 갈 수 있는 거리(시속 200km 아래)만큼 앞으로 간 곳이어야 함
+        let went = loc.s - m.along
+        guard loc.off <= 30 + min(accuracy ?? 10, 40), hd <= 60, went > -60, went <= gap * 55 + 60 else {
+            if since >= 3 { pending = nil; log?("구간 이어 가기 안 함: 그 길 위가 아님") }
+            return
+        }
+        pending = nil
+        section = Section(cam: cam, path: path, startT: t - m.elapsed - gap, traveled: m.traveled + max(0, went), along: loc.s, idx: loc.idx)
+        recent.append((cam, t))
+        log?("구간 이어 감: 제한 \(cam.limit) 남은 \(Int(path.length - loc.s))m")
+    }
+
     public func reset() {
+        pending = nil
         lat = nil; lon = nil; course = nil; lastT = nil; lastFixT = -1e9; lastGoodFixT = -1e9; target = nil; section = nil
         speeding = false; recent = []; votes = [:]; targetMiss = 0; underground = false
     }
@@ -244,6 +292,8 @@ public final class SpeedGuide {
         let wasUnder = underground
         underground = estimated || (t - lastFixT > 4 && v > 15)
         if underground != wasUnder { log?(underground ? "터널(위치 추정) 들어감" : "터널 나옴") }
+
+        if pending != nil, fix { tryResume(t: t, accuracy: accuracy) }
 
         // 2) 구간: 경로 위 위치
         if var s = section {
@@ -325,7 +375,7 @@ public final class SpeedGuide {
                 else if let low = near.filter({ !$0.0.sectionStart && !$0.0.sectionEnd }).min(by: { $0.0.limit < $1.0.limit }),
                         low.0.limit < best.0.limit { best = low }
                 target = best.0; targetDist = best.1; targetMiss = 0
-                log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : "일반")) \(Int(best.1))m 앞")
+                log?("잡음: 제한 \(best.0.limit) \(best.0.sectionStart ? "시점" : (best.0.sectionEnd ? "종점" : (best.0.mobile ? "이동식" : "일반"))) \(Int(best.1))m 앞")
             }
         }
 
@@ -342,12 +392,12 @@ public final class SpeedGuide {
             let remain = max(0, s.path.length - s.along)
             card = .section(limit: s.cam.limit, avg: avg, meters: remain)
             if let tg = target, !tg.sectionStart, !tg.sectionEnd, targetDist <= tg.lead, tg.limit < s.cam.limit {
-                card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: false)
+                card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: false, mobile: tg.mobile)
             }
             over = exceeds(avg, s.cam.limit) || (remain <= s.cam.lead && exceeds(speed, s.cam.limit))
             if let tg = target, !tg.sectionEnd, targetDist <= tg.lead { over = over || exceeds(speed, tg.limit) }
         } else if let tg = target, targetDist <= tg.lead {
-            card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: tg.sectionStart && tg.path != nil)
+            card = .spot(limit: tg.limit, meters: max(0, targetDist), sectionStart: tg.sectionStart && tg.path != nil, mobile: tg.mobile)
             over = exceeds(speed, tg.limit)
         }
         speeding = over
@@ -357,7 +407,7 @@ public final class SpeedGuide {
     private func pass(_ cam: GuideCamera, t: Double, speed v: Double) {
         recent.append((cam, t))
         target = nil
-        log?("지나침: \(cam.sectionStart ? "시점" : (cam.sectionEnd ? "종점" : "일반"))")
+        log?("지나침: \(cam.sectionStart ? "시점" : (cam.sectionEnd ? "종점" : (cam.mobile ? "이동식" : "일반")))")
         if section != nil && cam.sectionEnd && isOurEnd(cam) { section = nil; log?("구간 끝: 종점 통과") }
         // 같은 자리(50m 안)에 경로가 있는 구간 시점이 있고, 내가 그 경로 시작 위에 있으면 구간 시작
         guard let a = lat, let b = lon else { return }
@@ -424,7 +474,7 @@ public final class SpeedGuide {
 
 /// cameras.bin (CAM4) 읽기 — 앱과 시뮬레이션이 같이 씀
 /// 머리: 'CAM4' u32 카메라 u32 조각 u32 경로 u32 경로점
-/// 카메라 32바이트: i32 위도e6, i32 경도e6 (도로에 맞춘 곳), u8 제한, u8 표시(1 고속 2 시점 4 종점 8 OSM 16 방향하나 32 땅아래 64 보호구역),
+/// 카메라 32바이트: i32 위도e6, i32 경도e6 (도로에 맞춘 곳), u8 제한, u8 표시(1 고속 2 시점 4 종점 8 OSM 16 방향하나 32 땅아래 64 보호구역 128 이동식),
 ///                  u16 구간 길이, u32 첫 조각, u16 조각 수, u16 방향(0xFFFF 모름), i32 종점 위도e6, i32 종점 경도e6, u32 경로 번호(0xFFFFFFFF 없음)
 /// 조각 13바이트: i16 ax, ay, bx, by (카메라 기준 0.25m 단위, 동·북), i16 d1, d2 (m), u8 (1 땅 아래)
 /// 경로 12바이트: u32 첫 점, u32 점 수, f32 길이 / 경로점 12바이트: i32 위도e6, i32 경도e6, u32 누적 거리(0.1m)
@@ -485,7 +535,7 @@ public final class CameraFile {
                                endLat: Double(p.loadUnaligned(fromByteOffset: o + 20, as: Int32.self)) / 1e6,
                                endLon: Double(p.loadUnaligned(fromByteOffset: o + 24, as: Int32.self)) / 1e6,
                                bearing: br == 0xFFFF ? nil : Double(br), oneway: fl & 16 != 0, under: fl & 32 != 0,
-                               zone: fl & 64 != 0, segs: segs, path: path)
+                               zone: fl & 64 != 0, mobile: fl & 128 != 0, segs: segs, path: path)
         }
     }
 

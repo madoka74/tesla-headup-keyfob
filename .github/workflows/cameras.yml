@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:                         # 자료 만드는 도구가 바뀌면 다시 만듦
     branches: [main]
-    paths: ['tools/build_cameras.py', 'tools/fetch_api.py', 'tools/osm_*.py', 'tools/unverified_sections.json', '.github/workflows/cameras.yml']
+    paths: ['tools/build_cameras.py', 'tools/fetch_api.py', 'tools/osm_*.py', 'tools/milepost.py', 'tools/extra_sources.py', 'tools/data/**', 'tools/unverified_sections.json', '.github/workflows/cameras.yml']
   schedule:
     - cron: '17 18 1 * *'     # 매달 2일 새벽 3:17 (한국 시간)
   release:
@@ -40,7 +40,8 @@ jobs:
       - name: OpenStreetMap 한국 지도 받기
         run: |
           pip install --quiet osmium
-          curl -fsSL --retry 3 -o /tmp/kr.osm.pbf https://download.geofabrik.de/asia/south-korea-latest.osm.pbf
+          # 지도 서버가 잠깐 안 될 때가 있어(12/25·26) 몇 분 동안 다시 해 봄
+          curl -fsSL --retry 8 --retry-delay 20 --retry-all-errors --connect-timeout 30 -o /tmp/kr.osm.pbf https://download.geofabrik.de/asia/south-korea-latest.osm.pbf
           ls -la /tmp/kr.osm.pbf
       - name: 구간 짝짓기·방향 회귀 확인
         run: python3 tools/test_sections.py

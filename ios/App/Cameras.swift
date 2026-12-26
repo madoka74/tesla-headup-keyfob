@@ -164,10 +164,18 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
         DriveLog.shared.log("카메라 자료 바꿈: \(i.count)곳, 기준일 \((i.info["dataDate"] as? String) ?? "-")")
     }
 
+    private struct SavedSection: Codable { let memo: SpeedGuide.SectionMemo; let at: Date }
+    private static let memoKey = "guideSection"
+
     func start() {
         if newData { reloadData() }
         if lm.authorizationStatus == .notDetermined { lm.requestWhenInUseAuthorization() }
         lm.startUpdatingLocation()
+        // 구간단속 중에 앱이 내려갔다 온 것이면 이어 감 (12/26 기록: 다시 열면 구간 카드가 사라졌음)
+        let ud = UserDefaults.standard
+        if let d = ud.data(forKey: Self.memoKey), let s = try? JSONDecoder().decode(SavedSection.self, from: d) {
+            guide?.resume(s.memo, gap: Date().timeIntervalSince(s.at))
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.step() }
     }
@@ -175,6 +183,11 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     func stop() {
         lm.stopUpdatingLocation()
         timer?.invalidate(); timer = nil
+        if let m = guide?.sectionMemo(), let d = try? JSONEncoder().encode(SavedSection(memo: m, at: Date())) {
+            UserDefaults.standard.set(d, forKey: Self.memoKey)
+        } else if !(guide?.resuming ?? false) {       // 이어 갈지 정하기 전에 또 내려가면 앞서 저장한 것을 그대로 둠
+            UserDefaults.standard.removeObject(forKey: Self.memoKey)
+        }
         guide?.reset(); fix = nil
         onGuide?(GuideOutput(card: .none, speed: nil, speeding: false, deadReckoning: false))
     }
@@ -186,7 +199,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
     static func describe(_ c: GuideCard) -> String {
         switch c {
         case .none: return "-"
-        case .spot(let l, let m, let st): return "일반\(l) \(Int(m))m" + (st ? " 시점" : "")
+        case .spot(let l, let m, let st, let mob): return (mob ? "이동식" : "일반") + "\(l) \(Int(m))m" + (st ? " 시점" : "")
         case .section(let l, let a, let m): return "구간\(l) 평균\(a.map { String(Int($0)) } ?? "-") 남은\(m.map { String(Int($0)) } ?? "-")"
         }
     }
@@ -211,7 +224,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
             lines.append("  반경 1.5km 카메라 \(cams.count)곳" + (cams.isEmpty ? " — 자료에 없음" : ""))
             for (cam, g) in cams.prefix(25) {
                 lines.append(String(format: "   %.6f,%.6f 제한%d%@%@%@ 거리%.0f 앞%.0f 옆%.0f 각%.0f°", cam.lat, cam.lon, cam.limit,
-                                    cam.highway ? " 고속" : "", cam.sectionStart ? " 시점" : "", cam.sectionEnd ? " 종점" : "",
+                                    cam.highway ? " 고속" : "", cam.sectionStart ? " 시점" : "", cam.sectionEnd ? " 종점" : (cam.mobile ? " 이동식" : ""),
                                     g.dist, g.along, g.lateral, g.angle))
             }
         }
@@ -294,7 +307,7 @@ final class CameraWatcher: NSObject, CLLocationManagerDelegate {
             let near = index.cameras(lat: a, lon: b, radius: 600)
                 .sorted { SpeedGuide.dist(a, b, $0.lat, $0.lon) < SpeedGuide.dist(a, b, $1.lat, $1.lon) }.prefix(6).map { cam -> String in
                 let g = SpeedGuide.geo(a, b, course ?? 0, cam.lat, cam.lon)
-                let kind = cam.sectionStart ? "시" : (cam.sectionEnd ? "종" : "")
+                let kind = cam.sectionStart ? "시" : (cam.sectionEnd ? "종" : (cam.mobile ? "이" : ""))
                 return course == nil ? "\(cam.limit)\(kind)@\(Int(g.dist))m"
                     : "\(cam.limit)\(kind)@앞\(Int(g.along))/옆\(Int(g.lateral))/\(Int(g.angle))°"
             }

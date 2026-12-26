@@ -42,7 +42,7 @@ FIELDS = [
 def page(key, no):
     q = urllib.parse.urlencode({'serviceKey': key, 'pageNo': no, 'numOfRows': ROWS, 'type': 'json'})
     last = None
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             with urllib.request.urlopen(URL + '?' + q, timeout=60) as r:
                 j = json.loads(r.read().decode('utf-8'))
@@ -59,7 +59,7 @@ def page(key, no):
         except Exception as e:
             last = e
             msg = str(e).replace(key, '<키>')
-            print(f'  {no}쪽 실패 ({attempt + 1}/4): {msg}')
+            print(f'  {no}쪽 실패 ({attempt + 1}/6): {msg}')
             time.sleep(3 + attempt * 5)
     raise SystemExit(f'{no}쪽을 받지 못함')
 
@@ -77,7 +77,10 @@ def main(out):
     # 같은 관리번호가 두 쪽에 걸쳐 나오는 경우 대비
     seen, uniq = set(), []
     for r in rows:
-        k = (r.get('mnlssRegltCameraManageNo'), r.get('latitude'), r.get('longitude'), r.get('lmttVe'), r.get('regltSe'))
+        # 구간 위치(시점·종점)·길이까지 같아야 같은 줄. 이어진 구간의 가운데 카메라는 한 번호로 종점·시점 두 줄이 있음
+        # (v1.0.36까지는 이걸 안 봐서 이런 종점 줄이 빠졌음)
+        k = (r.get('mnlssRegltCameraManageNo'), r.get('latitude'), r.get('longitude'), r.get('lmttVe'), r.get('regltSe'),
+             r.get('regltSctnLcSe'), r.get('ovrspdRegltSctnLt'))
         if k in seen:
             continue
         seen.add(k)

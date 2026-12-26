@@ -10,13 +10,15 @@
 
 정리 규칙
  - 시점·종점은 설치장소 글자('시점'·'종점')가 코드보다 우선 (코드가 반대로 적힌 자료가 있음)
- - 구간 길이: km 숫자가 보통, 100 이상이면 m로 봄
+ - 구간 길이: km 숫자가 보통, 100 이상이면 m로 봄. 이어진 구간(1지점→2지점→3지점)은 한 카메라에 길이가 여럿 → 짧은 짝 먼저
  - 같은 자리(30m 안)·같은 제한속도·같은 종류의 차로별 카메라는 하나로 합침
  - 시점마다 종점을 짝지음: pair_sections 설명 참고
+ - 표준데이터에 없는 고속도로 구간단속·이동식 단속함은 extra_sources.py 에서 보탬
  - tools/unverified_sections.json 의 구간(자료엔 있지만 실제로 없다고 보고된 곳)은 구간으로 안 쓰고 시점·종점 일반 카메라로만
 """
 import math
 import csv, io, sys, os, re, json, struct, datetime, hashlib
+from milepost import km_in_text
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'ios', 'Resources')
 
@@ -68,6 +70,24 @@ def arrow(place):
     return f'{m.group(1)}>{m.group(2)}' if m else ''
 
 
+def toward(place):
+    """'…1,2차로(논산방향)', '회덕방향 …' → 가는 쪽 이름 (없으면 '')"""
+    m = re.search(r'([가-힣]{2,})(?:IC|JC|JCT|TG)?\s*(?:방향|방면)', place or '')
+    return m.group(1) if m else ''
+
+
+def plausible(a, b, d, text):
+    """길이를 모르는 시점·종점 짝이 그럴듯한지: 가는 쪽 이름이 같고, 이정이 적혀 있으면 이정 차이가 직선거리와 맞아야 함.
+    아무 근거도 없으면 8km까지만 (엉뚱한 종점과 짝지어 긴 구간 카드가 뜨던 문제를 되풀이하지 않게)"""
+    ta, tb = toward(a), toward(b)
+    if ta and tb and ta != tb:
+        return False
+    ka, kb = km_in_text(a), km_in_text(b)
+    if ka is not None and kb is not None and ka != kb:      # 같은 이정이 적힌 짝은 잘못 적은 것
+        return 0.98 * d - 300 <= abs(ka - kb) * 1000 <= 1.35 * d + 800
+    return text == 0 or bool(ta and tb) or d <= 8000
+
+
 def pair_sections(cams):
     """구간 시점마다 종점 후보를 그럴듯한 순서로 → s['end_cands'] (첫째가 s['end_cam']), 짝지은 시점 수
 
@@ -82,15 +102,19 @@ def pair_sections(cams):
     for s in (c for c in cams if c['sec'] == 2):
         L, sa, cand = s['L'], arrow(s['place']), []
         s['L0'] = L                     # 자료에 적힌 길이 (모르면 0)
+        Ls = sorted(s.get('Ls') or ([L] if L > 0 else [0.0]))
         for e in ends:
             if e['lim'] != s['lim']:
                 continue
+            # 길이가 여럿 적힌 카메라(이어진 구간)는 가장 잘 맞는 길이끼리
+            eLs = sorted(e.get('Ls') or ([e['L']] if e['L'] > 0 else [0.0]))
+            L, eL = min(((x, y) for x in Ls for y in eLs), key=lambda t: (abs(t[0] - t[1]) if t[0] and t[1] else 0, t))
             d = dist(s['p'], e['p'])
-            both = L > 0 and e['L'] > 0
+            both = L > 0 and eL > 0
             same = bool(s['road'] and e['road'] and norm_road(s['road']) == norm_road(e['road']))
-            if not 300 < d <= (max(L, e['L']) * 1.12 if L > 0 or e['L'] > 0 else 20000):
+            if not 300 < d <= (max(L, eL) * 1.12 if L > 0 or eL > 0 else 20000):
                 continue
-            dl = abs(e['L'] - L) if both else 0.0
+            dl = abs(eL - L) if both else 0.0
             if both and dl > max(150, 0.1 * L):
                 continue
             ea = arrow(e['place'])
@@ -99,22 +123,29 @@ def pair_sections(cams):
             if sa and ea and sa == '>'.join(reversed(ea.split('>'))):
                 continue                # 반대 방향 종점
             text = 0 if sa and sa == ea else 1
+            if not both and not plausible(s['place'], e['place'], d, text):
+                continue
             near = abs(d - 0.95 * L) if L > 0 else d
-            cand.append(((text, 0 if same else 1, round(dl / 50), near), e))
-        if not any(k[1] == 0 for k, _ in cand) and L <= 0:
+            cand.append(((text, 0 if same else 1, round(dl / 50), round(L / 1000) if len(Ls) > 1 else 0, near), e, L or eL))
+        L = s['L0']
+        if not any(k[1] == 0 for k, _, _ in cand) and L <= 0:
             # 같은 도로 종점이 없고 길이도 모르면, 종점 쪽 길이가 직선거리와 거의 맞는 것만 (이순신대교 ↔ 이순신대로)
             for e in ends:
                 d = dist(s['p'], e['p'])
                 if e['lim'] == s['lim'] and e['L'] > 0 and 0.85 * e['L'] <= d <= 1.06 * e['L'] \
                         and not (sa and arrow(e['place']) and sa != arrow(e['place'])):
-                    cand.append(((2, 2, 0, abs(d - 0.95 * e['L'])), e))
+                    cand.append(((2, 2, 0, 0, abs(d - 0.95 * e['L'])), e, e['L']))
         cand.sort(key=lambda x: x[0])
         if cand:
-            s['end_cands'] = [e for _, e in cand[:6]]
+            s['end_cands'] = [e for _, e, _ in cand[:6]]
+            s['end_wants'] = [w for _, _, w in cand[:6]]      # 종점 후보마다 기대하는 길이 (모르면 0)
             s['end_cam'] = s['end_cands'][0]
+            s['sure'] = bool(s['L0'] and s['end_cam']['L'] and cand[0][0][2] <= 3)   # 양쪽 길이가 서로 맞음
             s['end_raw'] = s['end_cam']['p']
-            s['L'] = max(L, dist(s['p'], s['end_raw']))
+            s['L'] = max(s['end_wants'][0], dist(s['p'], s['end_raw']))
             n += 1
+        if len(Ls) > 1:
+            s['L0'] = Ls[0]             # 종점을 못 찾으면 가장 짧은 구간만
     return n
 
 
@@ -149,11 +180,14 @@ def main(paths):
             #   제한 30·40 신호 카메라(골목 옆 교차로·보호구역)는 뺌 (v0.9.2 실차: '없는데 뜸'으로 표시한 곳들)
             #   단, 어린이 보호구역의 제한 30 신호 카메라는 씀 — 보호구역 카메라는 대부분 과속도 찍는 다기능
             #   (v1.0.2 실차: 양재초교·천사유치원·양재도서관 앞 '있는데 안 뜸' 표시. v1.0.0부터 도로 경로로만 잡아 골목 옆 오알림은 줄었음)
-            # - 99(기타)는 구간단속(시점·종점 표시가 있는 것)만
+            # - 99(기타)는 구간단속(시점·종점 칸이나 설치장소 글자)과 고속도로·제한 80 이상만
+            #   (v1.0.36까지는 칸만 봐서 세종포천·수원광명·남해 등 글자로만 적힌 고속도로 시점·종점이 통째로 빠졌음)
             pos0 = col(r, '단속구간위치구분', '구간위치').strip()
             zone0 = col(r, '보호구역구분').strip().lstrip('0')
+            place0 = col(r, '설치장소')
             if codes and kind.strip().isdigit() or '+' in kind:
-                ok = '1' in codes or ('99' in codes and pos0) or ('2' in codes and spd >= 50 and zone0 not in ('1', '2')) \
+                ok = '1' in codes or ('99' in codes and (pos0 or '시점' in place0 or '종점' in place0
+                                                         or '고속' in col(r, '도로종류') or spd >= 80)) or ('2' in codes and spd >= 50 and zone0 not in ('1', '2')) \
                     or ('2' in codes and zone0 == '2' and 0 < spd <= 30)
                 if not ok:
                     skipped += 1
@@ -181,20 +215,26 @@ def main(paths):
             elif '종점' in pos or pos in ('2', '02'):
                 sec = 4
             zone = col(r, '보호구역구분').strip().lstrip('0')
-            cams.append(dict(ids={col(r, '관리번호')}, p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0,
-                             road=col(r, '도로노선명'), end=None, place=place))
+            L = norm_len(col(r, '과속단속구간길이', '구간길이')) if sec else 0.0
+            cams.append(dict(ids={col(r, '관리번호')}, p=(lat, lon), lim=spd, hw=hw, sec=sec, zone=zone, L=L, Ls={L} if L > 0 else set(),
+                             road=col(r, '도로노선명'), no=col(r, '도로노선번호') if '고속' in road else '', end=None, place=place))
     # 차로별 중복 합치기 (30m 안, 같은 제한속도·종류)
     cams.sort(key=lambda c: c['p'])
     merged = []
     for c in cams:
         dup = None
         for m in merged[-40:]:
-            if m['lim'] == c['lim'] and m['sec'] == c['sec'] and dist(m['p'], c['p']) < 30:
+            # 같은 번호의 같은 시점·종점이 기관마다 조금 다른 좌표로 두 번 있으면 150m까지
+            near = 150 if c['sec'] and m['ids'] & c['ids'] else 30
+            if m['lim'] == c['lim'] and m['sec'] == c['sec'] and dist(m['p'], c['p']) < near:
                 dup = m
                 break
         if dup:
             dup['L'] = max(dup['L'], c['L'])
+            dup['Ls'] = dup['Ls'] | c['Ls']
             dup['ids'] |= c['ids']
+            if dist(dup['p'], c['p']) >= 30:
+                dup.setdefault('alt', []).append((c['p'], c['road']))    # 도로에 못 맞추면 다음 좌표로
         else:
             merged.append(c)
     cams = merged
@@ -207,12 +247,19 @@ def main(paths):
     pbf = os.environ.get('OSM_PBF', '')
     osm_added = osm_total = matched = npaths = 0
     if pbf and os.path.exists(pbf):
-        import osm_match, osm_graph
+        import osm_match, osm_graph, extra_sources
+        # 표준데이터에 없는 고속도로 구간단속(도로공사)과 이동식 단속함(시도경찰청)
+        mp = extra_sources.load(pbf, cams)
+        ex = extra_sources.add_sections(cams, mp, dist)
+        print('도로공사 구간단속:', ex)
         extra, osm_total = osm_match.osm_cameras(pbf, cams)
         for c in extra:
             c.setdefault('zone', '')
         cams += extra
         osm_added = len(extra)
+        mob, how = extra_sources.mobile(cams, mp, dist)
+        cams += mob                          # 맨 뒤 (제한속도를 앞의 고정식에서 빌리므로)
+        print('이동식 단속함:', len(mob), how)
         g = osm_graph.load(pbf, cams)
         print(f'도로망: 점 {len(g.pos)} 길 {len(g.ways)}')
         matched, npaths = osm_graph.build(g, cams)
@@ -255,7 +302,7 @@ def main(paths):
         e = c.get('end_cam')
         el, eo = (round(e['snap'][0] * 1e6), round(e['snap'][1] * 1e6)) if e is not None and e.get('snap') else (0, 0)
         flags = ((1 if c['hw'] else 0) | c['sec'] | (8 if c.get('osm') else 0) | (16 if len(c.get('dirs') or []) == 1 else 0)
-                 | (32 if c.get('under') else 0) | (64 if c.get('zone') in ('1', '2', '3') else 0))
+                 | (32 if c.get('under') else 0) | (64 if c.get('zone') in ('1', '2', '3') else 0) | (128 if c.get('mobile') else 0))
         brg = 0xFFFF if c.get('brg') is None else int(round(c['brg'])) % 360
         recs.append([round(sx * 1e6), round(sy * 1e6), c['lim'], flags, int(min(c['L'], 65535)), seg0, len(segs) - seg0, brg, el, eo, pidx])
     order = sorted(range(len(recs)), key=lambda i: (recs[i][0], recs[i][1]))
@@ -278,7 +325,7 @@ def main(paths):
     meta = {'source': '전국무인교통단속카메라표준데이터', 'format': 'CAM4', 'cameras': len(recs), 'skipped': skipped,
             'highway': sum(1 for r in recs if r[3] & 1), 'sectionStart': starts,
             'sectionEnd': sum(1 for r in recs if r[3] & 4), 'sectionPaired': paired, 'sectionPaths': len(paths),
-            'osmAdded': osm_added, 'roadMatched': matched, 'segments': len(segs),
+            'osmAdded': osm_added, 'mobile': sum(1 for r in recs if r[3] & 128), 'exSections': sum(1 for c in cams if c['sec'] == 2 and c.get('ex') and c.get('path')), 'roadMatched': matched, 'segments': len(segs),
             'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),  # 같은 날 다시 만들어도 새 것으로 보이게 시각까지
             'dataDate': max(dates) if dates else '',
             'size': os.path.getsize(os.path.join(OUT, 'cameras.bin')),

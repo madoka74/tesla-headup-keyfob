@@ -22,6 +22,8 @@ DRIVE = {  # 도로 등급 → 벌점(m), 등급 순위
     'motorway_link': (20, 4), 'trunk_link': (20, 4), 'primary_link': (20, 3), 'secondary_link': (25, 3), 'tertiary_link': (25, 2),
     'unclassified': (30, 2), 'residential': (40, 1), 'living_street': (60, 0), 'service': (80, 0),
 }
+ALWAYS = {'motorway', 'motorway_link', 'trunk', 'trunk_link'}
+WIDE = {'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary'}
 CELL = 0.002          # 격자(도) ≈ 200m
 REACH = 120.0
 UP_LEN = 650.0        # 접근 경로 길이 (일반)
@@ -62,13 +64,15 @@ def norm(s):
 class Graph(osmium.SimpleHandler):
     """필요한 격자 안의 차도만: 점, 방향 있는 간선(u→v), 길 정보"""
 
-    def __init__(self, cells):
+    def __init__(self, cells, wide=()):
         super().__init__()
         self.cells = cells
+        self.wide = wide     # 구간 시점~종점 둘레 넓은 띠 (큰길만 모음)
         self.pos = {}        # id → (lat, lon)
         self.out = {}         # u → [(v, wi)]
         self.inc = {}         # v → [(u, wi)]
         self.ways = []        # (cls, name, under, oneway)
+        self.speed = {}       # 길 번호 → 제한속도
         self.segs = {}        # 격자 → [(u, v, wi)]  (길에 적힌 순서, 맞추기용)
         self.names = {}       # 이름(공백 뺌) → [(lat, lon)]  — 설치장소 '(A→B)'의 B 찾기용
 
@@ -87,7 +91,10 @@ class Graph(osmium.SimpleHandler):
         ns = [(n.ref, n.location.lat, n.location.lon) for n in w.nodes if n.location.valid()]
         if len(ns) < 2:
             return
-        if not any(cell(la, lo) in self.cells for _, la, lo in ns):
+        # 고속도로·자동차전용 큰길은 전국을 다 모음, 그 밖의 큰길은 구간 둘레 넓은 띠까지
+        # (v1.0.36까지는 시점~종점 직선 옆 800m만 모아, 휘어 가는 긴 구간은 길이 끊겨 구간 카드가 안 떴음)
+        if cls not in ALWAYS and not any(cell(la, lo) in self.cells for _, la, lo in ns) \
+                and not (cls in WIDE and any(cell(la, lo) in self.wide for _, la, lo in ns)):
             return
         ow = t.get('oneway', '')
         one = 1 if (ow in ('yes', 'true', '1') or (cls == 'motorway' and ow != 'no')
@@ -100,6 +107,9 @@ class Graph(osmium.SimpleHandler):
         under = 1 if (t.get('tunnel') not in (None, 'no') or lv < 0) else 0
         wi = len(self.ways)
         self.ways.append((cls, t.get('name', ''), under, one))
+        ms = t.get('maxspeed', '')[:3]
+        if ms.isdigit() and 20 <= int(ms) <= 130:
+            self.speed[wi] = int(ms)
         for i in range(len(ns) - 1):
             (a, la1, lo1), (b, la2, lo2) = ns[i], ns[i + 1]
             self.pos[a] = (la1, lo1)
@@ -132,8 +142,8 @@ def cells_around(p, r_cells):
     return {(a + i, b + j) for i in range(-r_cells, r_cells + 1) for j in range(-r_cells, r_cells + 1)}
 
 
-def cells_along(p, q, pad_cells):
-    n = max(1, int(dist(p, q) / 150))
+def cells_along(p, q, pad_cells, step=150):
+    n = max(1, int(dist(p, q) / step))
     out = set()
     for k in range(n + 1):
         f = k / n
@@ -142,13 +152,18 @@ def cells_along(p, q, pad_cells):
 
 
 def load(pbf, cams):
-    cells = set()
+    cells, wide = set(), set()
     for c in cams:
         cells |= cells_around(c['p'], 5)
         if c['sec'] == 2:
             for e in (c.get('end_cands') or [])[:TRY_ENDS]:
                 cells |= cells_along(c['p'], e['p'], 4)
-    g = Graph(cells)
+                air = dist(c['p'], e['p'])
+                if air > 2500:
+                    wide |= cells_along(c['p'], e['p'], int(min(0.35 * air, 6000) / 200) + 1, 600)
+            if not c.get('end_cands') and c['L'] > 2500:
+                wide |= cells_around(c['p'], int(min(c['L'], 8000) / 200) + 1)
+    g = Graph(cells, wide)
     g.apply_file(pbf, locations=True, idx='flex_mem')
     return g
 
@@ -410,18 +425,39 @@ def use_dir(g, c, d):
     c['ambiguous'], c['oneway'] = False, True
 
 
+def borrow_limit(g, c, wi, cams):
+    """제한속도가 안 적힌 이동식 단속함: 지도에 적힌 값, 없으면 이름이 같은 길 3km 안 가장 가까운 고정식의 값"""
+    c['lim'] = g.speed.get(wi, 0)
+    if not c['lim'] and c['wayname']:
+        near = [(dist(c['p'], x['p']), x['lim']) for x in cams
+                if x.get('wayname') == c['wayname'] and x['lim'] and not x.get('mobile') and x.get('zone') not in ('1', '2')]
+        near = [x for x in near if x[0] < 3000]
+        c['lim'] = min(near)[1] if near else 0
+
+
 def build(g, cams):
     """카메라마다 c['dirs'] (방향 후보), c['corr'] (조각 목록), 구간 시점은 c['path'] (점, 누적거리, 땅아래)"""
     matched = 0
     nanch = anchors_for(g, cams)
     for c in cams:
         dirs, wi = snap(g, c)
+        for p, road in c.get('alt') or () if not dirs else ():
+            c['p'], c['road'] = p, road
+            dirs, wi = snap(g, c)
+            if dirs:
+                break
         c['dirs'] = dirs
         if not dirs:
             c['corr'] = []
             c['snap'] = c['p']
             c['brg'] = None
             continue
+        c['wayname'] = norm(g.ways[wi][1])
+        if not c['lim']:
+            borrow_limit(g, c, wi, cams)
+            if not c['lim']:
+                c['dirs'], c['corr'], c['snap'], c['brg'] = [], [], c['p'], None
+                continue
         matched += 1
         if USE_TEXT_DIR and len(dirs) > 1 and c.get('anchors'):
             dirs = pick_dir(g, c, dirs)
@@ -442,13 +478,13 @@ def build(g, cams):
             continue
         best, how = None, '없음'
         raw = s.get('L0', s['L'])            # 자료에 적힌 길이 (모르면 0)
-        for e in (s.get('end_cands') or [])[:TRY_ENDS]:
+        for k, e in enumerate((s.get('end_cands') or [])[:TRY_ENDS]):
             if not e.get('dirs'):
                 continue
             targets = {}
             for (qe, ue, ve) in e['dirs']:
                 targets[ue] = (dist(g.pos[ue], qe), qe)
-            want = raw or e.get('L') or 0
+            want = (s.get('end_wants') or [0] * TRY_ENDS)[k] or raw or e.get('L') or 0
             maxlen = max(want, dist(s['p'], e['p'])) * 1.4 + 800
             for d in s['dirs']:
                 pts, tot = path_between(g, *d, targets, maxlen)

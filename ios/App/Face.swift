@@ -270,7 +270,7 @@ extension FaceInput {
         fsd = s.fsd; hazard = s.hazard; blind = s.blind; turn = s.turn
         camera = s.guide != .none; speeding = s.speeding
         switch s.guide {
-        case .spot(let l, _, _): over = kmh - Double(l)
+        case .spot(let l, _, _, _): over = kmh - Double(l)
         case .section(let l, _, _): over = kmh - Double(l)
         case .none: over = 0
         }

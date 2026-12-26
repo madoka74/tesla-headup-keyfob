@@ -319,7 +319,7 @@ struct CameraCard: View {
     static let width: CGFloat = 108
     static func height(_ c: GuideCard) -> CGFloat {
         switch c {
-        case .spot(_, _, let start): return start ? 236 : 222
+        case .spot(_, _, let start, let mobile): return start || mobile ? 236 : 222
         case .section: return 304
         case .none: return 222
         }
@@ -331,14 +331,14 @@ struct CameraCard: View {
         let speed = store.speedKmh.map { String(Int($0.rounded())) } ?? "--"
         VStack(spacing: 8) {
             switch c {
-            case .spot(let limit, let m, let start):
+            case .spot(let limit, let m, let start, let mobile):
                 let over = store.speeding
-                if start { Tag(text: "구간단속 시작") }
+                if start { Tag(text: "구간단속 시작") } else if mobile { Tag(text: "이동식") }
                 LimitSign(limit: limit, size: 56)
                 value("현재", speed, size: 30, red: over)
                 Text("km/h").font(.system(size: 11)).foregroundStyle(Palette.sub).padding(.top, -6)
                 divider
-                value(start ? "시점까지" : "카메라까지", Self.dist(m), size: 22, red: false)
+                value(start ? "시점까지" : (mobile ? "단속함까지" : "카메라까지"), Self.dist(m), size: 22, red: false)
                 if store.guideEstimated { estimated }
             case .section(let limit, let avg, let m):
                 let v = store.speedKmh

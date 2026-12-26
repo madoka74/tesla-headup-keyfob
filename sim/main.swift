@@ -109,7 +109,8 @@ struct Drive {
 
 struct Sample { let t: Double; let s: Double; let out: GuideOutput; let trueKmh: Double }
 
-func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
+/// away: 이 s 범위에서는 앱이 내려가 있음(엔진이 안 돎). 내려갈 때 구간을 저장하고 돌아올 때 이어 감
+func run(_ d: Drive, _ src: GuideCameraSource, away: (Double, Double)? = nil) -> [Sample] {
     let g = SpeedGuide(source: src)
     lastLog = []
     var curT = 0.0, curS = 0.0
@@ -121,6 +122,7 @@ func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
     var out: [Sample] = []
     var nextFix = 0.0
     let dt = 0.1
+    var memo: SpeedGuide.SectionMemo? = nil, leftAt: Double? = nil
     while s < endS && t < 3600 {
         // 목표 속도·정지
         var target = d.speed(s) / 3.6
@@ -153,6 +155,12 @@ func run(_ d: Drive, _ src: GuideCameraSource) -> [Sample] {
             let gps = inTunnel ? nil : max(0, v * 3.6 + rng.gauss() * 1.0)
             let spd: Double? = d.carSpeed ? v * 3.6 : gps
             curT = t; curS = s
+            if let w = away {
+                if s >= w.0 && s < w.1 {
+                    if leftAt == nil { leftAt = t; memo = g.sectionMemo(); g.reset() }
+                    continue
+                } else if let l = leftAt, s >= w.1 { if let m = memo { g.resume(m, gap: t - l) }; leftAt = nil; memo = nil }
+            }
             let o = g.update(t: t, lat: la, lon: lo, accuracy: accuracy, course: course, speed: spd)
             out.append(Sample(t: t, s: s, out: o, trueKmh: v * 3.6))
         }
@@ -171,7 +179,7 @@ func cardSpan(_ r: [Sample], _ pred: (GuideCard) -> Bool) -> (first: Sample, las
 func isSpot(_ c: GuideCard) -> Bool { if case .spot = c { return true }; return false }
 func isSection(_ c: GuideCard) -> Bool { if case .section = c { return true }; return false }
 func meters(_ c: GuideCard) -> Double? {
-    switch c { case .spot(_, let m, _): return m; case .section(_, _, let m): return m; default: return nil }
+    switch c { case .spot(_, let m, _, _): return m; case .section(_, _, let m): return m; default: return nil }
 }
 func avgOf(_ c: GuideCard) -> Double? { if case .section(_, let a, _) = c { return a }; return nil }
 
@@ -188,7 +196,7 @@ func snap(_ name: String, _ x: Sample?) {
     var d: [String: Any] = ["case": name, "speed": x.out.speed.map { Int($0.rounded()) } as Any, "speeding": x.out.speeding,
                             "dr": x.out.deadReckoning]
     switch x.out.card {
-    case .spot(let l, let m, let st): d["kind"] = "spot"; d["limit"] = l; d["meters"] = m; d["sectionStart"] = st
+    case .spot(let l, let m, let st, _): d["kind"] = "spot"; d["limit"] = l; d["meters"] = m; d["sectionStart"] = st
     case .section(let l, let a, let m): d["kind"] = "section"; d["limit"] = l; d["avg"] = a.map { Int($0.rounded()) } as Any; d["meters"] = m as Any
     case .none: d["kind"] = "none"
     }
@@ -207,7 +215,7 @@ do {   // 1 일반도로 60, 50km/h
     let overs = r.filter { $0.out.speeding }.count
     check("01 일반도로 접근(60, 50km/h)", first > 270 && first <= 305 && overs == 0 && (sp.map { $0.last.s > 1484 && $0.last.s < 1515 } ?? false),
           "카드 시작 \(Int(first))m 전, 과속 \(overs)초, 카드 끝 \(Int((sp?.last.s ?? 0) - 1500))m 지나서")
-    snap("일반 카메라 접근", r.first { if case .spot(_, let m, _) = $0.out.card { return m < 260 }; return false })
+    snap("일반 카메라 접근", r.first { if case .spot(_, let m, _, _) = $0.out.card { return m < 260 }; return false })
 }
 do {   // 2 과속
     let c = onRoad(straight, 1500, limit: 60)
@@ -224,7 +232,7 @@ for cs in [1.5, 3.0] {   // 3 고속도로 500m (20회)
     for seed in 1...20 {
         let r = run(Drive(road: straight, speed: constant(108), courseSigma: cs, startS: 1000, endS: 2300, seed: UInt64(seed)), ListSource([c]))
         firsts.append(Int(cardSpan(r, isSpot).map { 2000 - $0.first.s } ?? -1))
-        if seed == 1 && cs == 1.5 { keep = r.first { if case .spot(_, let m, _) = $0.out.card { return m < 420 }; return false } }
+        if seed == 1 && cs == 1.5 { keep = r.first { if case .spot(_, let m, _, _) = $0.out.card { return m < 420 }; return false } }
     }
     firsts.sort()
     check("03 고속도로 500m 전 (100, 108km/h) 20회, 방향 흔들림 \(cs)°", firsts.first! >= 420,
@@ -323,15 +331,15 @@ do {   // 9b 터널 안을 달리는데 바로 위 땅 위 도로 카메라 (실
 do {   // 10 연속 카메라 200m 간격
     let c1 = onRoad(straight, 1500, limit: 60), c2 = onRoad(straight, 1700, limit: 50)
     let r = run(Drive(road: straight, speed: constant(48), startS: 1000, endS: 1900), ListSource([c1, c2]))
-    let second = r.first { if case .spot(let l, _, _) = $0.out.card { return l == 50 }; return false }
+    let second = r.first { if case .spot(let l, _, _, _) = $0.out.card { return l == 50 }; return false }
     let gap = r.filter { $0.s > 1505 && $0.s < 1700 && !isSpot($0.out.card) }.count
     check("10 연속 카메라 200m 간격", second != nil && gap <= 1, "두 번째 카드 \(second.map { Int(1700 - $0.s) } ?? -1)m 전부터, 사이 빈 시간 \(gap)초")
 }
 do {   // 10b 일반 50 바로 25m 뒤 30 → 처음부터 30 카드
     let c1 = onRoad(straight, 1500, limit: 50), c2 = onRoad(straight, 1525, limit: 30)
     let r = run(Drive(road: straight, speed: constant(45), startS: 1000, endS: 1600), ListSource([c1, c2]))
-    let first30 = r.first { if case .spot(let l, _, _) = $0.out.card { return l == 30 }; return false }
-    let any50 = r.contains { if case .spot(let l, _, _) = $0.out.card { return l == 50 }; return false }
+    let first30 = r.first { if case .spot(let l, _, _, _) = $0.out.card { return l == 30 }; return false }
+    let any50 = r.contains { if case .spot(let l, _, _, _) = $0.out.card { return l == 50 }; return false }
     check("10b 50 바로 뒤 30 → 30을 먼저", first30.map { 1525 - $0.s > 150 } ?? false && !any50,
           "30 카드 \(first30.map { Int(1525 - $0.s) } ?? -1)m 전부터, 50 카드 \(any50 ? "보임" : "안 보임")")
 }
@@ -386,7 +394,7 @@ func sectionCams(_ s0: Double, _ s1: Double, limit: Int, road: Road = long, path
 do {   // 16 정상 구간 (100 제한, 평균 95)
     let cs = sectionCams(2000, 9500, limit: 100)
     let r = run(Drive(road: long, speed: constant(95), startS: 1200, endS: 10_200), ListSource(cs))
-    let ap = r.filter { if case .spot(_, _, true) = $0.out.card { return true }; return false }
+    let ap = r.filter { if case .spot(_, _, true, _) = $0.out.card { return true }; return false }
     let sec = r.filter { isSection($0.out.card) }
     let endS = sec.last?.s ?? 0
     let remErr = sec.compactMap { x in meters(x.out.card).map { abs($0 - (9500 - x.s)) } }.max() ?? 999
@@ -405,6 +413,25 @@ do {   // 17 평균 초과 → 감속 후 해제
     check("17 구간 평균 초과 → 감속으로 해제", overMid && endAvg < 100 && !sec.isEmpty, "평균 마지막 \(Int(endAvg))")
     snap("구간 평균 초과 (과속)", sec.first { $0.s > 5200 })
 }
+do {   // 17b 구간 중 앱이 잠깐 내려갔다 옴 → 이어 감, 평균도 시점부터
+    let cs = sectionCams(2000, 9500, limit: 100)
+    let r = run(Drive(road: long, speed: constant(95), startS: 1200, endS: 10_200), ListSource(cs), away: (3000, 6000))
+    let back = r.filter { $0.s >= 6100 && $0.s < 9400 }
+    let kept = back.filter { isSection($0.out.card) }.count
+    let avg = back.last.flatMap { avgOf($0.out.card) } ?? 0
+    let remErr = back.compactMap { x in meters(x.out.card).map { abs($0 - (9500 - x.s)) } }.max() ?? 999
+    check("17b 구간 중 앱 내려갔다 옴 → 이어 감", kept == back.count && abs(avg - 95) < 2 && remErr < 40, "\(kept)/\(back.count)초, 평균 \(Int(avg)), 남은 거리 오차 \(Int(remErr))m")
+}
+do {   // 17c 앱이 내려간 사이 다른 길로 감 → 이어 가지 않음
+    let cs = sectionCams(2000, 9500, limit: 100)
+    let r1 = run(Drive(road: long, speed: constant(95), startS: 1200, endS: 3000), ListSource(cs))
+    let g = SpeedGuide(source: ListSource(cs))
+    g.resume(SpeedGuide.SectionMemo(lat: cs[0].lat, lon: cs[0].lon, limit: 100, elapsed: 60, traveled: 1500, along: 1500), gap: 60)
+    var any = false
+    for k in 0..<40 { let p = long.offset(5000 + Double(k) * 26, 400), ll = toLL(p.0, p.1)
+        if isSection(g.update(t: Double(k), lat: ll.0, lon: ll.1, accuracy: 5, course: long.at(5000).h, speed: 95).card) { any = true } }
+    check("17c 다른 길이면 구간 안 이어 감", !any && r1.contains { isSection($0.out.card) }, "구간 카드 \(any ? "뜸" : "안 뜸")")
+}
 do {   // 18 구간 전체가 터널 (신월여의지하도로처럼): 시점 직후부터 GPS 없음 6km
     let road = Road(parts: [(1500, 0), (2000, 30), (2500, -40), (2000, 0), (2000, 0)])
     let cs = sectionCams(2000, 7800, limit: 80, road: road, under: (2050, 7900))
@@ -422,7 +449,7 @@ do {   // 18b 터널 속 구간을 달리는 동안 위 땅 위 도로의 일반
     var cs = sectionCams(2000, 7000, limit: 80, road: road, under: (2050, 7100))
     cs.append(onRoad(road, 4000, limit: 50))      // 같은 자리 땅 위 (터널 위 도로)
     let r = run(Drive(road: road, speed: constant(78), tunnels: [(2050, 7100)], startS: 1200, endS: 7600), ListSource(cs))
-    let spot50 = r.filter { if case .spot(50, _, _) = $0.out.card { return true }; return false }.count
+    let spot50 = r.filter { if case .spot(50, _, _, _) = $0.out.card { return true }; return false }.count
     check("18b 터널 속 구간 중 위 도로 카메라 무시", spot50 == 0 && r.filter { $0.s > 3000 && $0.s < 6800 }.allSatisfy { isSection($0.out.card) },
           "위 도로 50 카드 \(spot50)초")
 }
@@ -563,7 +590,7 @@ if CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPa
             let o = g.update(t: t, lat: la, lon: lo, accuracy: acc, course: c, speed: v, estimated: tunnel)
             var card = "-"
             switch o.card {
-            case .spot(let l, let m, _): card = "일반\(l)"; if card != lastCard { print(String(format: "  %@ 카드 %@ %.0fm 앞 (속도 %@)%@", hms(t), card, m, v.map { String(Int($0)) } ?? "-", o.speeding ? " 과속" : "")) }
+            case .spot(let l, let m, _, let mob): card = (mob ? "이동식" : "일반") + "\(l)"; if card != lastCard { print(String(format: "  %@ 카드 %@ %.0fm 앞 (속도 %@)%@", hms(t), card, m, v.map { String(Int($0)) } ?? "-", o.speeding ? " 과속" : "")) }
             case .section(let l, _, let m): card = "구간\(l)"; if card != lastCard { print("  \(hms(t)) 카드 \(card) 남은 \(Int(m ?? -1))m") }
             case .none: if lastCard != "-" { print("  \(hms(t)) 카드 사라짐") }
             }
